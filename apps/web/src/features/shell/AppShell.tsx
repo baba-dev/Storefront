@@ -51,7 +51,7 @@ export function ConnectivityIndicator() {
   const pending = useLiveQuery(() => listPendingSales(accountId).then((r) => r.length), [accountId], 0);
   const online = browserOnline && serviceReachable;
   return (
-    <Link to="/pos" className={`conn ${online ? '' : 'off'}`} aria-label={online ? `Online${pending ? `, ${pending} unsynced sales` : ''}` : `Offline${pending ? `, ${pending} unsynced sales` : ''}`} title={online ? 'Connected to Storefront' : 'Not connected — unsynced sales are kept on this device'} style={{ textDecoration: 'none', color: 'inherit' }}>
+    <Link to="/pos" className={`conn ${online ? '' : 'off'}`} title={online ? 'Connected to Storefront' : 'Not connected — unsynced sales are kept on this device'} style={{ textDecoration: 'none', color: 'inherit' }}>
       <span className="conn-dot" aria-hidden />
       {online ? <Wifi size={15} aria-hidden /> : <WifiOff size={15} aria-hidden />}
       <span className="conn-text">{online ? 'Online' : 'Offline'}{pending ? ` · ${pending} unsynced` : ''}</span>
@@ -103,7 +103,7 @@ function UpdatePrompt() {
 const themeOptions: { id: ThemePref; label: string; icon: typeof Sun }[] = [{ id: 'light', label: 'Light', icon: Sun }, { id: 'dark', label: 'Dark', icon: Moon }, { id: 'system', label: 'System', icon: Monitor }];
 
 export function AppShell() {
-  const { me, workspace, setStore, mode, signOut } = useSession();
+  const { me, workspace, setStore, mode, signOut, offlineSession } = useSession();
   const navigate = useNavigate();
   const location = useLocation();
   const toast = useToast();
@@ -121,7 +121,8 @@ export function AppShell() {
   useEffect(() => { document.documentElement.dataset.mode = mode; document.title = `${mode === 'demo' ? '[DEMO] ' : ''}Storefront`; }, [mode]);
   useEffect(() => { setNavOpen(false); }, [location.pathname]);
   // Announce route changes for screen readers and move focus to the main region.
-  useEffect(() => { mainRef.current?.focus({ preventScroll: true }); const label = flat.find((i) => (i.end ? location.pathname === i.to : location.pathname.startsWith(i.to)))?.label; if (label) announce(`${label} page`); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  const firstPath = useRef(location.pathname);
+  useEffect(() => { if (firstPath.current === location.pathname) return; firstPath.current = location.pathname; mainRef.current?.focus({ preventScroll: true }); const label = flat.find((i) => (i.end ? location.pathname === i.to : location.pathname.startsWith(i.to)))?.label; if (label) announce(`${label} page`); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen((v) => !v); } };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
@@ -163,7 +164,7 @@ export function AppShell() {
               </div>
             ))}
           </nav>
-          <div className="sidebar-foot"><button type="button" className="nav-link" style={{ width: '100%', border: 0, background: 'transparent' }} onClick={() => setPaletteOpen(true)} aria-label="Open command search"><Command size={20} aria-hidden /><span className="nav-label">Quick search <kbd className="k">Ctrl K</kbd></span></button></div>
+          <div className="sidebar-foot"><button type="button" className="nav-link" style={{ width: '100%', border: 0, background: 'transparent' }} onClick={() => setPaletteOpen(true)} ><Command size={20} aria-hidden /><span className="nav-label">Quick search <kbd className="k">Ctrl K</kbd></span></button></div>
         </aside>
         <div className="app-main">
           <header className="topbar sf-no-print">
@@ -174,9 +175,10 @@ export function AppShell() {
             <div className="topbar-right">
               <ConnectivityIndicator />
               <IconButton label="Search screens (Ctrl+K)" onClick={() => setPaletteOpen(true)} className="hide-sm"><Search size={20} /></IconButton>
-              <Dropdown triggerClassName="sf-icon-btn" triggerLabel="Account menu" trigger={<span className="avatar">{initials || '?'}</span>} entries={userEntries} />
+              <Dropdown triggerClassName="sf-icon-btn" trigger={<><span className="avatar" aria-hidden="true">{initials || '?'}</span><span className="sf-sr-only">Account menu</span></>} entries={userEntries} />
             </div>
           </header>
+          {offlineSession ? <div style={{ padding: '12px 24px 0' }}><Banner tone="warn" title="Offline — using your last signed-in session.">Your sign-in will be verified when the connection returns. Cash sales are kept on this device as provisional until the server accepts them.</Banner></div> : null}
           {me && !me.user.emailVerified && mode === 'live' ? <div style={{ padding: '12px 24px 0' }}><Banner tone="info" title="Verify your email.">We sent you a verification link. You can keep working in the meantime.</Banner></div> : null}
           <main id="main" ref={mainRef} tabIndex={-1} style={{ outline: 'none' }}>
             <Outlet />

@@ -70,7 +70,7 @@ export function Popover({ trigger, children, label, triggerClassName }: { trigge
   }, [open]);
   return (
     <div className="sf-menu-wrap" ref={wrap} onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
-      <button type="button" className={triggerClassName ?? 'sf-btn sf-btn-secondary'} aria-expanded={open} aria-controls={open ? id : undefined} aria-label={label} onClick={() => setOpen((v) => !v)}>{trigger}</button>
+      <button type="button" className={triggerClassName ?? 'sf-btn sf-btn-secondary'} aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? id : undefined} onClick={() => setOpen((v) => !v)}>{trigger}</button>
       {open ? <div id={id} role="group" aria-label={label} className="sf-popover">{children(() => setOpen(false))}</div> : null}
     </div>
   );

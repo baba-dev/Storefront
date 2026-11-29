@@ -21,3 +21,8 @@ Build the complete production-quality POS and merchant back office, replacing is
 - Keep demo fixtures isolated to preview/demo mode.
 
 See GitHub issue #3 for the full phase checklist and definition of done.
+
+## Delivery status (see PR description for test results)
+Implemented: design system (`packages/ui`), sign-in/up/recovery UI, onboarding wizard, register (scanner, search, cart, holds, discounts,
+customers, cash/manual tender, receipts, shifts, returns), merchant screens, offline cache + unsynced-sale queue, PWA shell, demo sandbox,
+component gallery (`/gallery`), unit/component/E2E/axe tests. Contract assumptions and gaps: `docs/handoffs/pr-b-contract-notes.md`.

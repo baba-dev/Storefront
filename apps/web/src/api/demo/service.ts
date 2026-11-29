@@ -38,12 +38,14 @@ function load(): DB {
 }
 const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(db)); } catch { /* quota: demo state is best effort */ } };
 
-let fault: 'outage' | null = null;
+let fault: 'outage' | 'lose-response' | null = null;
 export const demoControls = {
   setRole(role: StorefrontRole) { db.role = role; save(); },
   getRole: () => db.role,
   setOutage(on: boolean) { fault = on ? 'outage' : null; },
   isOutage: () => fault === 'outage',
+  /** The server commits the NEXT checkout but the response never arrives (tests idempotent recovery). */
+  loseNextCheckoutResponse() { fault = 'lose-response'; },
   /** Simulates another register selling units, to demonstrate STOCK_CONFLICT handling. */
   sellOutside(variantId: string, quantity: number) {
     const row = db.inventory.find((i) => i.variantId === variantId && i.storeId === DEMO_IDS.storeMain);
@@ -64,6 +66,7 @@ async function run<T>(fn: () => T, perm?: Parameters<typeof can>[1]): Promise<T>
   if (perm && !can(db.role, perm)) fail(403, 'FORBIDDEN', 'Your role does not allow this action.');
   const result = fn();
   save();
+  if (fault === 'lose-response' && perm === 'sales:create') { fault = null; throw new StorefrontApiError('NETWORK_UNAVAILABLE', 'Response lost (demo simulation)', 0); }
   return structuredClone(result);
 }
 
@@ -303,3 +306,6 @@ export const demoApi: Api = {
   wooEvents: () => run((): WooEvent[] => (db.woo.lastSyncAt ? [{ id: uid(), type: 'demo.sync', status: 'ok', at: db.woo.lastSyncAt, message: 'Demo sync (no real WooCommerce store)', attempts: 1 }] : []), 'integrations:manage'),
 };
 export const demoRegistersList = () => db.registers;
+
+// Demo-only simulation hooks (never present in live mode: this module is only loaded after explicit demo opt-in).
+if (typeof window !== 'undefined') (window as unknown as { __storefrontDemo?: typeof demoControls }).__storefrontDemo = demoControls;

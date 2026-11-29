@@ -28,3 +28,20 @@ jobs:
         run: pnpm build
       - name: Apply local D1 migrations
         run: pnpm db:local
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.29.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm --filter @storefront/web exec playwright install --with-deps chromium
+      - name: Playwright E2E (demo sandbox, mocked live API, a11y, PWA)
+        run: pnpm --filter @storefront/web e2e
+        env:
+          CI: 'true'

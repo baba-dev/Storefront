@@ -29,7 +29,7 @@ function LineDiscount({ line }: { line: CartLine }) {
   const gross = line.unitPriceMinor * line.quantity;
   const minor = kind === 'percent' ? (Number(val) >= 0 && Number(val) <= 100 && val ? Math.round(gross * Number(val) / 100) : null) : parseMajor(val || '0', currency, locale);
   return (
-    <Popover label={`Discount for ${line.name}`} triggerClassName="sf-btn sf-btn-ghost sf-btn-sm" trigger={<><Percent size={14} aria-hidden />{line.discountMinor ? `−${fmt(line.discountMinor)}` : 'Discount'}</>}>
+    <Popover label={`Discount for ${line.name}`} triggerClassName="sf-btn sf-btn-ghost sf-btn-sm" trigger={<><Percent size={14} aria-hidden />{line.discountMinor ? `−${fmt(line.discountMinor)}` : 'Discount'}<span className="sf-sr-only"> for {line.name}</span></>}>
       {(close) => (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); if (minor !== null) { set(line.variantId, minor); close(); } }}>
           <Field label="Type"><Select value={kind} onChange={(e) => setKind(e.target.value as 'amount' | 'percent')}><option value="amount">Amount ({currency})</option><option value="percent">Percent (%)</option></Select></Field>

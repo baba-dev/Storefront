@@ -22,7 +22,7 @@ export type CatalogCacheRecord = {
 export type CartDraftRecord = {
   key: string; accountId: string; organizationId: string; storeId: string;
   registerId: string; dataJson: string; updatedAt: number;
-  kind?: 'current' | 'held' | 'session'; label?: string;
+  kind?: 'current' | 'held' | 'session' | 'cache' | 'me'; label?: string;
 };
 export type PendingSaleStatus = 'unconfirmed' | 'provisional' | 'syncing' | 'conflict';
 export type PendingSaleRecord = {
@@ -139,3 +139,22 @@ export async function readCachedSession<T>(scope: Scope): Promise<T | null> {
   try { return row ? (JSON.parse(row.dataJson) as T) : null; } catch { return null; }
 }
 export const clearCachedSession = async (scope: Scope): Promise<void> => { if (scope.registerId) await offlineDB.drafts.delete(`${base(scope)}:${scope.registerId}:session`); };
+
+/* ---------- small JSON read-through caches (registers, categories) + last signed-in identity ---------- */
+type CacheScope = { accountId: string; organizationId: string };
+const cacheKey = (s: CacheScope, name: string) => `${s.accountId}:${s.organizationId}:cache:${name}`;
+export async function putJsonCache(scope: CacheScope, name: string, data: unknown): Promise<void> {
+  await offlineDB.drafts.put({ key: cacheKey(scope, name), accountId: scope.accountId, organizationId: scope.organizationId, storeId: '', registerId: '', dataJson: JSON.stringify(data), updatedAt: Date.now(), kind: 'cache' });
+}
+export async function getJsonCache<T>(scope: CacheScope, name: string): Promise<T | null> {
+  const row = await offlineDB.drafts.get(cacheKey(scope, name));
+  try { return row ? (JSON.parse(row.dataJson) as T) : null; } catch { return null; }
+}
+/** Last identity for offline restarts. Holds profile/role/store names only: never tokens, passwords or the CSRF token. */
+export async function cacheLastMe(kind: 'live' | 'demo', accountId: string, organizationId: string, me: unknown): Promise<void> {
+  await offlineDB.drafts.put({ key: `last-me:${kind}`, accountId, organizationId, storeId: '', registerId: '', dataJson: JSON.stringify(me), updatedAt: Date.now(), kind: 'me' });
+}
+export async function readLastMe<T>(kind: 'live' | 'demo'): Promise<T | null> {
+  const row = await offlineDB.drafts.get(`last-me:${kind}`);
+  try { return row ? (JSON.parse(row.dataJson) as T) : null; } catch { return null; }
+}

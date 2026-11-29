@@ -15,8 +15,10 @@ export function registerServiceWorker(): void {
       });
     }).catch(() => undefined);
   });
+  // Reload only when an EXISTING controller is replaced by a user-approved update — never on the very first install.
+  const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) return; reloading = true; window.location.reload(); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadController || reloading) return; reloading = true; window.location.reload(); });
 }
 /** Ask the waiting worker to take over. Only called after the user clicks "Reload" so open carts are never disrupted. */
 export function applyUpdate(reg: ServiceWorkerRegistration) { reg.waiting?.postMessage({ type: 'SKIP_WAITING' }); }

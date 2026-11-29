@@ -8,12 +8,12 @@ import { useSession } from '../../state/session';
 import { cartItemCount, estimateTotals, scopeKeyOf, useCart, type CartState } from '../../state/cart';
 import { useConnectivity } from '../../state/connectivity';
 import { usePrefs } from '../../state/prefs';
-import { cacheSession, deleteCurrentCart, deleteHeldCart, holdCart, listHeldCarts, loadCurrentCart, readCachedSession, saveCurrentCart, useLiveQuery, type CartDraftRecord, type Scope } from '../../lib/offline-db';
+import { cacheSession, getJsonCache, putJsonCache, deleteCurrentCart, deleteHeldCart, holdCart, listHeldCarts, loadCurrentCart, readCachedSession, saveCurrentCart, useLiveQuery, type CartDraftRecord, type Scope } from '../../lib/offline-db';
 import { exactMatch, fuzzySearch } from '../../lib/fuzzy';
 import { newId, formatDateTime } from '../../lib/format';
 import { useMoney } from '../../components/useMoney';
 import { ErrorPanel } from '../../components/QueryBoundary';
-import type { RegisterSession } from '../../api';
+import type { Category, Register, RegisterSession } from '../../api';
 import { useCatalog, useStock, type Sellable } from './catalog';
 import { CartPanel } from './Cart';
 import { CloseShift, OpenShift } from './Shift';
@@ -39,7 +39,14 @@ export function Register() {
   const storeId = workspace.storeId;
   const registerId = workspace.registerId;
 
-  const registersQ = useQuery({ queryKey: ['registers'], queryFn: () => api.listRegisters(), retry: false });
+  const registersQ = useQuery({
+    queryKey: ['registers'], retry: false,
+    queryFn: async () => {
+      const scopeKey = { accountId, organizationId };
+      try { const list = await api.listRegisters(); await putJsonCache(scopeKey, 'registers', list); return list; }
+      catch (e) { if (e instanceof StorefrontApiError && (e.status === 0 || e.status >= 500)) { const cached = await getJsonCache<Register[]>(scopeKey, 'registers'); if (cached) return cached; } throw e; }
+    },
+  });
   const storeRegisters = useMemo(() => (registersQ.data ?? []).filter((r) => r.storeId === storeId && r.active), [registersQ.data, storeId]);
 
   // Auto-pick the only register of a store.
@@ -94,7 +101,14 @@ export function Register() {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const categoriesQ = useQuery({ queryKey: ['categories'], queryFn: () => api.listCategories(), retry: false, staleTime: 5 * 60_000 });
+  const categoriesQ = useQuery({
+    queryKey: ['categories'], retry: false, staleTime: 5 * 60_000,
+    queryFn: async () => {
+      const scopeKey = { accountId, organizationId };
+      try { const list = await api.listCategories(); await putJsonCache(scopeKey, 'categories', list); return list; }
+      catch (e) { if (e instanceof StorefrontApiError && (e.status === 0 || e.status >= 500)) { const cached = await getJsonCache<Category[]>(scopeKey, 'categories'); if (cached) return cached; } throw e; }
+    },
+  });
   const visible = useMemo(() => {
     const inCat = category ? catalog.filter((c) => c.categoryId === category) : catalog;
     return fuzzySearch(inCat, search.trim(), 200);
@@ -185,8 +199,8 @@ export function Register() {
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const exact = exactMatch(catalog, search); if (exact) { addItem(exact); setSearch(''); } else if (visible.length === 1) { addItem(visible[0]!); setSearch(''); } else if (search.trim()) void handleCode(search); } if (e.key === 'Escape') setSearch(''); }} />
           <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
           <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => setHeldOpen(true)}>Held{held.length ? ` (${held.length})` : ''}</Button>
-          {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary" aria-label="Find a sale to return"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
-          <Dropdown triggerClassName="sf-btn sf-btn-secondary" triggerLabel="Shift options" trigger={<><Clock size={18} aria-hidden />{registerName}</>} entries={[
+          {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
+          <Dropdown triggerClassName="sf-btn sf-btn-secondary" trigger={<><Clock size={18} aria-hidden />{registerName}<span className="sf-sr-only"> shift options</span></>} entries={[
             { type: 'label', id: 'l', label: `Opened ${formatDateTime(session.openedAt)}` },
             { id: 'close', label: 'Close shift…', onSelect: () => setCloseOpen(true) },
             { id: 'switch', label: 'Switch register', onSelect: () => setRegister(null) },
@@ -212,7 +226,7 @@ export function Register() {
                 const low = p.trackStock && avail !== undefined && avail > 0 && avail <= 5;
                 return (
                   <li key={p.variantId}>
-                    <button type="button" className="product-card" style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }} aria-label={`${p.name}, ${fmt(p.priceMinor)}${out ? ', out of stock' : ''}`}>
+                    <button type="button" className="product-card" style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
                       <span className="product-art" aria-hidden>{initials(p.productName)}</span>
                       <span className="product-body">
                         <strong>{p.productName}</strong>
