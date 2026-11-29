@@ -1,0 +1,240 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { calculateLine, quoteSale, type SaleVariant } from '@storefront/domain';
+import { checkoutRequestSchema } from '@storefront/contracts';
+import type { AppEnv, ApiContext } from './types';
+import { asData,apiId,now,fail,jsonBody,pageLimit,parseBody,principal,requirePermission,sqlError } from './types';
+import { sha256 } from './security';
+
+const sales=new Hono<AppEnv>();
+const id=z.string().uuid();
+const minor=z.number().int().nonnegative().safe();
+const activeSession=async(c:ApiContext,sessionId:string)=>{
+ const p=principal(c);
+ const row=await c.env.DB.prepare(\`SELECT s.id,s.register_id AS registerId,r.store_id AS storeId,s.opening_cash_minor AS openingCashMinor
+ FROM register_sessions s JOIN registers r ON r.id=s.register_id AND r.organization_id=s.organization_id
+ WHERE s.id=? AND s.organization_id=? AND s.closed_at IS NULL\`).bind(sessionId,p.organizationId).first<{id:string;registerId:string;storeId:string;openingCashMinor:number}>();
+ if(!row)fail('SESSION_CLOSED','Register session is not open.',409);
+ return row!;
+};
+sales.post('/register-sessions/open',async c=>{
+ const p=requirePermission(c,'register:open');
+ const body=parseBody(await jsonBody(c),z.object({registerId:id,openingCashMinor:minor.default(0)}));
+ const reg=await c.env.DB.prepare('SELECT store_id AS storeId FROM registers WHERE id=? AND organization_id=?').bind(body.registerId,p.organizationId).first();
+ if(!reg)fail('NOT_FOUND','Register not found.',404);
+ const idValue=apiId(),timestamp=now();
+ try{await c.env.DB.batch([
+  c.env.DB.prepare('INSERT INTO register_sessions(id,organization_id,register_id,opened_by,opened_at,opening_cash_minor) VALUES(?,?,?,?,?,?)')
+  .bind(idValue,p.organizationId,body.registerId,p.userId,timestamp,body.openingCashMinor),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)').bind(apiId(),p.organizationId,p.userId,'register.opened',idValue,timestamp)
+ ]);}catch(err){sqlError(err);}
+ return c.json(asData({id:idValue,registerId:body.registerId,openingCashMinor:body.openingCashMinor,openedAt:timestamp}),201);
+});
+sales.get('/register-sessions/active',async c=>{
+ const p=requirePermission(c,'register:open'),registerId=c.req.query('registerId');
+ if(!registerId)fail('VALIDATION_ERROR','registerId is required.',422);
+ const row=await c.env.DB.prepare(\`SELECT s.id,s.register_id AS registerId,s.opened_at AS openedAt,s.opening_cash_minor AS openingCashMinor
+ FROM register_sessions s JOIN registers r ON r.id=s.register_id
+ WHERE s.register_id=? AND s.organization_id=? AND r.organization_id=? AND s.closed_at IS NULL\`)
+ .bind(registerId,p.organizationId,p.organizationId).first();
+ return c.json(asData(row));
+});
+sales.get('/register-sessions/:id/summary',async c=>{
+ const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
+ const session=await c.env.DB.prepare('SELECT id,opening_cash_minor AS openingCashMinor,closed_at AS closedAt,closing_cash_minor AS closingCashMinor FROM register_sessions WHERE id=? AND organization_id=?').bind(sessionId,p.organizationId).first();
+ if(!session)fail('NOT_FOUND','Register session not found.',404);
+ const byMethod=await c.env.DB.prepare(\`SELECT pay.method,COUNT(*) AS transactions,COALESCE(SUM(pay.amount_minor),0) AS amountMinor
+ FROM order_payments pay JOIN orders o ON o.id=pay.order_id
+ WHERE o.organization_id=? AND o.register_session_id=? AND o.status='completed'
+ GROUP BY pay.method\`).bind(p.organizationId,sessionId).all();
+ const cash=byMethod.results.find(x=>x.method==='cash');
+ const movements=await c.env.DB.prepare('SELECT COALESCE(SUM(amount_minor),0) AS amountMinor FROM cash_movements WHERE organization_id=? AND register_session_id=?').bind(p.organizationId,sessionId).first<{amountMinor:number}>();
+ const refunds=await c.env.DB.prepare(\`SELECT COALESCE(SUM(rf.amount_minor),0) AS amountMinor FROM refunds rf JOIN orders o ON o.id=rf.order_id WHERE rf.organization_id=? AND o.register_session_id=? AND rf.method='cash'\`).bind(p.organizationId,sessionId).first<{amountMinor:number}>();
+ const expected=Number(session.openingCashMinor)+Number(cash?.amountMinor??0)+Number(movements?.amountMinor??0)-Number(refunds?.amountMinor??0);
+ return c.json(asData({session,payments:byMethod.results,expectedCashMinor:expected,cashDifferenceMinor:session.closingCashMinor===null?null:Number(session.closingCashMinor)-expected}));
+});
+sales.post('/register-sessions/:id/cash-movements',async c=>{
+ const p=requirePermission(c,'register:close'),session=await activeSession(c,c.req.param('id'));
+ const body=parseBody(await jsonBody(c),z.object({amountMinor:z.number().int().safe().refine(x=>x!==0),reason:z.string().trim().min(3).max(180)}));
+ const rowId=apiId();
+ await c.env.DB.batch([
+  c.env.DB.prepare('INSERT INTO cash_movements(id,organization_id,register_session_id,actor_id,amount_minor,reason,created_at) VALUES(?,?,?,?,?,?,?)')
+  .bind(rowId,p.organizationId,session.id,p.userId,body.amountMinor,body.reason,now()),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+  .bind(apiId(),p.organizationId,p.userId,'cash.movement',session.id,JSON.stringify(body),now())
+ ]);
+ return c.json(asData({id:rowId,...body}),201);
+});
+sales.post('/register-sessions/:id/close',async c=>{
+ const p=requirePermission(c,'register:close'),body=parseBody(await jsonBody(c),z.object({closingCashMinor:minor,notes:z.string().max(400).optional()}));
+ const session=await activeSession(c,c.req.param('id'));
+ const timestamp=now();
+ try{
+  const results=await c.env.DB.batch([
+   c.env.DB.prepare('UPDATE register_sessions SET closed_at=?,closing_cash_minor=? WHERE id=? AND organization_id=? AND closed_at IS NULL')
+   .bind(timestamp,body.closingCashMinor,session.id,p.organizationId),
+   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,p.userId,'register.closed',session.id,JSON.stringify(body),timestamp)
+  ]);
+  if((results[0]?.meta.changes??0)!==1)fail('SESSION_CLOSED','Session already closed.',409);
+ }catch(err){sqlError(err);}
+ return c.json(asData({id:session.id,closedAt:timestamp,closingCashMinor:body.closingCashMinor}));
+});
+sales.post('/checkout',async c=>{
+ const p=requirePermission(c,'sales:create');
+ const body=parseBody(await jsonBody(c),checkoutRequestSchema);
+ if(c.req.header('Idempotency-Key')!==body.idempotencyKey)fail('IDEMPOTENCY_REQUIRED','Idempotency-Key header must match request body.',422);
+ if(body.lines.some(line=>(line.discountMinor??0)>0)&&p.role==='cashier')fail('FORBIDDEN','Cashiers require manager approval for discounts.',403);
+ const hash=await sha256(JSON.stringify(body));
+ const prior=await c.env.DB.prepare('SELECT request_hash AS hash,response FROM idempotency_keys WHERE organization_id=? AND key=?')
+ .bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
+ if(prior){
+  if(prior.hash!==hash)fail('DUPLICATE_IDEMPOTENCY_CONFLICT','The idempotency key was used for another request.',409);
+  return c.json(JSON.parse(prior.response));
+ }
+ const session=await activeSession(c,body.registerSessionId);
+ const variantIds=body.lines.map(line=>line.variantId),placeholders=variantIds.map(()=>'?').join(',');
+ const fetched=await c.env.DB.prepare(\`SELECT v.id,v.name,v.sku,v.price_minor AS priceMinor,v.tax_rate_bps AS taxRateBps,
+ v.currency,v.track_stock AS trackStock,COALESCE(sb.quantity,0) AS available
+ FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id AND p.status='active'
+ LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.variant_id=v.id AND sb.store_id=?
+ WHERE v.organization_id=? AND v.id IN (\${placeholders})\`).bind(session.storeId,p.organizationId,...variantIds).all();
+ const variants=new Map<string,SaleVariant>();
+ for(const value of fetched.results as Record<string,unknown>[])variants.set(String(value.id),{
+  id:String(value.id),name:String(value.name),sku:value.sku===null?null:String(value.sku),
+  priceMinor:Number(value.priceMinor),taxRateBps:Number(value.taxRateBps),
+  currency:String(value.currency),trackStock:Boolean(value.trackStock),available:Number(value.available)
+ });
+ let quote:ReturnType<typeof quoteSale>;
+ try{quote=quoteSale(body.lines,variants,body.tender);}catch(e){
+  const message=e instanceof Error?e.message:'Invalid checkout';
+  if(message.includes('INSUFFICIENT_STOCK'))fail('STOCK_CONFLICT','Insufficient inventory for this sale.',409);
+  fail('INVALID_CHECKOUT',message,422);
+ }
+ const orderId=apiId(),timestamp=now(),change=quote!.changeMinor,amount=quote!.totals.totalMinor;
+ const response=asData({id:orderId,status:'completed',currency:quote!.currency,...quote!.totals,changeMinor:change,storeId:session.storeId,
+  paymentMethod:body.tender.method,paymentVerification:'cashier_attested',createdAt:timestamp});
+ const statements:D1PreparedStatement[]=[
+  c.env.DB.prepare(\`INSERT INTO orders(id,organization_id,store_id,register_session_id,cashier_id,status,currency,subtotal_minor,discount_minor,tax_minor,total_minor,created_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)\`).bind(orderId,p.organizationId,session.storeId,session.id,p.userId,'completed',quote!.currency,quote!.totals.subtotalMinor,quote!.totals.discountMinor,quote!.totals.taxMinor,amount,timestamp)
+ ];
+ for(const line of quote!.lines){
+  statements.push(c.env.DB.prepare(\`INSERT INTO order_items(id,order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,discount_minor,tax_minor,total_minor) VALUES(?,?,?,?,?,?,?,?,?,?)\`)
+  .bind(apiId(),orderId,line.variantId,line.nameSnapshot,line.skuSnapshot,line.quantity,line.unitPriceMinor,line.discountMinor,line.taxMinor,line.totalMinor));
+  if(variants.get(line.variantId)?.trackStock){
+   statements.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,created_at) VALUES(?,?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,session.storeId,line.variantId,-line.quantity,'sale',orderId,timestamp));
+  }
+ }
+ statements.push(c.env.DB.prepare('INSERT INTO order_payments(id,order_id,method,amount_minor,status,reference) VALUES(?,?,?,?,?,?)')
+  .bind(apiId(),orderId,body.tender.method,amount,'confirmed_manual',null));
+ statements.push(c.env.DB.prepare('INSERT INTO idempotency_keys(organization_id,key,request_hash,response,created_at) VALUES(?,?,?,?,?)')
+  .bind(p.organizationId,body.idempotencyKey,hash,JSON.stringify(response),timestamp));
+ statements.push(c.env.DB.prepare('INSERT INTO sync_outbox(id,organization_id,event_type,payload_json,created_at) VALUES(?,?,?,?,?)')
+  .bind(apiId(),p.organizationId,'sale.completed',JSON.stringify({orderId,storeId:session.storeId}),timestamp));
+ try{await c.env.DB.batch(statements);}catch(err){
+  const competing=await c.env.DB.prepare('SELECT request_hash AS hash,response FROM idempotency_keys WHERE organization_id=? AND key=?')
+  .bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
+  if(competing){if(competing.hash===hash)return c.json(JSON.parse(competing.response));fail('DUPLICATE_IDEMPOTENCY_CONFLICT','Idempotency key already used.',409);}
+  const msg=String(err);
+  if(msg.includes('SESSION_CLOSED'))fail('SESSION_CLOSED','Register was closed before checkout completed.',409);
+  sqlError(err);
+ }
+ return c.json(response,201);
+});
+sales.get('/orders',async c=>{
+ const p=requirePermission(c,'sales:read'),limit=pageLimit(c.req.query('limit')),cursor=c.req.query('cursor')??'';
+ const storeId=c.req.query('storeId')??'';
+ if(storeId){
+  const belongs=await c.env.DB.prepare('SELECT 1 FROM stores WHERE id=? AND organization_id=?').bind(storeId,p.organizationId).first();
+  if(!belongs)fail('NOT_FOUND','Store not found.',404);
+ }
+ const rows=await c.env.DB.prepare(\`SELECT id,store_id AS storeId,register_session_id AS registerSessionId,status,currency,
+ subtotal_minor AS subtotalMinor,discount_minor AS discountMinor,tax_minor AS taxMinor,total_minor AS totalMinor,created_at AS createdAt
+ FROM orders WHERE organization_id=? AND id>? AND (?='' OR store_id=?) ORDER BY id LIMIT ?\`)
+ .bind(p.organizationId,cursor,storeId,storeId,limit+1).all();
+ const items=rows.results as Record<string,unknown>[];
+ return c.json({data:items.slice(0,limit),page:{cursor:items.length>limit?String(items[limit-1]?.id):null}});
+});
+async function loadOrder(c:ApiContext,orderId:string){
+ const p=principal(c);
+ const order=await c.env.DB.prepare(\`SELECT id,store_id AS storeId,register_session_id AS registerSessionId,cashier_id AS cashierId,
+ status,currency,subtotal_minor AS subtotalMinor,discount_minor AS discountMinor,tax_minor AS taxMinor,
+ total_minor AS totalMinor,created_at AS createdAt FROM orders WHERE id=? AND organization_id=?\`).bind(orderId,p.organizationId).first();
+ if(!order)fail('NOT_FOUND','Order not found.',404);
+ const items=await c.env.DB.prepare(\`SELECT id,variant_id AS variantId,name_snapshot AS name,
+ sku_snapshot AS sku,quantity,unit_price_minor AS unitPriceMinor,discount_minor AS discountMinor,
+ tax_minor AS taxMinor,total_minor AS totalMinor FROM order_items WHERE order_id=?\`).bind(orderId).all();
+ const payments=await c.env.DB.prepare('SELECT id,method,amount_minor AS amountMinor,status FROM order_payments WHERE order_id=?').bind(orderId).all();
+ return {...order,items:items.results,payments:payments.results};
+}
+sales.get('/orders/:id',async c=>{
+ requirePermission(c,'sales:read');return c.json(asData(await loadOrder(c,c.req.param('id'))));
+});
+sales.get('/orders/:id/receipt',async c=>{
+ requirePermission(c,'sales:read');const order=await loadOrder(c,c.req.param('id'));
+ const p=principal(c);const store=await c.env.DB.prepare('SELECT name FROM stores WHERE id=? AND organization_id=?').bind(order.storeId,p.organizationId).first();
+ const organization=await c.env.DB.prepare('SELECT name,currency FROM organizations WHERE id=?').bind(p.organizationId).first();
+ return c.json(asData({organization,store,order}));
+});
+sales.post('/orders/:id/returns',async c=>{
+ const p=requirePermission(c,'sales:refund'),order=await loadOrder(c,c.req.param('id'));
+ if(order.status!=='completed')fail('ORDER_NOT_REFUNDABLE','Order is not completed.',409);
+ const schema=z.object({reason:z.string().trim().min(3).max(250),method:z.enum(['cash','external_card','manual_upi']),
+ items:z.array(z.object({orderItemId:id,quantity:z.number().int().positive(),restock:z.boolean().default(false)})).min(1).max(100)});
+ const body=parseBody(await jsonBody(c),schema);
+ const ids=new Set(body.items.map(i=>i.orderItemId));
+ if(ids.size!==body.items.length)fail('DUPLICATE_RETURN_LINE','A return item cannot be repeated.',422);
+ const refundId=apiId(),timestamp=now(),stmts:D1PreparedStatement[]=[];
+ const itemMap=new Map((order.items as Record<string,unknown>[]).map(item=>[String(item.id),item]));
+ let totalMinor=0;
+ const currentReturned=await c.env.DB.prepare('SELECT ri.order_item_id AS id,COALESCE(SUM(ri.quantity),0) AS quantity FROM refund_items ri JOIN refunds r ON r.id=ri.refund_id WHERE r.order_id=? AND r.organization_id=? GROUP BY ri.order_item_id').bind(order.id,p.organizationId).all();
+ const returned=new Map(currentReturned.results.map(row=>[String(row.id),Number(row.quantity)]));
+ const inserts:{item:Record<string,unknown>;quantity:number;restock:boolean;amountMinor:number}[]=[];
+ for(const requested of body.items){
+  const line=itemMap.get(requested.orderItemId);
+  if(!line)fail('NOT_FOUND','Order item not found.',404);
+  const sold=Number(line.quantity),already=returned.get(requested.orderItemId)??0;
+  if(already+requested.quantity>sold)fail('REFUND_QUANTITY_EXCEEDED','Refund exceeds the purchased quantity.',409);
+  const amount=Math.round(Number(line.totalMinor)*(already+requested.quantity)/sold)-Math.round(Number(line.totalMinor)*already/sold);
+  totalMinor+=amount;
+  if(!Number.isSafeInteger(totalMinor))fail('AMOUNT_OVERFLOW','Refund exceeds currency precision.',422);
+  inserts.push({item:line,quantity:requested.quantity,restock:requested.restock,amountMinor:amount});
+ }
+ stmts.push(c.env.DB.prepare('INSERT INTO refunds(id,organization_id,order_id,actor_id,amount_minor,reason,method,created_at) VALUES(?,?,?,?,?,?,?,?)')
+ .bind(refundId,p.organizationId,order.id,p.userId,totalMinor,body.reason,body.method,timestamp));
+ for(const entry of inserts){
+  stmts.push(c.env.DB.prepare('INSERT INTO refund_items(id,refund_id,order_item_id,quantity,amount_minor,restock) VALUES(?,?,?,?,?,?)')
+  .bind(apiId(),refundId,entry.item.id,entry.quantity,entry.amountMinor,entry.restock?1:0));
+  if(entry.restock&&entry.item.variantId)stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,created_at) VALUES(?,?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,order.storeId,entry.item.variantId,entry.quantity,'return',refundId,timestamp));
+ }
+ stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+ .bind(apiId(),p.organizationId,p.userId,'sale.refunded',order.id,JSON.stringify({refundId,amountMinor:totalMinor}),timestamp));
+ try{await c.env.DB.batch(stmts);}catch(err){sqlError(err);}
+ return c.json(asData({id:refundId,orderId:order.id,amountMinor:totalMinor,method:body.method,refundVerification:'cashier_attested',createdAt:timestamp}),201);
+});
+sales.get('/reports/summary',async c=>{
+ const p=requirePermission(c,'reports:read'),storeId=c.req.query('storeId')??'';
+ const from=Number(c.req.query('from')??0),to=Number(c.req.query('to')??now()+1);
+ if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||to<from)fail('VALIDATION_ERROR','Invalid date range.',422);
+ const row=await c.env.DB.prepare(\`SELECT COUNT(*) AS orderCount,COALESCE(SUM(total_minor),0) AS grossSalesMinor,COALESCE(SUM(tax_minor),0) AS taxMinor
+ FROM orders WHERE organization_id=? AND status='completed' AND created_at>=? AND created_at<?
+ AND (?='' OR store_id=?)\`).bind(p.organizationId,from,to,storeId,storeId).first();
+ const refunds=await c.env.DB.prepare(\`SELECT COALESCE(SUM(rf.amount_minor),0) AS refundedMinor
+ FROM refunds rf JOIN orders o ON o.id=rf.order_id
+ WHERE rf.organization_id=? AND rf.created_at>=? AND rf.created_at<?
+ AND (?='' OR o.store_id=?)\`).bind(p.organizationId,from,to,storeId,storeId).first<{refundedMinor:number}>();
+ return c.json(asData({...row,refundedMinor:refunds?.refundedMinor??0,
+  netSalesMinor:Number(row?.grossSalesMinor??0)-Number(refunds?.refundedMinor??0)}));
+});
+sales.get('/reports/products',async c=>{
+ const p=requirePermission(c,'reports:read'),from=Number(c.req.query('from')??0),to=Number(c.req.query('to')??now()+1);
+ const rows=await c.env.DB.prepare(\`SELECT oi.variant_id AS variantId,oi.name_snapshot AS name,
+ SUM(oi.quantity) AS unitsSold,SUM(oi.total_minor) AS grossSalesMinor
+ FROM order_items oi JOIN orders o ON o.id=oi.order_id
+ WHERE o.organization_id=? AND o.status='completed' AND o.created_at>=? AND o.created_at<?
+ GROUP BY oi.variant_id,oi.name_snapshot ORDER BY grossSalesMinor DESC LIMIT 100\`).bind(p.organizationId,from,to).all();
+ return c.json(asData(rows.results));
+});
+export default sales;
