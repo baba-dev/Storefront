@@ -1,3 +1,8 @@
 packages:
   - "apps/*"
   - "packages/*"
+
+# pnpm 11 requires explicit approval for packages running install scripts.
+allowBuilds:
+  esbuild: true
+  workerd: true
