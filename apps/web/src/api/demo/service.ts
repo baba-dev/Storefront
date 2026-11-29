@@ -8,7 +8,7 @@ import { calculateCart, can, type StorefrontRole } from '@storefront/domain';
 import { StorefrontApiError } from '../../lib/api';
 import type {
   Api, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
-  RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TenderMethod, Variant, WooEvent, WooStatus,
+  RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TenderMethod, Transfer, Variant, WooEvent, WooStatus,
 } from '../types';
 import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
 
@@ -16,7 +16,7 @@ type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
   inventory: InventoryItem[]; movements: InventoryMovement[]; sessions: RegisterSession[]; orders: Order[]; customers: Customer[];
   idem: Record<string, { hash: string; orderId: string }>; seq: number; role: StorefrontRole; woo: { connected: boolean; siteUrl?: string; lastSyncAt?: string | null };
-  imports: Record<string, { csv: string }>;
+  imports: Record<string, { csv: string }>; transfers?: Transfer[];
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -121,6 +121,12 @@ export const demoApi: Api = {
     return product;
   }, 'catalog:write'),
   updateProduct: (idv, body) => run(() => { const p = db.products.find((x) => x.id === idv) ?? fail(404, 'NOT_FOUND', 'Product not found'); Object.assign(p, body); return p; }, 'catalog:write'),
+  createVariant: (body) => run(() => {
+    const p = db.products.find((x) => x.id === body.productId) ?? fail(404, 'NOT_FOUND', 'Product not found');
+    if (allVariants().some(({ v }) => v.sku === body.sku)) fail(409, 'DUPLICATE_SKU', `SKU ${body.sku} already exists`, [{ path: ['sku'], message: 'SKU already exists' }]);
+    const { productId: _ignored, ...rest } = body; void _ignored;
+    const v: Variant = { ...rest, id: uid(), productId: p.id }; p.variants.push(v); return v;
+  }, 'catalog:write'),
   updateVariant: (idv, body) => run(() => { const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found'); Object.assign(hit.v, body); return hit.v as Variant; }, 'catalog:write'),
   findVariantByCode: (code) => run(() => allVariants().find(({ v }) => v.barcode === code || v.sku === code)?.v ?? null, 'catalog:read'),
   previewImport: (csv) => run(() => {
@@ -167,6 +173,23 @@ export const demoApi: Api = {
     move(body.storeId, body.variantId, body.delta, body.reason, undefined, body.note);
     db.idem[`adj:${key}`] = { hash: '', orderId: '' };
     return stock(body.storeId, body.variantId);
+  }, 'inventory:write'),
+  createTransfer: (body, key) => run(() => {
+    db.transfers ??= [];
+    const prior = db.idem[`xfer:${key}`];
+    if (prior) return db.transfers.find((t) => t.id === prior.orderId)!;
+    if (body.fromStoreId === body.toStoreId) fail(422, 'VALIDATION_ERROR', 'Choose two different stores');
+    for (const l of body.lines) if (stock(body.fromStoreId, l.variantId).onHand < l.quantity) fail(409, 'STOCK_CONFLICT', 'Not enough stock at the source store');
+    const t: Transfer = { id: uid(), fromStoreId: body.fromStoreId, toStoreId: body.toStoreId, status: 'in_transit', lines: body.lines, createdAt: new Date().toISOString() };
+    for (const l of body.lines) move(body.fromStoreId, l.variantId, -l.quantity, 'transfer_out', t.id.slice(0, 8));
+    db.transfers.unshift(t); db.idem[`xfer:${key}`] = { hash: '', orderId: t.id };
+    return t;
+  }, 'inventory:write'),
+  receiveTransfer: (idv) => run(() => {
+    const t = db.transfers?.find((x) => x.id === idv) ?? fail(404, 'NOT_FOUND', 'Transfer not found');
+    if (t.status === 'received') return t;
+    for (const l of t.lines) move(t.toStoreId, l.variantId, l.quantity, 'transfer_in', t.id.slice(0, 8));
+    t.status = 'received'; return t;
   }, 'inventory:write'),
   openSession: (body) => run(() => {
     const reg = db.registers.find((r) => r.id === body.registerId) ?? fail(404, 'NOT_FOUND', 'Register not found');

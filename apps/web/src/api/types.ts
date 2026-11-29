@@ -100,6 +100,8 @@ export type ImportPreview = {
   validCount: number; errorCount: number;
 };
 
+export type Transfer = { id: Id; fromStoreId: Id; toStoreId: Id; status: 'in_transit' | 'received'; lines: { variantId: Id; quantity: number }[]; createdAt: string };
+
 export type ListParams = { cursor?: string | null; search?: string; categoryId?: string; storeId?: string; from?: string; to?: string };
 
 export type RegisterBootstrap = { products: Product[] };
@@ -129,6 +131,7 @@ export interface Api {
   getProduct(id: Id): Promise<Product>;
   createProduct(body: { name: string; categoryId?: Id | null; description?: string; variants: Omit<Variant, 'id' | 'productId'>[] }): Promise<Product>;
   updateProduct(id: Id, body: Partial<Pick<Product, 'name' | 'categoryId' | 'description' | 'active'>>): Promise<Product>;
+  createVariant(body: { productId: Id } & Omit<Variant, 'id' | 'productId'>): Promise<Variant>;
   updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'taxRateBps' | 'trackStock'>>): Promise<Variant>;
   findVariantByCode(code: string): Promise<Variant | null>;
   previewImport(csv: string): Promise<ImportPreview>;
@@ -136,6 +139,8 @@ export interface Api {
   listInventory(storeId: Id): Promise<InventoryItem[]>;
   listMovements(storeId: Id, variantId?: Id): Promise<InventoryMovement[]>;
   adjustInventory(body: { storeId: Id; variantId: Id; delta: number; reason: string; note?: string }, idempotencyKey: Id): Promise<InventoryItem>;
+  createTransfer(body: { fromStoreId: Id; toStoreId: Id; lines: { variantId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<Transfer>;
+  receiveTransfer(id: Id): Promise<Transfer>;
   openSession(body: { registerId: Id; openingCashMinor: Money }): Promise<RegisterSession>;
   activeSession(registerId: Id): Promise<RegisterSession | null>;
   closeSession(id: Id, body: { countedCashMinor: Money; notes?: string }): Promise<RegisterSession>;

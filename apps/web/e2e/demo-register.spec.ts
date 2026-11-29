@@ -1,0 +1,140 @@
+import { expect, test } from '@playwright/test';
+import { cartTotal, enterDemo, openShift, scan } from './helpers';
+
+test.describe('demo sandbox + register', () => {
+  test.beforeEach(async ({ page }) => { await enterDemo(page); });
+
+  test('demo mode is unmistakable everywhere', async ({ page }) => {
+    await expect(page.getByText(/DEMO MODE — sample data only/)).toBeVisible();
+    await expect(page).toHaveTitle(/^\[DEMO\]/);
+    await expect(page.locator('html')).toHaveAttribute('data-mode', 'demo');
+    await openShift(page);
+    await page.getByRole('button', { name: /Wireless earbuds/ }).click();
+    await page.getByTestId('pay').click();
+    await page.getByTestId('charge').click();
+    await expect(page.getByTestId('receipt').getByText('DEMO — NOT A REAL SALE')).toBeVisible();
+  });
+
+  test('scan → pay cash → receipt → order → return → close shift', async ({ page }) => {
+    await openShift(page, '500');
+    // Barcode scanner capture with focus on the page body (not in a field)
+    await scan(page, '8901000000011');
+    await expect(page.getByTestId('cart-line')).toHaveCount(1);
+    await scan(page, '8901000000011');
+    await expect(page.getByTestId('cart-count')).toHaveText('2 items');
+    await scan(page, '8901000000127'); // notebook
+    await expect(page.getByTestId('cart-line')).toHaveCount(2);
+    await expect(page.getByTestId('announcer-polite')).toContainText(/Notebook/);
+    // unknown code gives an explicit error (no silent failure)
+    await scan(page, '0000000000000');
+    await expect(page.getByText(/No product found for/).first()).toBeVisible();
+
+    const total = await cartTotal(page).innerText();
+    await page.getByTestId('pay').click();
+    await expect(page.getByTestId('amount-due')).toHaveText(total);
+    await page.getByRole('button', { name: '1', exact: true }).click(); // keypad: 1 → whole units
+    await page.getByRole('button', { name: '0', exact: true }).click();
+    await page.getByRole('button', { name: '0', exact: true }).click();
+    await page.getByRole('button', { name: '0', exact: true }).click();
+    await page.getByRole('button', { name: '0', exact: true }).click();
+    await page.getByRole('button', { name: '0', exact: true }).click(); // 100,000 → over-tender
+    await expect(page.getByTestId('change')).not.toHaveText(/^₹0\.00$/);
+    await page.getByTestId('charge').click();
+    await expect(page.getByRole('heading', { name: 'Payment recorded' })).toBeVisible();
+    await expect(page.getByTestId('change-due')).toBeVisible();
+    await expect(page.getByTestId('receipt')).toContainText('DEMO-1001');
+    await page.getByRole('button', { name: 'New sale' }).click();
+    await expect(page.getByTestId('cart-line')).toHaveCount(0);
+
+    // Order shows up in the back office
+    await page.getByRole('link', { name: 'Sales & orders' }).click();
+    await page.getByRole('link', { name: 'DEMO-1001' }).first().click();
+    await expect(page.getByRole('heading', { name: 'Order DEMO-1001' })).toBeVisible();
+
+    // Return one earbud with restock
+    await page.getByRole('button', { name: 'Return items' }).click();
+    await page.getByLabel('Return qty').first().fill('1');
+    await page.getByRole('button', { name: /^Refund/ }).click();
+    await expect(page.getByText('Return recorded by the server.')).toBeVisible();
+    await page.getByRole('button', { name: 'Done' }).click();
+    await expect(page.getByText('partially returned').first()).toBeVisible();
+
+    // Close shift: server-computed report
+    await page.getByRole('link', { name: 'Point of sale' }).click();
+    await page.getByRole('button', { name: 'Shift options' }).click();
+    await page.getByRole('menuitem', { name: 'Close shift…' }).click();
+    await page.getByLabel(/Counted cash/).fill('999999');
+    await page.getByRole('button', { name: 'Close shift' }).click();
+    await expect(page.getByTestId('shift-report')).toContainText('Cash variance');
+  });
+
+  test('search, categories, Enter on exact SKU, keyboard shortcuts', async ({ page }) => {
+    await openShift(page);
+    await page.keyboard.press('/');
+    await expect(page.getByRole('searchbox', { name: /Search products/ })).toBeFocused();
+    await page.keyboard.type('mug');
+    await expect(page.getByRole('button', { name: /Ceramic mug/ })).toBeVisible();
+    await page.getByRole('searchbox', { name: /Search products/ }).fill('CBL-003-B');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('cart-line')).toContainText('Black');
+    await page.getByRole('searchbox', { name: /Search products/ }).fill('');
+    await page.getByRole('button', { name: 'Home' }).click();
+    await expect(page.getByRole('button', { name: /Scented candle/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Wireless earbuds/ })).toHaveCount(0);
+    await page.keyboard.press('F4');
+    await expect(page.getByRole('dialog', { name: 'Take payment' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('line discount, order discount and quantity keypad', async ({ page }) => {
+    await openShift(page);
+    await page.getByRole('button', { name: /Smart speaker/ }).click(); // 2,898.00
+    await page.getByRole('button', { name: /^Quantity 1\. Edit/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '3', exact: true }).click();
+    await page.getByRole('button', { name: 'Set to 3' }).click();
+    await expect(page.getByTestId('cart-count')).toHaveText('3 items');
+    const before = await cartTotal(page).innerText();
+    await page.getByRole('button', { name: 'Order discount' }).click();
+    await page.getByRole('group', { name: 'Order discount' }).getByLabel('Value').fill('10');
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await expect(cartTotal(page)).not.toHaveText(before);
+    await expect(page.getByText('Discount').first()).toBeVisible();
+  });
+
+  test('hold and resume a sale', async ({ page }) => {
+    await openShift(page);
+    await page.getByRole('button', { name: /Canvas tote bag/ }).click();
+    await page.getByRole('button', { name: 'Hold sale (F2)' }).click();
+    await expect(page.getByTestId('cart-line')).toHaveCount(0);
+    await page.getByRole('button', { name: /^Held \(1\)/ }).click();
+    await page.getByRole('button', { name: 'Resume' }).click();
+    await expect(page.getByTestId('cart-line')).toHaveCount(1);
+  });
+
+  test('cart survives a reload (no-loss restart)', async ({ page }) => {
+    await openShift(page);
+    await page.getByRole('button', { name: /Desk lamp/ }).click();
+    await expect(page.getByTestId('cart-line')).toHaveCount(1);
+    await page.waitForTimeout(600);
+    await page.reload();
+    await expect(page.getByTestId('cart-line')).toHaveCount(1);
+  });
+
+  test('stock conflict is explained and nothing is charged', async ({ page }) => {
+    await openShift(page);
+    await page.goto('/settings');
+    await page.getByRole('tab', { name: 'Demo tools' }).click();
+    // add the single-unit item to the cart first (via the register), then sell it "elsewhere"
+    await page.getByRole('link', { name: 'Point of sale' }).click();
+    await page.getByRole('button', { name: /Ceramic mug/ }).click();
+    await page.getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('tab', { name: 'Demo tools' }).click();
+    await page.getByRole('button', { name: 'Simulate last unit sold elsewhere' }).click();
+    await page.getByRole('link', { name: 'Point of sale' }).click();
+    await page.getByTestId('pay').click();
+    await page.getByTestId('charge').click();
+    await expect(page.getByRole('dialog', { name: 'Stock changed' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Stock changed' })).toContainText('Nothing was charged');
+  });
+});

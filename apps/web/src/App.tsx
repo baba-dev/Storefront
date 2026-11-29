@@ -1,0 +1,77 @@
+import { lazy, Suspense, type ReactNode } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { EmptyState, LoadingBlock } from '@storefront/ui';
+import { ShieldAlert } from 'lucide-react';
+import { useSession } from './state/session';
+import { canAccess, type RouteKey } from './state/permissions';
+import { Recover, ServiceUnavailable, SignIn, SignUp, Splash } from './features/auth/Auth';
+import { AppShell } from './features/shell/AppShell';
+import { Overview } from './features/merchant/Overview';
+import { Setup } from './features/onboarding/Setup';
+import { useConnectivityListeners } from './state/connectivity';
+
+const Register = lazy(() => import('./features/register/Register').then((m) => ({ default: m.Register })));
+const Orders = lazy(() => import('./features/merchant/Orders').then((m) => ({ default: m.Orders })));
+const OrderDetail = lazy(() => import('./features/merchant/Orders').then((m) => ({ default: m.OrderDetail })));
+const Products = lazy(() => import('./features/merchant/Products').then((m) => ({ default: m.Products })));
+const Inventory = lazy(() => import('./features/merchant/Inventory').then((m) => ({ default: m.Inventory })));
+const Customers = lazy(() => import('./features/merchant/Customers').then((m) => ({ default: m.Customers })));
+const Reports = lazy(() => import('./features/merchant/Reports').then((m) => ({ default: m.Reports })));
+const Integrations = lazy(() => import('./features/merchant/Integrations').then((m) => ({ default: m.Integrations })));
+const Settings = lazy(() => import('./features/merchant/Settings').then((m) => ({ default: m.Settings })));
+const Gallery = lazy(() => import('./features/gallery/Gallery').then((m) => ({ default: m.Gallery })));
+
+function Protected({ children }: { children: ReactNode }) {
+  const { status } = useSession();
+  const loc = useLocation();
+  if (status === 'loading') return <Splash />;
+  if (status === 'unavailable') return <ServiceUnavailable />;
+  if (status === 'anonymous') return <Navigate to="/signin" replace state={{ from: loc.pathname + loc.search }} />;
+  return <>{children}</>;
+}
+
+/** 403-style screen when the signed-in role cannot see a route. The server still enforces every request. */
+function Gate({ route, children }: { route: RouteKey; children: ReactNode }) {
+  const { me } = useSession();
+  if (!canAccess(me?.role ?? null, route)) {
+    return <div className="page"><EmptyState icon={ShieldAlert} title="You don't have access to this area">Your role ({me?.role ?? 'unknown'}) can't open this page. Ask a manager or the account owner if you need access.</EmptyState></div>;
+  }
+  return <>{children}</>;
+}
+const page = (route: RouteKey, el: ReactNode) => <Gate route={route}><Suspense fallback={<div className="page"><LoadingBlock rows={6} /></div>}>{el}</Suspense></Gate>;
+
+/** Sends owners of brand-new organizations to onboarding. */
+function HomeRedirect() {
+  const { me, mode } = useSession();
+  if (mode === 'live' && me && (!me.organization || me.stores.length === 0) && me.role === 'owner') return <Navigate to="/setup" replace />;
+  if (me && !canAccess(me.role, 'overview')) return <Navigate to={canAccess(me.role, 'pos') ? '/pos' : canAccess(me.role, 'inventory') ? '/inventory' : '/products'} replace />;
+  return page('overview', <Overview />);
+}
+
+export function App() {
+  useConnectivityListeners();
+  const { status, mode } = useSession();
+  return (
+    <Routes>
+      <Route path="/signin" element={status === 'loading' ? <Splash /> : status === 'unavailable' ? <ServiceUnavailable /> : <SignIn />} />
+      <Route path="/signup" element={<SignUp />} />
+      <Route path="/recover" element={<Recover />} />
+      <Route path="/demo" element={<Navigate to={mode === 'demo' ? '/pos' : '/signin'} replace />} />
+      <Route path="/setup" element={<Protected><Setup /></Protected>} />
+      <Route path="/gallery" element={<Suspense fallback={<Splash />}><Gallery /></Suspense>} />
+      <Route element={<Protected><AppShell /></Protected>}>
+        <Route index element={<HomeRedirect />} />
+        <Route path="pos" element={page('pos', <Register />)} />
+        <Route path="orders" element={page('orders', <Orders />)} />
+        <Route path="orders/:id" element={page('orders', <OrderDetail />)} />
+        <Route path="products" element={page('products', <Products />)} />
+        <Route path="inventory" element={page('inventory', <Inventory />)} />
+        <Route path="customers" element={page('customers', <Customers />)} />
+        <Route path="reports" element={page('reports', <Reports />)} />
+        <Route path="integrations" element={page('integrations', <Integrations />)} />
+        <Route path="settings" element={page('settings', <Settings />)} />
+        <Route path="*" element={<div className="page"><EmptyState title="Page not found">That page doesn't exist.</EmptyState></div>} />
+      </Route>
+    </Routes>
+  );
+}

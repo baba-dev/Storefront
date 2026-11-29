@@ -1,7 +1,7 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import type {
   Api, Category, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
-  ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Variant, WooEvent, WooStatus,
+  ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus,
 } from './types';
 import { checkoutRequestSchema } from '@storefront/contracts';
 
@@ -67,6 +67,7 @@ export const liveApi: Api = {
   getProduct: (id) => one<Product>(`/api/v1/products/${id}`),
   createProduct: (body) => one<Product>('/api/v1/products', { method: 'POST', json: body }),
   updateProduct: (id, body) => one<Product>(`/api/v1/products/${id}`, { method: 'PATCH', json: body }),
+  createVariant: (body) => one<Variant>('/api/v1/variants', { method: 'POST', json: body }),
   updateVariant: (id, body) => one<Variant>(`/api/v1/variants/${id}`, { method: 'PATCH', json: body }),
   findVariantByCode: async (code) => {
     const byBarcode = await many<Variant>(`/api/v1/variants${qs({ barcode: code })}`);
@@ -78,6 +79,8 @@ export const liveApi: Api = {
   listInventory: (storeId) => allPages<InventoryItem>('/api/v1/inventory', { storeId }),
   listMovements: (storeId, variantId) => allPages<InventoryMovement>('/api/v1/inventory/movements', { storeId, variantId }),
   adjustInventory: (body, idempotencyKey) => one<InventoryItem>('/api/v1/inventory/adjustments', { method: 'POST', json: body, idempotencyKey }),
+  createTransfer: (body, key) => one<Transfer>('/api/v1/inventory/transfers', { method: 'POST', json: body, idempotencyKey: key }),
+  receiveTransfer: (id) => one<Transfer>(`/api/v1/inventory/transfers/${id}/receive`, { method: 'POST' }),
   openSession: (body) => one<RegisterSession>('/api/v1/register-sessions/open', { method: 'POST', json: body }),
   activeSession: async (registerId) => {
     try { return await one<RegisterSession | null>(`/api/v1/register-sessions/active${qs({ registerId })}`); }

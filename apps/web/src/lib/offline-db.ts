@@ -22,7 +22,7 @@ export type CatalogCacheRecord = {
 export type CartDraftRecord = {
   key: string; accountId: string; organizationId: string; storeId: string;
   registerId: string; dataJson: string; updatedAt: number;
-  kind?: 'current' | 'held'; label?: string;
+  kind?: 'current' | 'held' | 'session'; label?: string;
 };
 export type PendingSaleStatus = 'unconfirmed' | 'provisional' | 'syncing' | 'conflict';
 export type PendingSaleRecord = {
@@ -127,3 +127,15 @@ export async function purgeOfflineAccount(accountId: string): Promise<void> {
 export async function purgeAllOfflineData(): Promise<void> {
   await Promise.all([offlineDB.catalog.clear(), offlineDB.drafts.clear(), offlineDB.pendingSales.clear()]);
 }
+
+/* ---------- last-known open shift (so a reload while offline can keep selling provisional cash) ---------- */
+export async function cacheSession(scope: Scope, session: unknown): Promise<void> {
+  if (!scope.registerId) return;
+  await offlineDB.drafts.put({ key: `${base(scope)}:${scope.registerId}:session`, accountId: scope.accountId, organizationId: scope.organizationId, storeId: scope.storeId, registerId: scope.registerId, dataJson: JSON.stringify(session), updatedAt: Date.now(), kind: 'session' });
+}
+export async function readCachedSession<T>(scope: Scope): Promise<T | null> {
+  if (!scope.registerId) return null;
+  const row = await offlineDB.drafts.get(`${base(scope)}:${scope.registerId}:session`);
+  try { return row ? (JSON.parse(row.dataJson) as T) : null; } catch { return null; }
+}
+export const clearCachedSession = async (scope: Scope): Promise<void> => { if (scope.registerId) await offlineDB.drafts.delete(`${base(scope)}:${scope.registerId}:session`); };

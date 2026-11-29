@@ -1,4 +1,4 @@
-export type Searchable = { id: string; name: string; sku?: string; barcode?: string | null };
+export type Searchable = { id?: string; name: string; sku?: string; barcode?: string | null };
 
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
 

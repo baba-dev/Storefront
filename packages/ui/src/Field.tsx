@@ -48,12 +48,12 @@ export function Switch({ label, ...rest }: Omit<InputHTMLAttributes<HTMLInputEle
   );
 }
 
-export function SearchInput({ icon, shortcut, className, ...rest }: InputHTMLAttributes<HTMLInputElement> & { icon: ReactNode; shortcut?: string }) {
+export const SearchInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { icon: ReactNode; shortcut?: string }>(function SearchInput({ icon, shortcut, className, ...rest }, ref) {
   return (
     <div className={cn('sf-input-wrap', className)}>
       {icon}
-      <input type="search" className="sf-input" {...rest} />
+      <input ref={ref} type="search" className="sf-input" {...rest} />
       {shortcut ? <kbd aria-hidden="true">{shortcut}</kbd> : null}
     </div>
   );
-}
+});

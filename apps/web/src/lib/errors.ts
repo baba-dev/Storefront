@@ -1,14 +1,14 @@
 import { StorefrontApiError } from './api';
 
 export type ErrorKind = 'auth' | 'forbidden' | 'conflict' | 'validation' | 'rate' | 'unavailable' | 'offline' | 'not_found' | 'unknown';
-export type FriendlyError = { kind: ErrorKind; title: string; message: string; retryable: boolean; code: string; fieldErrors: Record<string, string> };
+export type FriendlyError = { kind: ErrorKind; title: string; message: string; retryable: boolean; code: string; fieldErrors: Record<string, string>; details: unknown };
 
 /** Map any thrown value to calm, actionable UI copy. Never exposes raw server internals. */
 export function describeError(error: unknown): FriendlyError {
   if (!(error instanceof StorefrontApiError)) {
-    return { kind: 'unknown', title: 'Something went wrong', message: 'An unexpected problem occurred. Try again.', retryable: true, code: 'UNKNOWN', fieldErrors: {} };
+    return { kind: 'unknown', title: 'Something went wrong', message: 'An unexpected problem occurred. Try again.', retryable: true, code: 'UNKNOWN', fieldErrors: {}, details: null };
   }
-  const base = { code: error.code, fieldErrors: extractFieldErrors(error.details) };
+  const base = { code: error.code, fieldErrors: extractFieldErrors(error.details), details: error.details };
   if (error.status === 0) return { ...base, kind: 'offline', title: 'You appear to be offline', message: 'We could not reach Storefront. Check your connection and try again.', retryable: true };
   if (error.status === 401) return { ...base, kind: 'auth', title: 'Session expired', message: 'Please sign in again to continue.', retryable: false };
   if (error.status === 403) return { ...base, kind: 'forbidden', title: 'Not permitted', message: error.message || 'Your role does not allow this action. Ask a manager or the account owner.', retryable: false };
