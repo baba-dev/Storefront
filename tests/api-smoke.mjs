@@ -117,6 +117,30 @@ assert.equal(dryRun.data.data.dryRun,true);
 const applied=await req('POST','/catalog/imports',{dryRun:false,storeId:owner.storeId,rows:importRows},owner,201);
 assert.equal(applied.data.data.created.length,2);
 await req('POST','/catalog/imports',{dryRun:false,rows:importRows},owner,200).then(r=>assert.equal(r.data.data.valid,false));
+
+const supplier=await req('POST','/suppliers',{name:'Test Wholesale Supplier'},owner,201);
+const purchased=await req('POST','/purchase-orders',{
+ storeId:owner.storeId,supplierId:supplier.data.data.id,
+ items:[{variantId:applied.data.data.created[0].variantId,quantity:5,unitCostMinor:10000}]
+},owner,201);
+const poId=purchased.data.data.id,poLineId=purchased.data.data.items[0].id;
+const receiptKey1=crypto.randomUUID();
+await req('POST','/purchase-orders/'+poId+'/receive',{
+ idempotencyKey:receiptKey1,items:[{itemId:poLineId,quantity:2}]
+},owner,201,receiptKey1);
+await req('POST','/purchase-orders/'+poId+'/receive',{
+ idempotencyKey:receiptKey1,items:[{itemId:poLineId,quantity:2}]
+},owner,200,receiptKey1);
+const receiptKey2=crypto.randomUUID();
+await req('POST','/purchase-orders/'+poId+'/receive',{
+ idempotencyKey:receiptKey2,items:[{itemId:poLineId,quantity:3}]
+},owner,201,receiptKey2);
+const po=await req('GET','/purchase-orders/'+poId,undefined,owner);
+assert.equal(po.data.data.status,'received');
+assert.equal(po.data.data.items[0].receivedQuantity,5);
+const stockAfterPurchase=await req('GET','/inventory?storeId='+owner.storeId,undefined,owner);
+assert.equal(stockAfterPurchase.data.data.find(row=>row.variantId===applied.data.data.created[0].variantId)?.quantity,8);
+
 const staffEmail='cashier-'+trace+'@storefront.test';
 const invite=await req('POST','/team/invitations',{email:staffEmail,role:'cashier'},owner,201);
 assert.ok(invite.data.data.devInvitationToken,'Developer-only invite token should be returned');
