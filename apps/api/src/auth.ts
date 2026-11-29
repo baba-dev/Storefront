@@ -20,7 +20,8 @@ auth.post('/auth/register',async c=>{
    c.env.DB.prepare('INSERT INTO organizations(id,name,currency,created_at) VALUES(?,?,?,?)').bind(org,body.organizationName,body.currency,ts),
    c.env.DB.prepare('INSERT INTO memberships(organization_id,user_id,role) VALUES(?,?,?)').bind(org,uid,'owner'),
    c.env.DB.prepare('INSERT INTO stores(id,organization_id,name,timezone,created_at) VALUES(?,?,?,?,?)').bind(store,org,body.storeName,'Asia/Kolkata',ts),
-   c.env.DB.prepare('INSERT INTO registers(id,organization_id,store_id,name) VALUES(?,?,?,?)').bind(reg,org,store,'Register 01')
+   c.env.DB.prepare('INSERT INTO registers(id,organization_id,store_id,name) VALUES(?,?,?,?)').bind(reg,org,store,'Register 01'),
+   c.env.DB.prepare('INSERT INTO plan_entitlements(organization_id,plan,max_stores,max_registers,max_products,created_at) VALUES(?,?,?,?,?,?)').bind(org,'free',1,1,500,ts)
   ]);
  }catch(err){sqlError(err);}
  const session=await issueSession(c,uid,org);applySessionCookie(c,session.token);
@@ -77,6 +78,9 @@ auth.get('/stores',async c=>{
 });
 auth.post('/stores',async c=>{
  const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({name:z.string().min(2).max(120),timezone:z.string().min(3).max(80).default('Asia/Kolkata')}));
+ const quota=await c.env.DB.prepare('SELECT max_stores AS limitStores FROM plan_entitlements WHERE organization_id=?').bind(p.organizationId).first<{limitStores:number}>();
+ const count=await c.env.DB.prepare('SELECT COUNT(*) AS used FROM stores WHERE organization_id=?').bind(p.organizationId).first<{used:number}>();
+ if((count?.used??0)>=(quota?.limitStores??1))fail('PLAN_LIMIT','Store limit reached for this plan.',403);
  const id=apiId();await c.env.DB.prepare('INSERT INTO stores(id,organization_id,name,timezone,created_at) VALUES(?,?,?,?,?)').bind(id,p.organizationId,body.name,body.timezone,now()).run();
  return c.json(asData({id,...body}),201);
 });
@@ -94,6 +98,9 @@ auth.post('/registers',async c=>{
  const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({storeId:z.string().uuid(),name:z.string().min(2).max(100)}));
  const store=await c.env.DB.prepare('SELECT 1 AS ok FROM stores WHERE id=? AND organization_id=?').bind(body.storeId,p.organizationId).first();
  if(!store)return fail('NOT_FOUND','Store not found.',404);
+ const quota=await c.env.DB.prepare('SELECT max_registers AS limitRegisters FROM plan_entitlements WHERE organization_id=?').bind(p.organizationId).first<{limitRegisters:number}>();
+ const count=await c.env.DB.prepare('SELECT COUNT(*) AS used FROM registers WHERE organization_id=?').bind(p.organizationId).first<{used:number}>();
+ if((count?.used??0)>=(quota?.limitRegisters??1))fail('PLAN_LIMIT','Register limit reached for this plan.',403);
  const id=apiId();await c.env.DB.prepare('INSERT INTO registers(id,organization_id,store_id,name) VALUES(?,?,?,?)').bind(id,p.organizationId,body.storeId,body.name).run();
  return c.json(asData({id,...body}),201);
 });

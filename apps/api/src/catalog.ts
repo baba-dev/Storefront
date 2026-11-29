@@ -57,6 +57,9 @@ catalog.post('/products',async c=>{
   const cat=await c.env.DB.prepare('SELECT 1 FROM categories WHERE id=? AND organization_id=?').bind(body.categoryId,p.organizationId).first();
   if(!cat)fail('NOT_FOUND','Category not found.',404);
  }
+ const quota=await c.env.DB.prepare('SELECT max_products AS maxProducts FROM plan_entitlements WHERE organization_id=?').bind(p.organizationId).first<{maxProducts:number}>();
+ const count=await c.env.DB.prepare('SELECT COUNT(*) AS used FROM products WHERE organization_id=?').bind(p.organizationId).first<{used:number}>();
+ if((count?.used??0)>=(quota?.maxProducts??500))fail('PLAN_LIMIT','Product limit reached for this plan.',403);
  const productId=apiId(),variantId=apiId(),ts=now();
  try{
  await c.env.DB.batch([
