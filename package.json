@@ -1,0 +1,23 @@
+{
+  "name": "storefront",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@11.29.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @storefront/api dev",
+    "dev:web": "pnpm --filter @storefront/web dev",
+    "build": "pnpm --filter @storefront/domain build && pnpm --filter @storefront/contracts build && pnpm --filter @storefront/db build && pnpm --filter @storefront/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @storefront/domain test",
+    "db:local": "pnpm --filter @storefront/api exec wrangler d1 migrations apply storefront-dev --local",
+    "db:remote": "pnpm --filter @storefront/api exec wrangler d1 migrations apply storefront-dev --remote",
+    "deploy": "pnpm build && pnpm --filter @storefront/api deploy"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}
