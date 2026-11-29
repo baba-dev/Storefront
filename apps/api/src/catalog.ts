@@ -171,4 +171,49 @@ catalog.patch('/customers/:id',async c=>{
  .bind(next.name,next.email,next.phone,next.notes,c.req.param('id'),p.organizationId).run();
  return c.json(asData({id:c.req.param('id'),...next}));
 });
+
+catalog.get('/inventory/transfers',async c=>{
+ const p=requirePermission(c,'inventory:read');
+ const rows=await c.env.DB.prepare(`SELECT id,from_store_id AS fromStoreId,to_store_id AS toStoreId,variant_id AS variantId,
+ quantity,status,created_at AS createdAt,received_at AS receivedAt
+ FROM transfers WHERE organization_id=? ORDER BY created_at DESC LIMIT 100`).bind(p.organizationId).all();
+ return c.json(asData(rows.results));
+});
+catalog.post('/inventory/transfers',async c=>{
+ const p=requirePermission(c,'inventory:write');
+ const body=parseBody(await jsonBody(c),z.object({
+  fromStoreId:id,toStoreId:id,variantId:id,quantity:z.number().int().positive().max(1000000)
+ }));
+ if(body.fromStoreId===body.toStoreId)fail('INVALID_TRANSFER','Source and destination must differ.',422);
+ await belongsToStore(c,body.fromStoreId);await belongsToStore(c,body.toStoreId);
+ const variant=await c.env.DB.prepare('SELECT 1 FROM variants WHERE id=? AND organization_id=?').bind(body.variantId,p.organizationId).first();
+ if(!variant)fail('NOT_FOUND','Variant not found.',404);
+ const transferId=apiId(),ts=now();
+ try{await c.env.DB.batch([
+  c.env.DB.prepare('INSERT INTO transfers(id,organization_id,from_store_id,to_store_id,variant_id,quantity,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+   .bind(transferId,p.organizationId,body.fromStoreId,body.toStoreId,body.variantId,body.quantity,'sent',p.userId,ts),
+  c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,created_at) VALUES(?,?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,body.fromStoreId,body.variantId,-body.quantity,'transfer_sent',transferId,ts),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,p.userId,'inventory.transfer_sent',transferId,ts)
+ ]);}catch(error){sqlError(error);}
+ return c.json(asData({id:transferId,...body,status:'sent'}),201);
+});
+catalog.post('/inventory/transfers/:id/receive',async c=>{
+ const p=requirePermission(c,'inventory:write'),transferId=c.req.param('id');
+ const transfer=await c.env.DB.prepare('SELECT * FROM transfers WHERE id=? AND organization_id=?').bind(transferId,p.organizationId)
+  .first<{id:string;status:string;to_store_id:string;variant_id:string;quantity:number}>();
+ if(!transfer)fail('NOT_FOUND','Transfer not found.',404);
+ if(transfer.status!=='sent')fail('ALREADY_RECEIVED','Transfer has already been received.',409);
+ const ts=now();
+ try{await c.env.DB.batch([
+  c.env.DB.prepare("UPDATE transfers SET status='received',received_at=? WHERE id=? AND organization_id=? AND status='sent'")
+   .bind(ts,transferId,p.organizationId),
+  c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,created_at) VALUES(?,?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,transfer.to_store_id,transfer.variant_id,transfer.quantity,'transfer_received',transferId,ts),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,p.userId,'inventory.transfer_received',transferId,ts)
+ ]);}catch(error){sqlError(error);}
+ return c.json(asData({id:transferId,status:'received',receivedAt:ts}));
+});
 export default catalog;
