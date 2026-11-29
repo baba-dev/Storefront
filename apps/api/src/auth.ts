@@ -31,8 +31,8 @@ auth.post('/auth/login',async c=>{
  const body=parseBody(await jsonBody(c),loginInput);
  const ip=c.req.header('cf-connecting-ip')??'unknown';
  await throttle(c,'signin',ip+':'+body.email,8);
- const row=await c.env.DB.prepare(\`SELECT u.id,u.email,u.password_hash,m.organization_id,m.role FROM users u
- LEFT JOIN memberships m ON m.user_id=u.id WHERE u.email=? ORDER BY m.organization_id LIMIT 1\`)
+ const row=await c.env.DB.prepare(`SELECT u.id,u.email,u.password_hash,m.organization_id,m.role FROM users u
+ LEFT JOIN memberships m ON m.user_id=u.id WHERE u.email=? ORDER BY m.organization_id LIMIT 1`)
  .bind(body.email).first<{id:string;email:string;password_hash:string|null;organization_id:string|null;role:string|null}>();
  if(!row?.password_hash || !row.organization_id || !await passwordVerify(body.password,row.password_hash))
   return fail('INVALID_CREDENTIALS','Invalid email address or password.',401);
@@ -42,8 +42,8 @@ auth.post('/auth/login',async c=>{
 auth.use('*',authenticated);
 auth.get('/auth/me',async c=>{
  const p=principal(c);
- const memberships=await c.env.DB.prepare(\`SELECT m.organization_id AS organizationId,o.name,m.role FROM memberships m
- JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? ORDER BY o.created_at\`).bind(p.userId).all();
+ const memberships=await c.env.DB.prepare(`SELECT m.organization_id AS organizationId,o.name,m.role FROM memberships m
+ JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? ORDER BY o.created_at`).bind(p.userId).all();
  return c.json(asData({id:p.userId,email:p.email,organizationId:p.organizationId,role:p.role,csrfToken:p.csrfToken,organizations:memberships.results}));
 });
 auth.post('/auth/logout',async c=>{
@@ -95,8 +95,8 @@ auth.post('/registers',async c=>{
  return c.json(asData({id,...body}),201);
 });
 auth.get('/team',async c=>{
- const p=requirePermission(c,'members:manage');const rows=await c.env.DB.prepare(\`SELECT u.id,u.email,m.role FROM memberships m JOIN users u ON u.id=m.user_id
- WHERE m.organization_id=? ORDER BY u.email\`).bind(p.organizationId).all();
+ const p=requirePermission(c,'members:manage');const rows=await c.env.DB.prepare(`SELECT u.id,u.email,m.role FROM memberships m JOIN users u ON u.id=m.user_id
+ WHERE m.organization_id=? ORDER BY u.email`).bind(p.organizationId).all();
  return c.json(asData(rows.results));
 });
 export default auth;
