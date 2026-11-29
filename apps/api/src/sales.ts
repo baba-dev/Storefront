@@ -143,7 +143,9 @@ sales.post('/checkout',async c=>{
  return c.json(response,201);
 });
 sales.get('/orders',async c=>{
- const p=requirePermission(c,'sales:read'),limit=pageLimit(c.req.query('limit')),cursor=c.req.query('cursor')??'';
+ const p=principal(c);
+ if(p.role==='cashier')requirePermission(c,'sales:create');else requirePermission(c,'sales:read');
+ const limit=pageLimit(c.req.query('limit')),cursor=c.req.query('cursor')??'';
  const storeId=c.req.query('storeId')??'';
  if(storeId){
   const belongs=await c.env.DB.prepare('SELECT 1 FROM stores WHERE id=? AND organization_id=?').bind(storeId,p.organizationId).first();
@@ -151,8 +153,8 @@ sales.get('/orders',async c=>{
  }
  const rows=await c.env.DB.prepare(`SELECT id,store_id AS storeId,register_session_id AS registerSessionId,status,currency,
  subtotal_minor AS subtotalMinor,discount_minor AS discountMinor,tax_minor AS taxMinor,total_minor AS totalMinor,created_at AS createdAt
- FROM orders WHERE organization_id=? AND id>? AND (?='' OR store_id=?) ORDER BY id LIMIT ?`)
- .bind(p.organizationId,cursor,storeId,storeId,limit+1).all();
+ FROM orders WHERE organization_id=? AND id>? AND (?='' OR store_id=?) AND (?=0 OR cashier_id=?) ORDER BY id LIMIT ?`)
+ .bind(p.organizationId,cursor,storeId,storeId,p.role==='cashier'?1:0,p.userId,limit+1).all();
  const items=rows.results as Record<string,unknown>[];
  return c.json({data:items.slice(0,limit),page:{cursor:items.length>limit?String(items[limit-1]?.id):null}});
 });
@@ -169,11 +171,17 @@ async function loadOrder(c:ApiContext,orderId:string){
  return {...order,items:items.results,payments:payments.results};
 }
 sales.get('/orders/:id',async c=>{
- requirePermission(c,'sales:read');return c.json(asData(await loadOrder(c,c.req.param('id'))));
+ const p=principal(c);
+ if(p.role==='cashier')requirePermission(c,'sales:create');else requirePermission(c,'sales:read');
+ const order=await loadOrder(c,c.req.param('id'));
+ if(p.role==='cashier'&&order.cashierId!==p.userId)fail('FORBIDDEN','Cashiers can view only their own sales.',403);
+ return c.json(asData(order));
 });
 sales.get('/orders/:id/receipt',async c=>{
- requirePermission(c,'sales:read');const order=await loadOrder(c,c.req.param('id'));
- const p=principal(c);const store=await c.env.DB.prepare('SELECT name FROM stores WHERE id=? AND organization_id=?').bind(order.storeId,p.organizationId).first();
+ const p=principal(c);
+ if(p.role==='cashier')requirePermission(c,'sales:create');else requirePermission(c,'sales:read');
+ const order=await loadOrder(c,c.req.param('id'));
+ if(p.role==='cashier'&&order.cashierId!==p.userId)fail('FORBIDDEN','Cashiers can print only their own receipts.',403);const store=await c.env.DB.prepare('SELECT name FROM stores WHERE id=? AND organization_id=?').bind(order.storeId,p.organizationId).first();
  const organization=await c.env.DB.prepare('SELECT name,currency FROM organizations WHERE id=?').bind(p.organizationId).first();
  return c.json(asData({organization,store,order}));
 });
