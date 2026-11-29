@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from './types';
 import { apiId,now,asData,fail,jsonBody,parseBody,principal,requirePermission,sqlError } from './types';
-import { passwordHash,passwordVerify,issueSession,applySessionCookie,clearSessionCookie,throttle,authenticated,requireOrigin } from './security';
+import { passwordHash,passwordVerify,issueSession,applySessionCookie,clearSessionCookie,throttle,authenticated,requireOrigin,randomToken,sha256,pepper } from './security';
 import { emailToken,consumeToken,sendEmail,frontendLink } from './email';
 const auth=new Hono<AppEnv>();
 const email=z.string().email().max(254).transform(s=>s.trim().toLowerCase());
@@ -93,6 +93,40 @@ auth.post('/auth/reset-password',async c=>{
  return c.json(asData({reset:true}));
 });
 
+
+auth.post('/auth/invitations/accept',async c=>{
+ requireOrigin(c);
+ const body=parseBody(await jsonBody(c),z.object({email,token:z.string().min(30).max(256),password:z.string().min(12).max(256)}));
+ await throttle(c,'accept-invite',body.email+':'+(c.req.header('cf-connecting-ip')??'unknown'),6);
+ const tokenHash=await sha256(pepper(c)+':invite:'+body.token);
+ const invite=await c.env.DB.prepare(`SELECT id,organization_id AS organizationId,role FROM team_invitations
+ WHERE token_hash=? AND email=? AND accepted_at IS NULL AND expires_at>? LIMIT 1`)
+  .bind(tokenHash,body.email,now()).first<{id:string;organizationId:string;role:'manager'|'cashier'|'inventory'}>();
+ if(!invite)fail('INVALID_INVITATION','Invite is invalid or expired.',422);
+ const existing=await c.env.DB.prepare('SELECT id,password_hash AS passwordHash FROM users WHERE email=?').bind(body.email)
+ .first<{id:string;passwordHash:string|null}>();
+ let userId=existing?.id??apiId();
+ let hash:string|undefined;
+ if(existing){
+  if(!existing.passwordHash||!await passwordVerify(body.password,existing.passwordHash))fail('INVALID_CREDENTIALS','Existing users must enter their correct password.',401);
+ }else{
+  hash=await passwordHash(body.password);
+ }
+ const timestamp=now();
+ const stmts:D1PreparedStatement[]=[];
+ if(!existing)stmts.push(c.env.DB.prepare('INSERT INTO users(id,email,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?)')
+  .bind(userId,body.email,hash,timestamp,timestamp));
+ stmts.push(c.env.DB.prepare('INSERT INTO memberships(organization_id,user_id,role) VALUES(?,?,?)')
+  .bind(invite.organizationId,userId,invite.role));
+ stmts.push(c.env.DB.prepare('UPDATE team_invitations SET accepted_at=? WHERE id=? AND accepted_at IS NULL AND expires_at>?')
+  .bind(timestamp,invite.id,timestamp));
+ stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)')
+  .bind(apiId(),invite.organizationId,userId,'team.invitation_accepted',invite.id,timestamp));
+ try{await c.env.DB.batch(stmts);}catch(err){sqlError(err);}
+ const session=await issueSession(c,userId,invite.organizationId);applySessionCookie(c,session.token);
+ return c.json(asData({id:userId,organizationId:invite.organizationId,role:invite.role,csrfToken:session.csrfToken}),201);
+});
+
 // Mount middleware only on this module's protected paths.
 // A catch-all here would unintentionally intercept the public WooCommerce webhook in the root router.
 for(const route of ['/auth/me','/auth/logout','/auth/select-organization','/organization','/stores*','/registers*','/team*'])
@@ -163,4 +197,67 @@ auth.get('/team',async c=>{
  WHERE m.organization_id=? ORDER BY u.email`).bind(p.organizationId).all();
  return c.json(asData(rows.results));
 });
+
+auth.post('/team/invitations',async c=>{
+ const p=requirePermission(c,'members:manage');
+ const body=parseBody(await jsonBody(c),z.object({email,role:z.enum(['manager','cashier','inventory'])}));
+ if(p.role==='manager'&&body.role==='manager')fail('FORBIDDEN','Only owners may invite managers.',403);
+ if(c.env.APP_ENV==='production'&&(!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM||!c.env.APP_BASE_URL?.startsWith('https://')))
+  fail('MAIL_NOT_CONFIGURED','Team invitations require a transactional email provider.',503);
+ const member=await c.env.DB.prepare('SELECT 1 FROM users u JOIN memberships m ON m.user_id=u.id WHERE u.email=? AND m.organization_id=?')
+  .bind(body.email,p.organizationId).first();
+ if(member)fail('ALREADY_MEMBER','This person is already a member.',409);
+ const token=randomToken(),hash=await sha256(pepper(c)+':invite:'+token),inviteId=apiId();
+ try{await c.env.DB.prepare('INSERT INTO team_invitations(id,organization_id,inviter_id,email,role,token_hash,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)')
+  .bind(inviteId,p.organizationId,p.userId,body.email,body.role,hash,now(),now()+7*86400).run();}catch(err){sqlError(err);}
+ if(c.env.APP_ENV==='production'){
+  const url=new URL('/accept-invitation',c.env.APP_BASE_URL);
+  url.searchParams.set('token',token);url.searchParams.set('email',body.email);
+  await sendEmail(c,body.email,'Invitation to Storefront',url.href);
+  return c.json(asData({id:inviteId,email:body.email,role:body.role,expiresInDays:7}),201);
+ }
+ // Local testing only; never expose invitation secrets in production responses.
+ return c.json(asData({id:inviteId,email:body.email,role:body.role,devInvitationToken:token}),201);
+});
+auth.get('/team/invitations',async c=>{
+ const p=requirePermission(c,'members:manage');
+ const rows=await c.env.DB.prepare(`SELECT id,email,role,created_at AS createdAt,expires_at AS expiresAt,
+ accepted_at AS acceptedAt FROM team_invitations WHERE organization_id=? ORDER BY created_at DESC LIMIT 100`)
+ .bind(p.organizationId).all();
+ return c.json(asData(rows.results));
+});
+auth.patch('/team/:id',async c=>{
+ const p=requirePermission(c,'members:manage');
+ const body=parseBody(await jsonBody(c),z.object({role:z.enum(['manager','cashier','inventory'])}));
+ if(body.role==='manager'&&p.role!=='owner')fail('FORBIDDEN','Only owners may appoint managers.',403);
+ const target=await c.env.DB.prepare('SELECT role FROM memberships WHERE organization_id=? AND user_id=?')
+  .bind(p.organizationId,c.req.param('id')).first<{role:string}>();
+ if(!target)fail('NOT_FOUND','Team member not found.',404);
+ if(target.role==='owner')fail('PROTECTED_OWNER','Organization owners cannot be modified through this route.',403);
+ if(target.role==='manager'&&p.role!=='owner')fail('FORBIDDEN','Only owners may modify managers.',403);
+ await c.env.DB.batch([
+  c.env.DB.prepare('UPDATE memberships SET role=? WHERE organization_id=? AND user_id=?')
+   .bind(body.role,p.organizationId,c.req.param('id')),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,p.userId,'team.role_changed',c.req.param('id'),JSON.stringify(body),now())
+ ]);
+ return c.json(asData({userId:c.req.param('id'),role:body.role}));
+});
+auth.delete('/team/:id',async c=>{
+ const p=requirePermission(c,'members:manage');
+ const target=await c.env.DB.prepare('SELECT role FROM memberships WHERE organization_id=? AND user_id=?')
+  .bind(p.organizationId,c.req.param('id')).first<{role:string}>();
+ if(!target)fail('NOT_FOUND','Team member not found.',404);
+ if(target.role==='owner')fail('PROTECTED_OWNER','Organization owner cannot be removed.',403);
+ if(target.role==='manager'&&p.role!=='owner')fail('FORBIDDEN','Only an owner may remove managers.',403);
+ await c.env.DB.batch([
+  c.env.DB.prepare('DELETE FROM memberships WHERE organization_id=? AND user_id=?').bind(p.organizationId,c.req.param('id')),
+  c.env.DB.prepare('UPDATE auth_sessions SET revoked_at=? WHERE organization_id=? AND user_id=? AND revoked_at IS NULL')
+   .bind(now(),p.organizationId,c.req.param('id')),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,p.userId,'team.member_removed',c.req.param('id'),now())
+ ]);
+ return c.json(asData({removed:true,userId:c.req.param('id')}));
+});
+
 export default auth;

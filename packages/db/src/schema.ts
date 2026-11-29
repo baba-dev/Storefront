@@ -189,3 +189,10 @@ export const emailTokens=sqliteTable('email_tokens',{
  tokenHash:text('token_hash').notNull().unique(),kind:text('kind').notNull(),
  createdAt:integer('created_at').notNull(),expiresAt:integer('expires_at').notNull(),usedAt:integer('used_at')
 },t=>[index('email_tokens_user_idx').on(t.userId,t.kind,t.expiresAt)]);
+
+export const teamInvitations=sqliteTable('team_invitations',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ inviterId:text('inviter_id').notNull().references(()=>users.id),
+ email:text('email').notNull(),role:text('role').notNull(),tokenHash:text('token_hash').notNull().unique(),
+ createdAt:integer('created_at').notNull(),expiresAt:integer('expires_at').notNull(),acceptedAt:integer('accepted_at')
+},t=>[index('team_invitations_org_idx').on(t.organizationId,t.createdAt)]);
