@@ -7,7 +7,7 @@ const auth=new Hono<AppEnv>();
 const email=z.string().email().max(254).transform(s=>s.trim().toLowerCase());
 const registerInput=z.object({email,password:z.string().min(12).max(256),organizationName:z.string().trim().min(2).max(120),storeName:z.string().trim().min(2).max(120),currency:z.string().regex(/^[A-Z]{3}$/).default('INR')});
 const loginInput=z.object({email,password:z.string().min(1).max(256)});
-auth.post('/register',async c=>{
+auth.post('/auth/register',async c=>{
  requireOrigin(c);
  const body=parseBody(await jsonBody(c),registerInput);
  await throttle(c,'signup',c.req.header('cf-connecting-ip')??'unknown',6);
@@ -26,7 +26,7 @@ auth.post('/register',async c=>{
  const session=await issueSession(c,uid,org);applySessionCookie(c,session.token);
  return c.json(asData({id:uid,email:body.email,organizationId:org,storeId:store,registerId:reg,role:'owner',csrfToken:session.csrfToken}),201);
 });
-auth.post('/login',async c=>{
+auth.post('/auth/login',async c=>{
  requireOrigin(c);
  const body=parseBody(await jsonBody(c),loginInput);
  const ip=c.req.header('cf-connecting-ip')??'unknown';
@@ -40,17 +40,17 @@ auth.post('/login',async c=>{
  return c.json(asData({id:row.id,email:row.email,organizationId:row.organization_id,role:row.role,csrfToken:session.csrfToken}));
 });
 auth.use('*',authenticated);
-auth.get('/me',async c=>{
+auth.get('/auth/me',async c=>{
  const p=principal(c);
  const memberships=await c.env.DB.prepare(\`SELECT m.organization_id AS organizationId,o.name,m.role FROM memberships m
  JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? ORDER BY o.created_at\`).bind(p.userId).all();
  return c.json(asData({id:p.userId,email:p.email,organizationId:p.organizationId,role:p.role,csrfToken:p.csrfToken,organizations:memberships.results}));
 });
-auth.post('/logout',async c=>{
+auth.post('/auth/logout',async c=>{
  await c.env.DB.prepare('UPDATE auth_sessions SET revoked_at=? WHERE id=?').bind(now(),principal(c).sessionId).run();
  clearSessionCookie(c);return c.json(asData({success:true}));
 });
-auth.post('/select-organization',async c=>{
+auth.post('/auth/select-organization',async c=>{
  const p=principal(c);const body=parseBody(await jsonBody(c),z.object({organizationId:z.string().uuid()}));
  const membership=await c.env.DB.prepare('SELECT 1 AS ok FROM memberships WHERE organization_id=? AND user_id=?').bind(body.organizationId,p.userId).first();
  if(!membership)return fail('FORBIDDEN','You are not a member of this organization.',403);

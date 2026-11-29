@@ -1,39 +1,41 @@
 import { Hono } from 'hono';
-import { drizzle } from 'drizzle-orm/d1';
-import * as schema from '@storefront/db';
+import { ApiFailure,type AppEnv } from './types';
+import { authenticated } from './security';
+import auth from './auth';
+import catalog from './catalog';
+import sales from './sales';
 
-type Bindings = { DB: D1Database; APP_ENV: string };
-const app = new Hono<{ Bindings: Bindings }>();
+const app = new Hono<AppEnv>();
 
-app.use('/api/*', async (c, next) => {
-  await next();
-  c.header('Cache-Control', 'no-store');
-  c.header('X-Content-Type-Options', 'nosniff');
+app.use('/api/*', async (c,next) => {
+ await next();
+ c.header('Cache-Control','no-store');
+ c.header('X-Content-Type-Options','nosniff');
+ c.header('Referrer-Policy','strict-origin-when-cross-origin');
+ c.header('X-Frame-Options','DENY');
 });
-
-app.get('/api/health', async (c) => {
-  try {
-    const row = await c.env.DB.prepare('SELECT 1 AS ok').first<{ ok: number }>();
-    if (row?.ok !== 1) throw new Error('Unexpected database response');
-    return c.json({ status: 'ok', service: 'storefront-api', database: 'connected' });
-  } catch {
-    return c.json({ status: 'degraded', service: 'storefront-api', database: 'unavailable' }, 503);
-  }
+app.get('/api/health',async c=>{
+ try {
+  const row=await c.env.DB.prepare('SELECT 1 AS ok').first<{ok:number}>();
+  return c.json({status:row?.ok===1?'ok':'degraded',database:row?.ok===1?'connected':'unavailable'},row?.ok===1?200:503);
+ } catch {return c.json({status:'degraded',database:'unavailable'},503);}
 });
+app.get('/api/v1/meta',c=>c.json({data:{service:'storefront',version:'0.2.0',stage:'implementation',
+  productionReady:false,commerceEnabled:true,integratedPaymentsEnabled:false}}));
 
-app.get('/api/v1/meta', (c) => c.json({
-  service: 'storefront', version: '0.1.0', stage: 'bootstrap',
-  productionReady: false, commerceEnabled: false,
-}));
+app.route('/api/v1',auth);
+// Protect catalog and commerce routes independently, even if auth module changes.
+const commerce=new Hono<AppEnv>();
+commerce.use('*',authenticated);
+commerce.route('/',catalog);
+commerce.route('/',sales);
+app.route('/api/v1',commerce);
 
-// Until PR-A supplies verified identity, scoped permissions and atomic checkout,
-// deny all business requests. Do NOT introduce unauthenticated demo mutations.
-app.all('/api/v1/*', (c) => c.json({
-  error: 'NOT_IMPLEMENTED', message: 'Authenticated commerce API is not enabled in the bootstrap release.',
-}, 501));
-
-app.onError((_error, c) => c.json({ error: 'INTERNAL_ERROR', message: 'Unexpected server error' }, 500));
-app.notFound((c) => c.json({ error: 'NOT_FOUND' }, 404));
-
-export { schema, drizzle };
+app.onError((error,c)=>{
+ if(error instanceof ApiFailure)return c.json({error:{code:error.code,message:error.message,details:[]}},error.status);
+ // Do not leak SQL, session hashes or integration secrets.
+ console.error('api_error',error instanceof Error?error.name:'unknown');
+ return c.json({error:{code:'INTERNAL_ERROR',message:'Unexpected server error.',details:[]}},500);
+});
+app.notFound(c=>c.json({error:{code:'NOT_FOUND',message:'Route not found.',details:[]}},404));
 export default app;

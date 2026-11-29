@@ -1,0 +1,5 @@
+# Copy to apps/api/.dev.vars and replace values with strong secrets.
+# The file .dev.vars is gitignored.
+SESSION_PEPPER=replace-with-at-least-32-random-characters-from-a-secure-generator
+# 32 random bytes encoded with base64; needed for WooCommerce credential encryption.
+WOO_ENCRYPTION_KEY=replace-with-base64-encoded-32-random-bytes
