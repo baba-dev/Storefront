@@ -8,7 +8,7 @@ export const organizations = sqliteTable('organizations', {
 });
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(), email: text('email').notNull().unique(),
-  passwordHash: text('password_hash'), createdAt: integer('created_at').notNull(),
+  passwordHash: text('password_hash'), createdAt: integer('created_at').notNull(),emailVerifiedAt:integer('email_verified_at'),
 });
 export const memberships = sqliteTable('memberships', {
   organizationId: text('organization_id').notNull().references(() => organizations.id),
@@ -183,3 +183,9 @@ export const mediaAssets=sqliteTable('media_assets',{
  checksum:text('checksum').notNull(),uploadedBy:text('uploaded_by').notNull().references(()=>users.id),
  createdAt:integer('created_at').notNull()
 },t=>[index('media_assets_org_idx').on(t.organizationId,t.createdAt)]);
+
+export const emailTokens=sqliteTable('email_tokens',{
+ id:text('id').primaryKey(),userId:text('user_id').notNull().references(()=>users.id),
+ tokenHash:text('token_hash').notNull().unique(),kind:text('kind').notNull(),
+ createdAt:integer('created_at').notNull(),expiresAt:integer('expires_at').notNull(),usedAt:integer('used_at')
+},t=>[index('email_tokens_user_idx').on(t.userId,t.kind,t.expiresAt)]);

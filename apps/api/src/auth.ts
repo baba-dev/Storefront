@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { AppEnv } from './types';
 import { apiId,now,asData,fail,jsonBody,parseBody,principal,requirePermission,sqlError } from './types';
 import { passwordHash,passwordVerify,issueSession,applySessionCookie,clearSessionCookie,throttle,authenticated,requireOrigin } from './security';
+import { emailToken,consumeToken,sendEmail,frontendLink } from './email';
 const auth=new Hono<AppEnv>();
 const email=z.string().email().max(254).transform(s=>s.trim().toLowerCase());
 const registerInput=z.object({email,password:z.string().min(12).max(256),organizationName:z.string().trim().min(2).max(120),storeName:z.string().trim().min(2).max(120),currency:z.string().regex(/^[A-Z]{3}$/).default('INR')});
@@ -24,6 +25,12 @@ auth.post('/auth/register',async c=>{
    c.env.DB.prepare('INSERT INTO plan_entitlements(organization_id,plan,max_stores,max_registers,max_products,created_at) VALUES(?,?,?,?,?,?)').bind(org,'free',1,1,500,ts)
   ]);
  }catch(err){sqlError(err);}
+ if(c.env.APP_ENV==='production'){
+  // Production accounts must confirm ownership before a session is granted.
+  const token=await emailToken(c,uid,'verify');
+  await sendEmail(c,body.email,'Verify your Storefront email',frontendLink(c,'verify',token,body.email));
+  return c.json(asData({verificationRequired:true,email:body.email}),202);
+ }
  const session=await issueSession(c,uid,org);applySessionCookie(c,session.token);
  return c.json(asData({id:uid,email:body.email,organizationId:org,storeId:store,registerId:reg,role:'owner',csrfToken:session.csrfToken}),201);
 });
@@ -32,14 +39,58 @@ auth.post('/auth/login',async c=>{
  const body=parseBody(await jsonBody(c),loginInput);
  const ip=c.req.header('cf-connecting-ip')??'unknown';
  await throttle(c,'signin',ip+':'+body.email,8);
- const row=await c.env.DB.prepare(`SELECT u.id,u.email,u.password_hash,m.organization_id,m.role FROM users u
+ const row=await c.env.DB.prepare(`SELECT u.id,u.email,u.password_hash,u.email_verified_at AS emailVerifiedAt,m.organization_id,m.role FROM users u
  LEFT JOIN memberships m ON m.user_id=u.id WHERE u.email=? ORDER BY m.organization_id LIMIT 1`)
- .bind(body.email).first<{id:string;email:string;password_hash:string|null;organization_id:string|null;role:string|null}>();
+ .bind(body.email).first<{id:string;email:string;password_hash:string|null;emailVerifiedAt:number|null;organization_id:string|null;role:string|null}>();
  if(!row?.password_hash || !row.organization_id || !await passwordVerify(body.password,row.password_hash))
   return fail('INVALID_CREDENTIALS','Invalid email address or password.',401);
+ if(c.env.APP_ENV==='production'&&!row.emailVerifiedAt)fail('EMAIL_UNVERIFIED','Please verify your email before signing in.',403);
  const session=await issueSession(c,row.id,row.organization_id);applySessionCookie(c,session.token);
  return c.json(asData({id:row.id,email:row.email,organizationId:row.organization_id,role:row.role,csrfToken:session.csrfToken}));
 });
+
+auth.post('/auth/verification/resend',async c=>{
+ requireOrigin(c);
+ const body=parseBody(await jsonBody(c),z.object({email}));
+ await throttle(c,'resend',body.email+':'+(c.req.header('cf-connecting-ip')??'unknown'),4);
+ const row=await c.env.DB.prepare('SELECT id,email_verified_at AS verified FROM users WHERE email=?').bind(body.email).first<{id:string;verified:number|null}>();
+ if(row&&!row.verified&&c.env.APP_ENV==='production'){
+  const token=await emailToken(c,row.id,'verify');
+  await sendEmail(c,body.email,'Verify your Storefront email',frontendLink(c,'verify',token,body.email));
+ }
+ return c.json(asData({sent:true}),202);
+});
+auth.post('/auth/verify-email',async c=>{
+ requireOrigin(c);
+ const body=parseBody(await jsonBody(c),z.object({email,token:z.string().min(30).max(256)}));
+ const userId=await consumeToken(c,body.email,'verify',body.token);
+ await c.env.DB.prepare('UPDATE users SET email_verified_at=? WHERE id=?').bind(now(),userId).run();
+ return c.json(asData({verified:true}));
+});
+auth.post('/auth/forgot-password',async c=>{
+ requireOrigin(c);
+ const body=parseBody(await jsonBody(c),z.object({email}));
+ await throttle(c,'forgot',body.email+':'+(c.req.header('cf-connecting-ip')??'unknown'),5);
+ const row=await c.env.DB.prepare('SELECT id FROM users WHERE email=?').bind(body.email).first<{id:string}>();
+ if(row && c.env.APP_ENV==='production'){
+  const token=await emailToken(c,row.id,'reset');
+  await sendEmail(c,body.email,'Reset your Storefront password',frontendLink(c,'reset',token,body.email));
+ }
+ return c.json(asData({sent:true}),202);
+});
+auth.post('/auth/reset-password',async c=>{
+ requireOrigin(c);
+ const body=parseBody(await jsonBody(c),z.object({email,token:z.string().min(30).max(256),newPassword:z.string().min(12).max(256)}));
+ await throttle(c,'reset',body.email+':'+(c.req.header('cf-connecting-ip')??'unknown'),6);
+ const hash=await passwordHash(body.newPassword);
+ const userId=await consumeToken(c,body.email,'reset',body.token);
+ await c.env.DB.batch([
+  c.env.DB.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(hash,userId),
+  c.env.DB.prepare('UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').bind(now(),userId)
+ ]);
+ return c.json(asData({reset:true}));
+});
+
 // Mount middleware only on this module's protected paths.
 // A catch-all here would unintentionally intercept the public WooCommerce webhook in the root router.
 for(const route of ['/auth/me','/auth/logout','/auth/select-organization','/organization','/stores*','/registers*','/team*'])

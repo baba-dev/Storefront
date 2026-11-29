@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 import type { MiddlewareHandler } from 'hono';
 import type { StorefrontRole, Permission } from '@storefront/domain';
 export type Bindings = {
- DB: D1Database; MEDIA?: R2Bucket; APP_ENV: string; SESSION_PEPPER?: string; WOO_ENCRYPTION_KEY?: string;
+ DB: D1Database; MEDIA?: R2Bucket; APP_ENV: string; SESSION_PEPPER?: string; WOO_ENCRYPTION_KEY?: string; RESEND_API_KEY?: string; EMAIL_FROM?: string; APP_BASE_URL?: string;
 };
 export type Principal = {
  userId: string; email: string; organizationId: string;
