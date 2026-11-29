@@ -18,7 +18,7 @@ async function req(method,path,body,session={},expected=200,idempotencyKey){
  });
  const raw=await res.text();let data;
  try{data=JSON.parse(raw);}catch{throw Error(method+' '+path+' returned non-JSON '+res.status+': '+raw.slice(0,400));}
- if(expected!==undefined)assert.equal(res.status,expected,method+' '+path+': '+JSON.stringify(data));
+ if(expected!=null)assert.equal(res.status,expected,method+' '+path+': '+JSON.stringify(data));
  return {data,headers:res.headers};
 }
 function authResult(r){
