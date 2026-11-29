@@ -155,7 +155,7 @@ catalog.post('/inventory/adjustments',async c=>{
 });
 const customerInput=z.object({name:z.string().trim().min(1).max(180),email:z.string().email().max(254).nullish(),phone:z.string().max(40).nullish(),notes:z.string().max(1000).nullish()});
 catalog.get('/customers',async c=>{
- const p=requirePermission(c,'sales:read'),query=(c.req.query('search')??'').trim().slice(0,100),limit=pageLimit(c.req.query('limit'));
+ const p=requirePermission(c,'sales:create'),query=(c.req.query('search')??'').trim().slice(0,100),limit=pageLimit(c.req.query('limit'));
  const rows=await c.env.DB.prepare(`SELECT id,name,email,phone,notes,created_at AS createdAt FROM customers
  WHERE organization_id=? AND (?='' OR name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY created_at DESC LIMIT ?`)
  .bind(p.organizationId,query,'%'+query+'%','%'+query+'%','%'+query+'%',limit).all();
@@ -167,7 +167,7 @@ catalog.post('/customers',async c=>{
  return c.json(asData({id,...body}),201);
 });
 catalog.get('/customers/:id',async c=>{
- const p=requirePermission(c,'sales:read');const row=await c.env.DB.prepare('SELECT id,name,email,phone,notes FROM customers WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
+ const p=requirePermission(c,'sales:create');const row=await c.env.DB.prepare('SELECT id,name,email,phone,notes FROM customers WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
  if(!row)fail('NOT_FOUND','Customer not found.',404);
  return c.json(asData(row));
 });
