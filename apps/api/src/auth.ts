@@ -12,7 +12,7 @@ auth.post('/auth/register',async c=>{
  requireOrigin(c);
  const body=parseBody(await jsonBody(c),registerInput);
  await throttle(c,'signup',c.req.header('cf-connecting-ip')??'unknown',6);
- if(c.env.APP_ENV==='production' && (!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM||!c.env.APP_BASE_URL?.startsWith('https://')))
+ if(c.env.APP_ENV!=='development' && (!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM||!c.env.APP_BASE_URL?.startsWith('https://')))
   fail('REGISTRATION_DISABLED','Email verification is not configured. Registration is unavailable.',503);
  const uid=apiId(),org=apiId(),store=apiId(),reg=apiId(),ts=now(),hash=await passwordHash(body.password);
  const passwordExists=await c.env.DB.prepare('SELECT 1 AS n FROM users WHERE email=?').bind(body.email).first();
@@ -27,7 +27,7 @@ auth.post('/auth/register',async c=>{
    c.env.DB.prepare('INSERT INTO plan_entitlements(organization_id,plan,max_stores,max_registers,max_products,created_at) VALUES(?,?,?,?,?,?)').bind(org,'free',1,1,500,ts)
   ]);
  }catch(err){sqlError(err);}
- if(c.env.APP_ENV==='production'){
+ if(c.env.APP_ENV!=='development'){
   // Production accounts must confirm ownership before a session is granted.
   const token=await emailToken(c,uid,'verify');
   await sendEmail(c,body.email,'Verify your Storefront email',frontendLink(c,'verify',token,body.email));
@@ -46,7 +46,7 @@ auth.post('/auth/login',async c=>{
  .bind(body.email).first<{id:string;email:string;password_hash:string|null;emailVerifiedAt:number|null;organization_id:string|null;role:string|null}>();
  if(!row?.password_hash || !row.organization_id || !await passwordVerify(body.password,row.password_hash))
   return fail('INVALID_CREDENTIALS','Invalid email address or password.',401);
- if(c.env.APP_ENV==='production'&&!row.emailVerifiedAt)fail('EMAIL_UNVERIFIED','Please verify your email before signing in.',403);
+ if(c.env.APP_ENV!=='development'&&!row.emailVerifiedAt)fail('EMAIL_UNVERIFIED','Please verify your email before signing in.',403);
  const session=await issueSession(c,row.id,row.organization_id);applySessionCookie(c,session.token);
  return c.json(asData({id:row.id,email:row.email,organizationId:row.organization_id,role:row.role,csrfToken:session.csrfToken}));
 });
@@ -56,7 +56,7 @@ auth.post('/auth/verification/resend',async c=>{
  const body=parseBody(await jsonBody(c),z.object({email}));
  await throttle(c,'resend',body.email+':'+(c.req.header('cf-connecting-ip')??'unknown'),4);
  const row=await c.env.DB.prepare('SELECT id,email_verified_at AS verified FROM users WHERE email=?').bind(body.email).first<{id:string;verified:number|null}>();
- if(row&&!row.verified&&c.env.APP_ENV==='production'){
+ if(row&&!row.verified&&c.env.APP_ENV!=='development'){
   const token=await emailToken(c,row.id,'verify');
   await sendEmail(c,body.email,'Verify your Storefront email',frontendLink(c,'verify',token,body.email));
  }
@@ -74,7 +74,7 @@ auth.post('/auth/forgot-password',async c=>{
  const body=parseBody(await jsonBody(c),z.object({email}));
  await throttle(c,'forgot',body.email+':'+(c.req.header('cf-connecting-ip')??'unknown'),5);
  const row=await c.env.DB.prepare('SELECT id FROM users WHERE email=?').bind(body.email).first<{id:string}>();
- if(row && c.env.APP_ENV==='production'){
+ if(row && c.env.APP_ENV!=='development'){
   const token=await emailToken(c,row.id,'reset');
   try{await sendEmail(c,body.email,'Reset your Storefront password',frontendLink(c,'reset',token,body.email));}catch{ /* Never reveal account existence through mail errors. */ }
  }
@@ -202,7 +202,7 @@ auth.post('/team/invitations',async c=>{
  const p=requirePermission(c,'members:manage');
  const body=parseBody(await jsonBody(c),z.object({email,role:z.enum(['manager','cashier','inventory'])}));
  if(p.role==='manager'&&body.role==='manager')fail('FORBIDDEN','Only owners may invite managers.',403);
- if(c.env.APP_ENV==='production'&&(!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM||!c.env.APP_BASE_URL?.startsWith('https://')))
+ if(c.env.APP_ENV!=='development'&&(!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM||!c.env.APP_BASE_URL?.startsWith('https://')))
   fail('MAIL_NOT_CONFIGURED','Team invitations require a transactional email provider.',503);
  const member=await c.env.DB.prepare('SELECT 1 FROM users u JOIN memberships m ON m.user_id=u.id WHERE u.email=? AND m.organization_id=?')
   .bind(body.email,p.organizationId).first();
@@ -210,7 +210,7 @@ auth.post('/team/invitations',async c=>{
  const token=randomToken(),hash=await sha256(pepper(c)+':invite:'+token),inviteId=apiId();
  try{await c.env.DB.prepare('INSERT INTO team_invitations(id,organization_id,inviter_id,email,role,token_hash,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)')
   .bind(inviteId,p.organizationId,p.userId,body.email,body.role,hash,now(),now()+7*86400).run();}catch(err){sqlError(err);}
- if(c.env.APP_ENV==='production'){
+ if(c.env.APP_ENV!=='development'){
   const url=new URL('/accept-invitation',c.env.APP_BASE_URL);
   url.searchParams.set('token',token);url.searchParams.set('email',body.email);
   await sendEmail(c,body.email,'Invitation to Storefront',url.href);

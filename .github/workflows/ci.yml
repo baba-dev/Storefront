@@ -30,7 +30,7 @@ jobs:
         run: pnpm db:local
       - name: Runtime API smoke (local D1)
         run: |
-          echo 'SESSION_PEPPER=local-only-ci-test-secret-at-least-thirty-two-characters' > apps/api/.dev.vars
+          printf 'SESSION_PEPPER=local-only-ci-test-secret-at-least-thirty-two-characters\nAPP_ENV=development\n' > apps/api/.dev.vars
           pnpm dev:api > /tmp/storefront-wrangler.log 2>&1 &
           server_pid=$!
           trap 'kill $server_pid 2>/dev/null || true' EXIT

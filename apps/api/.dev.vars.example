@@ -1,5 +1,10 @@
-# Copy to apps/api/.dev.vars and replace values with strong secrets.
+# Copy to apps/api/.dev.vars for LOCAL DEVELOPMENT ONLY. Production configuration defaults to fail-closed.
 # The file .dev.vars is gitignored.
 SESSION_PEPPER=replace-with-at-least-32-random-characters-from-a-secure-generator
 # 32 random bytes encoded with base64; needed for WooCommerce credential encryption.
 WOO_ENCRYPTION_KEY=replace-with-base64-encoded-32-random-bytes
+
+# Local-only override (do not set development in production)
+APP_ENV=development
+# RESEND_API_KEY and EMAIL_FROM are required for production account verification.
+# APP_BASE_URL must be an HTTPS URL for registration and invitation links.
