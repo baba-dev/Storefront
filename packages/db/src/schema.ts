@@ -31,7 +31,7 @@ export const categories = sqliteTable('categories', {
 export const products = sqliteTable('products', {
   id: text('id').primaryKey(), organizationId: text('organization_id').notNull().references(() => organizations.id),
   categoryId: text('category_id').references(() => categories.id),
-  name: text('name').notNull(), status: text('status').notNull().default('active'),
+  name: text('name').notNull(), status: text('status').notNull().default('active'),imageAssetId:text('image_asset_id'),
   createdAt: integer('created_at').notNull(),
 }, (t) => [index('products_org_idx').on(t.organizationId)]);
 export const variants = sqliteTable('variants', {
@@ -175,3 +175,11 @@ export const planEntitlements=sqliteTable('plan_entitlements',{
  maxProducts:integer('max_products').notNull().default(500),
  createdAt:integer('created_at').notNull()
 });
+
+export const mediaAssets=sqliteTable('media_assets',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ objectKey:text('object_key').notNull().unique(),
+ contentType:text('content_type').notNull(),byteSize:integer('byte_size').notNull(),
+ checksum:text('checksum').notNull(),uploadedBy:text('uploaded_by').notNull().references(()=>users.id),
+ createdAt:integer('created_at').notNull()
+},t=>[index('media_assets_org_idx').on(t.organizationId,t.createdAt)]);
