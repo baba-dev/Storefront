@@ -49,6 +49,7 @@ export function now():number{return Math.floor(Date.now()/1000);}
 export function apiId():string{return crypto.randomUUID();}
 export function sqlError(error:unknown):never {
  const raw=String(error instanceof Error?error.message:error);
+ if(raw.includes('PLAN_LIMIT')) return fail('PLAN_LIMIT','Your plan limit has been reached.',403);
  if(raw.includes('INSUFFICIENT_STOCK')) return fail('STOCK_CONFLICT','Insufficient stock to complete this operation.',409);
  if(raw.includes('INVALID_STOCK_TENANT')) return fail('INVALID_STOCK_SCOPE','Stock reference does not belong to this store.',409);
  if(raw.includes('REFUND_QUANTITY_EXCEEDED')) return fail('REFUND_QUANTITY_EXCEEDED','Refund quantity exceeds purchased quantity.',409);
