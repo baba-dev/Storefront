@@ -10,11 +10,11 @@ const categoryInput=z.object({name:z.string().trim().min(1).max(100)});
 const variantInput=z.object({
  productId:id, name:z.string().trim().min(1).max(180),
  sku:z.string().trim().max(80).nullish(),barcode:z.string().trim().max(80).nullish(),
- priceMinor:z.number().int().nonnegative(),costMinor:z.number().int().nonnegative().default(0),
+ priceMinor:z.number().int().nonnegative(),costMinor:z.number().int().nonnegative().default(0),taxRateBps:z.number().int().min(0).max(10000).default(0),
  trackStock:z.boolean().default(true)
 });
 const variantPatch=variantInput.omit({productId:true}).partial();
-const productPatch=z.object({name:z.string().trim().min(1).max(180).optional(),status:z.enum(['active','archived']).optional(),categoryId:id.nullish()});
+const productPatch=z.object({name:z.string().trim().min(1).max(180).optional(),status:z.enum(['active','archived']).optional(),categoryId:id.nullish(),imageAssetId:id.nullish()});
 async function belongsToStore(c:ApiContext,storeId:string):Promise<void>{
  const p=principal(c);
  const row=await c.env.DB.prepare('SELECT 1 AS ok FROM stores WHERE id=? AND organization_id=?').bind(storeId,p.organizationId).first();
@@ -38,8 +38,8 @@ catalog.get('/products',async c=>{
  const p=requirePermission(c,'catalog:read');const search=(c.req.query('search')??'').slice(0,120).trim();
  const categoryId=c.req.query('categoryId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
  const pattern='%'+search.replaceAll('%','\\%').replaceAll('_','\\_')+'%';
- const rows=await c.env.DB.prepare(`SELECT p.id,p.name,p.status,p.category_id AS categoryId,p.created_at AS createdAt,
- v.id AS variantId,v.name AS variantName,v.sku,v.barcode,v.price_minor AS priceMinor,v.currency,
+ const rows=await c.env.DB.prepare(`SELECT p.id,p.name,p.status,p.category_id AS categoryId,p.image_asset_id AS imageAssetId,p.created_at AS createdAt,
+ v.id AS variantId,v.name AS variantName,v.sku,v.barcode,v.price_minor AS priceMinor,v.tax_rate_bps AS taxRateBps,v.currency,
  (SELECT COALESCE(SUM(sb.quantity),0) FROM stock_balances sb WHERE sb.organization_id=p.organization_id AND sb.variant_id=v.id) AS stock
  FROM products p LEFT JOIN variants v ON v.id=(
   SELECT vv.id FROM variants vv WHERE vv.product_id=p.id AND vv.organization_id=p.organization_id ORDER BY vv.id LIMIT 1
@@ -65,35 +65,41 @@ catalog.post('/products',async c=>{
  await c.env.DB.batch([
   c.env.DB.prepare('INSERT INTO products(id,organization_id,category_id,name,status,created_at) VALUES(?,?,?,?,?,?)')
   .bind(productId,p.organizationId,body.categoryId??null,body.name,'active',ts),
-  c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock) VALUES(?,?,?,?,?,?,?,?,?,?)')
-  .bind(variantId,p.organizationId,productId,body.sku??null,body.barcode??null,body.variantName??body.name,body.priceMinor,0,body.currency,1),
+  c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+  .bind(variantId,p.organizationId,productId,body.sku??null,body.barcode??null,body.variantName??body.name,body.priceMinor,0,body.currency,1,body.taxable?body.taxRateBps:0),
   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)').bind(apiId(),p.organizationId,p.userId,'product.created',productId,ts)
  ]);
  }catch(err){sqlError(err);}
  return c.json(asData({id:productId,variantId,name:body.name,sku:body.sku,priceMinor:body.priceMinor,currency:body.currency}),201);
 });
 catalog.get('/products/:id',async c=>{
- const p=requirePermission(c,'catalog:read');const item=await c.env.DB.prepare('SELECT id,name,status,category_id AS categoryId,created_at AS createdAt FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
+ const p=requirePermission(c,'catalog:read');const item=await c.env.DB.prepare('SELECT id,name,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
  if(!item)fail('NOT_FOUND','Product not found.',404);
- const variants=await c.env.DB.prepare('SELECT id,name,sku,barcode,price_minor AS priceMinor,cost_minor AS costMinor,currency,track_stock AS trackStock FROM variants WHERE product_id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).all();
+ const variants=await c.env.DB.prepare('SELECT id,name,sku,barcode,price_minor AS priceMinor,cost_minor AS costMinor,tax_rate_bps AS taxRateBps,currency,track_stock AS trackStock FROM variants WHERE product_id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).all();
  return c.json(asData({...item,variants:variants.results}));
 });
 catalog.patch('/products/:id',async c=>{
  const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),productPatch);
- const row=await c.env.DB.prepare('SELECT id,name,status,category_id AS categoryId FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<{id:string;name:string;status:string;categoryId:string|null}>();
+ const row=await c.env.DB.prepare('SELECT id,name,status,category_id AS categoryId,image_asset_id AS imageAssetId FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<{id:string;name:string;status:string;categoryId:string|null;imageAssetId:string|null}>();
  if(!row)fail('NOT_FOUND','Product not found.',404);
  if(body.categoryId){
   const cat=await c.env.DB.prepare('SELECT 1 FROM categories WHERE id=? AND organization_id=?').bind(body.categoryId,p.organizationId).first();
   if(!cat)fail('NOT_FOUND','Category not found.',404);
  }
- const next={name:body.name??row.name,status:body.status??row.status,categoryId:body.categoryId===undefined?row.categoryId:body.categoryId};
- await c.env.DB.prepare('UPDATE products SET name=?,status=?,category_id=? WHERE id=? AND organization_id=?').bind(next.name,next.status,next.categoryId,row.id,p.organizationId).run();
+ if(body.imageAssetId){
+  const asset=await c.env.DB.prepare('SELECT 1 FROM media_assets WHERE id=? AND organization_id=?').bind(body.imageAssetId,p.organizationId).first();
+  if(!asset)fail('NOT_FOUND','Media asset not found.',404);
+ }
+ const next={name:body.name??row.name,status:body.status??row.status,
+  categoryId:body.categoryId===undefined?row.categoryId:body.categoryId,
+  imageAssetId:body.imageAssetId===undefined?row.imageAssetId:body.imageAssetId};
+ await c.env.DB.prepare('UPDATE products SET name=?,status=?,category_id=?,image_asset_id=? WHERE id=? AND organization_id=?').bind(next.name,next.status,next.categoryId,next.imageAssetId,row.id,p.organizationId).run();
  return c.json(asData({id:row.id,...next}));
 });
 catalog.get('/variants',async c=>{
  const p=requirePermission(c,'catalog:read'),search=(c.req.query('sku')??c.req.query('barcode')??'').slice(0,80);
  const productId=c.req.query('productId')??'';
- const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.currency,v.track_stock AS trackStock
+ const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.currency,v.track_stock AS trackStock
  FROM variants v WHERE v.organization_id=? AND (?='' OR v.product_id=?)
  AND (?='' OR v.sku=? OR v.barcode=?) ORDER BY v.name LIMIT 100`).bind(p.organizationId,productId,productId,search,search,search).all();
  return c.json(asData(rows.results));
@@ -104,15 +110,15 @@ catalog.post('/variants',async c=>{
  const org=await c.env.DB.prepare('SELECT currency FROM organizations WHERE id=?').bind(p.organizationId).first<{currency:string}>();
  const variantId=apiId();
  try{await c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock) VALUES(?,?,?,?,?,?,?,?,?,?)')
- .bind(variantId,p.organizationId,body.productId,body.sku??null,body.barcode??null,body.name,body.priceMinor,body.costMinor,org?.currency??'INR',body.trackStock?1:0).run();}catch(err){sqlError(err);}
+ .bind(variantId,p.organizationId,body.productId,body.sku??null,body.barcode??null,body.name,body.priceMinor,body.costMinor,org?.currency??'INR',body.trackStock?1:0,body.taxRateBps).run();}catch(err){sqlError(err);}
  return c.json(asData({id:variantId,...body,currency:org?.currency}),201);
 });
 catalog.patch('/variants/:id',async c=>{
  const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),variantPatch);
  const row=await c.env.DB.prepare('SELECT * FROM variants WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<Record<string,unknown>>();
  if(!row)fail('NOT_FOUND','Variant not found.',404);
- try{await c.env.DB.prepare('UPDATE variants SET name=?,sku=?,barcode=?,price_minor=?,cost_minor=?,track_stock=? WHERE id=? AND organization_id=?')
- .bind(body.name??row.name,body.sku===undefined?row.sku:body.sku,body.barcode===undefined?row.barcode:body.barcode,body.priceMinor??row.price_minor,body.costMinor??row.cost_minor,body.trackStock===undefined?row.track_stock:(body.trackStock?1:0),c.req.param('id'),p.organizationId).run();}catch(err){sqlError(err);}
+ try{await c.env.DB.prepare('UPDATE variants SET name=?,sku=?,barcode=?,price_minor=?,cost_minor=?,track_stock=?,tax_rate_bps=? WHERE id=? AND organization_id=?')
+ .bind(body.name??row.name,body.sku===undefined?row.sku:body.sku,body.barcode===undefined?row.barcode:body.barcode,body.priceMinor??row.price_minor,body.costMinor??row.cost_minor,body.trackStock===undefined?row.track_stock:(body.trackStock?1:0),body.taxRateBps??row.tax_rate_bps,c.req.param('id'),p.organizationId).run();}catch(err){sqlError(err);}
  return c.json(asData({id:c.req.param('id'),updated:true}));
 });
 catalog.get('/inventory',async c=>{
