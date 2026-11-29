@@ -13,7 +13,8 @@
     "drizzle-orm": "^0.45.2",
     "@storefront/db": "workspace:*",
     "@storefront/contracts": "workspace:*",
-    "@storefront/domain": "workspace:*"
+    "@storefront/domain": "workspace:*",
+    "zod": "^4.1.11"
   },
   "devDependencies": {
     "wrangler": "^4.50.0",
