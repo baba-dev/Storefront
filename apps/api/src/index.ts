@@ -4,6 +4,7 @@ import { authenticated } from './security';
 import auth from './auth';
 import catalog from './catalog';
 import sales from './sales';
+import { woo, webhook } from './woocommerce';
 
 const app = new Hono<AppEnv>();
 
@@ -24,11 +25,13 @@ app.get('/api/v1/meta',c=>c.json({data:{service:'storefront',version:'0.2.0',sta
   productionReady:false,commerceEnabled:true,integratedPaymentsEnabled:false}}));
 
 app.route('/api/v1',auth);
+app.route('/api/v1',webhook);
 // Protect catalog and commerce routes independently, even if auth module changes.
 const commerce=new Hono<AppEnv>();
 commerce.use('*',authenticated);
 commerce.route('/',catalog);
 commerce.route('/',sales);
+commerce.route('/',woo);
 app.route('/api/v1',commerce);
 
 app.onError((error,c)=>{
