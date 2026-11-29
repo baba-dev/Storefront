@@ -160,7 +160,7 @@ async function loadOrder(c:ApiContext,orderId:string){
  const p=principal(c);
  const order=await c.env.DB.prepare(`SELECT id,store_id AS storeId,register_session_id AS registerSessionId,cashier_id AS cashierId,
  status,currency,subtotal_minor AS subtotalMinor,discount_minor AS discountMinor,tax_minor AS taxMinor,
- total_minor AS totalMinor,created_at AS createdAt FROM orders WHERE id=? AND organization_id=?`).bind(orderId,p.organizationId).first();
+ total_minor AS totalMinor,created_at AS createdAt FROM orders WHERE id=? AND organization_id=?`).bind(orderId,p.organizationId).first<{id:string;storeId:string;registerSessionId:string|null;cashierId:string;status:string;currency:string;subtotalMinor:number;discountMinor:number;taxMinor:number;totalMinor:number;createdAt:number}>();
  if(!order)fail('NOT_FOUND','Order not found.',404);
  const items=await c.env.DB.prepare(`SELECT id,variant_id AS variantId,name_snapshot AS name,
  sku_snapshot AS sku,quantity,unit_price_minor AS unitPriceMinor,discount_minor AS discountMinor,
