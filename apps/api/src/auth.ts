@@ -39,7 +39,10 @@ auth.post('/auth/login',async c=>{
  const session=await issueSession(c,row.id,row.organization_id);applySessionCookie(c,session.token);
  return c.json(asData({id:row.id,email:row.email,organizationId:row.organization_id,role:row.role,csrfToken:session.csrfToken}));
 });
-auth.use('*',authenticated);
+// Mount middleware only on this module's protected paths.
+// A catch-all here would unintentionally intercept the public WooCommerce webhook in the root router.
+for(const route of ['/auth/me','/auth/logout','/auth/select-organization','/organization','/stores*','/registers*','/team*'])
+ auth.use(route,authenticated);
 auth.get('/auth/me',async c=>{
  const p=principal(c);
  const memberships=await c.env.DB.prepare(`SELECT m.organization_id AS organizationId,o.name,m.role FROM memberships m
