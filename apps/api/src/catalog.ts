@@ -225,4 +225,59 @@ catalog.post('/inventory/transfers/:id/receive',async c=>{
  ]);}catch(error){sqlError(error);}
  return c.json(asData({id:transferId,status:'received',receivedAt:ts}));
 });
+
+/**
+ * Chunked import endpoint. The frontend parses CSV/Excel into strongly typed rows,
+ * previews validation, then submits batches of at most 50 rows.
+ * A batch either commits entirely or rolls back.
+ */
+catalog.post('/catalog/imports',async c=>{
+ const p=requirePermission(c,'catalog:write');
+ const schema=z.object({dryRun:z.boolean().default(true),storeId:id.optional(),
+  rows:z.array(z.object({
+   name:z.string().trim().min(1).max(180),
+   sku:z.string().trim().min(1).max(80),
+   barcode:z.string().max(80).optional(),
+   priceMinor:z.number().int().nonnegative().safe(),
+   taxRateBps:z.number().int().min(0).max(10000).default(0),
+   initialStock:z.number().int().min(0).max(1000000).default(0)
+  })).min(1).max(50)
+ });
+ const body=parseBody(await jsonBody(c),schema);
+ if(body.storeId)await belongsToStore(c,body.storeId);
+ if(body.rows.some(row=>row.initialStock>0)&&!body.storeId)fail('STORE_REQUIRED','Store is required when importing opening stock.',422);
+ const org=await c.env.DB.prepare('SELECT currency FROM organizations WHERE id=?').bind(p.organizationId).first<{currency:string}>();
+ const quota=await c.env.DB.prepare('SELECT max_products AS maxProducts FROM plan_entitlements WHERE organization_id=?').bind(p.organizationId).first<{maxProducts:number}>();
+ const count=await c.env.DB.prepare('SELECT COUNT(*) AS used FROM products WHERE organization_id=?').bind(p.organizationId).first<{used:number}>();
+ if((count?.used??0)+body.rows.length>(quota?.maxProducts??500))fail('PLAN_LIMIT','Import exceeds the product limit on this plan.',403);
+ const repeated=new Set<string>();
+ const errors:{index:number;code:string;message:string}[]=[];
+ for(const [i,row] of body.rows.entries()){
+  const key=row.sku.toLowerCase();
+  if(repeated.has(key))errors.push({index:i,code:'DUPLICATE_SKU',message:'Repeated SKU within the import batch.'});
+  repeated.add(key);
+ }
+ const skuList=body.rows.map(row=>row.sku),placeholders=skuList.map(()=>'?').join(',');
+ const existing=await c.env.DB.prepare(`SELECT sku FROM variants WHERE organization_id=? AND sku IN (${placeholders})`).bind(p.organizationId,...skuList).all();
+ const duplicateSkus=new Set(existing.results.map(row=>String(row.sku).toLowerCase()));
+ body.rows.forEach((row,index)=>{if(duplicateSkus.has(row.sku.toLowerCase()))errors.push({index,code:'EXISTING_SKU',message:'SKU already exists.'});});
+ if(body.dryRun || errors.length)return c.json(asData({dryRun:body.dryRun,valid:errors.length===0,count:body.rows.length,errors}));
+ const ts=now(),stmts:D1PreparedStatement[]=[];
+ const created:{productId:string;variantId:string;sku:string}[]=[];
+ for(const row of body.rows){
+  const productId=apiId(),variantId=apiId();
+  created.push({productId,variantId,sku:row.sku});
+  stmts.push(c.env.DB.prepare('INSERT INTO products(id,organization_id,name,status,created_at) VALUES(?,?,?,?,?)')
+   .bind(productId,p.organizationId,row.name,'active',ts));
+  stmts.push(c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+   .bind(variantId,p.organizationId,productId,row.sku,row.barcode??null,row.name,row.priceMinor,0,org?.currency??'INR',1,row.taxRateBps));
+  if(row.initialStock>0&&body.storeId)stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,created_at) VALUES(?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,body.storeId,variantId,row.initialStock,'import_opening',ts));
+ }
+ stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,detail_json,created_at) VALUES(?,?,?,?,?,?)')
+  .bind(apiId(),p.organizationId,p.userId,'catalog.imported',JSON.stringify({count:created.length}),ts));
+ try{await c.env.DB.batch(stmts);}catch(err){sqlError(err);}
+ return c.json(asData({dryRun:false,valid:true,created,errors:[]}),201);
+});
+
 export default catalog;
