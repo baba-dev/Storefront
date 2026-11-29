@@ -93,4 +93,19 @@ await req('POST','/checkout',{
  registerSessionId:shiftId,idempotencyKey:afterCloseKey,lines:[{variantId:id,quantity:1}],
  tender:{method:'cash',amountMinor:49900}
 },owner,409,afterCloseKey);
+
+const staffEmail='cashier-'+trace+'@storefront.test';
+const invite=await req('POST','/team/invitations',{email:staffEmail,role:'cashier'},owner,201);
+assert.ok(invite.data.data.devInvitationToken,'Developer-only invite token should be returned');
+const staff=authResult(await req('POST','/auth/invitations/accept',{
+ email:staffEmail,token:invite.data.data.devInvitationToken,password:'cashier-account-password-98765'
+},undefined,201));
+await req('POST','/products',{name:'Blocked',priceMinor:100,currency:'INR'},staff,403);
+const changed=await req('PATCH','/team/'+staff.id,{role:'manager'},owner);
+assert.equal(changed.data.data.role,'manager');
+const whoStaff=await req('GET','/auth/me',undefined,staff);
+assert.equal(whoStaff.data.data.role,'manager');
+await req('DELETE','/team/'+staff.id,undefined,owner);
+await req('GET','/auth/me',undefined,staff,401);
+
 console.log('Storefront API smoke passed: session auth, CSRF, tenant boundaries, catalog, stock, concurrent checkout, order, return and cash reconciliation.');
