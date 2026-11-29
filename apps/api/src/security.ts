@@ -65,10 +65,10 @@ export async function sessionContext(c:ApiContext):Promise<Principal|null>{
  if(!token)return null;
  const tokenHash=await sha256(pepper(c)+':'+token);
  type Row={user_id:string;email:string;organization_id:string;role:string;id:string;csrf_token:string};
- const row=await c.env.DB.prepare(\`SELECT s.id,s.user_id,s.organization_id,s.csrf_token,u.email,m.role
+ const row=await c.env.DB.prepare(`SELECT s.id,s.user_id,s.organization_id,s.csrf_token,u.email,m.role
  FROM auth_sessions s JOIN users u ON u.id=s.user_id
  JOIN memberships m ON m.user_id=s.user_id AND m.organization_id=s.organization_id
- WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? LIMIT 1\`)
+ WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? LIMIT 1`)
  .bind(tokenHash,now()).first<Row>();
  if(!row||!['owner','manager','cashier','inventory'].includes(row.role))return null;
  return {sessionId:row.id,userId:row.user_id,email:row.email,organizationId:row.organization_id,role:row.role as Principal['role'],csrfToken:row.csrf_token};
@@ -88,9 +88,9 @@ export const authenticated:ApiMiddleware=async(c,next)=>{
 export async function throttle(c:ApiContext,scope:string,identifier:string,max=10):Promise<void> {
  const key=await sha256(pepper(c)+':rate:'+scope+':'+identifier);
  const current=now(),window=900;
- await c.env.DB.prepare(\`INSERT INTO auth_attempts(key,attempts,window_start) VALUES(?,1,?)
+ await c.env.DB.prepare(`INSERT INTO auth_attempts(key,attempts,window_start) VALUES(?,1,?)
  ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN auth_attempts.window_start<? THEN 1 ELSE auth_attempts.attempts+1 END,
- window_start=CASE WHEN auth_attempts.window_start<? THEN excluded.window_start ELSE auth_attempts.window_start END\`)
+ window_start=CASE WHEN auth_attempts.window_start<? THEN excluded.window_start ELSE auth_attempts.window_start END`)
  .bind(key,current,current-window,current-window).run();
  const row=await c.env.DB.prepare('SELECT attempts FROM auth_attempts WHERE key=?').bind(key).first<{attempts:number}>();
  if((row?.attempts??0)>max)return fail('RATE_LIMITED','Too many attempts; retry later.',429);
