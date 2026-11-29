@@ -38,14 +38,14 @@ catalog.get('/products',async c=>{
  const p=requirePermission(c,'catalog:read');const search=(c.req.query('search')??'').slice(0,120).trim();
  const categoryId=c.req.query('categoryId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
  const pattern='%'+search.replaceAll('%','\\%').replaceAll('_','\\_')+'%';
- const rows=await c.env.DB.prepare(\`SELECT p.id,p.name,p.status,p.category_id AS categoryId,p.created_at AS createdAt,
+ const rows=await c.env.DB.prepare(`SELECT p.id,p.name,p.status,p.category_id AS categoryId,p.created_at AS createdAt,
  v.id AS variantId,v.name AS variantName,v.sku,v.barcode,v.price_minor AS priceMinor,v.currency,
  (SELECT COALESCE(SUM(sb.quantity),0) FROM stock_balances sb WHERE sb.organization_id=p.organization_id AND sb.variant_id=v.id) AS stock
  FROM products p LEFT JOIN variants v ON v.id=(
   SELECT vv.id FROM variants vv WHERE vv.product_id=p.id AND vv.organization_id=p.organization_id ORDER BY vv.id LIMIT 1
  ) WHERE p.organization_id=? AND p.id>? AND (?='' OR p.category_id=?)
  AND (?='' OR p.name LIKE ? ESCAPE '\\' OR v.sku LIKE ? ESCAPE '\\')
- ORDER BY p.id LIMIT ?\`).bind(p.organizationId,cursor,categoryId,categoryId,search,pattern,pattern,limit+1).all();
+ ORDER BY p.id LIMIT ?`).bind(p.organizationId,cursor,categoryId,categoryId,search,pattern,pattern,limit+1).all();
  const results=rows.results as Record<string,unknown>[];
  return c.json({data:results.slice(0,limit),page:{cursor:results.length>limit?String(results[limit-1]?.id):null}});
 });
@@ -90,9 +90,9 @@ catalog.patch('/products/:id',async c=>{
 catalog.get('/variants',async c=>{
  const p=requirePermission(c,'catalog:read'),search=(c.req.query('sku')??c.req.query('barcode')??'').slice(0,80);
  const productId=c.req.query('productId')??'';
- const rows=await c.env.DB.prepare(\`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.currency,v.track_stock AS trackStock
+ const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.currency,v.track_stock AS trackStock
  FROM variants v WHERE v.organization_id=? AND (?='' OR v.product_id=?)
- AND (?='' OR v.sku=? OR v.barcode=?) ORDER BY v.name LIMIT 100\`).bind(p.organizationId,productId,productId,search,search,search).all();
+ AND (?='' OR v.sku=? OR v.barcode=?) ORDER BY v.name LIMIT 100`).bind(p.organizationId,productId,productId,search,search,search).all();
  return c.json(asData(rows.results));
 });
 catalog.post('/variants',async c=>{
@@ -116,17 +116,17 @@ catalog.get('/inventory',async c=>{
  const p=requirePermission(c,'inventory:read'),storeId=c.req.query('storeId')??'';
  if(storeId)await belongsToStore(c,storeId);
  const cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
- const rows=await c.env.DB.prepare(\`SELECT b.store_id AS storeId,b.variant_id AS variantId,b.quantity,b.version,v.name,v.sku,v.barcode,
+ const rows=await c.env.DB.prepare(`SELECT b.store_id AS storeId,b.variant_id AS variantId,b.quantity,b.version,v.name,v.sku,v.barcode,
  v.price_minor AS priceMinor FROM stock_balances b JOIN variants v ON v.id=b.variant_id
- WHERE b.organization_id=? AND (?='' OR b.store_id=?) AND b.variant_id>? ORDER BY b.variant_id LIMIT ?\`)
+ WHERE b.organization_id=? AND (?='' OR b.store_id=?) AND b.variant_id>? ORDER BY b.variant_id LIMIT ?`)
  .bind(p.organizationId,storeId,storeId,cursor,limit+1).all();
  const data=rows.results as Record<string,unknown>[];
  return c.json({data:data.slice(0,limit),page:{cursor:data.length>limit?String(data[limit-1]?.variantId):null}});
 });
 catalog.get('/inventory/movements',async c=>{
  const p=requirePermission(c,'inventory:read'),limit=pageLimit(c.req.query('limit'));
- const rows=await c.env.DB.prepare(\`SELECT id,store_id AS storeId,variant_id AS variantId,delta,reason,reference_id AS referenceId,created_at AS createdAt
- FROM stock_movements WHERE organization_id=? ORDER BY created_at DESC LIMIT ?\`).bind(p.organizationId,limit).all();
+ const rows=await c.env.DB.prepare(`SELECT id,store_id AS storeId,variant_id AS variantId,delta,reason,reference_id AS referenceId,created_at AS createdAt
+ FROM stock_movements WHERE organization_id=? ORDER BY created_at DESC LIMIT ?`).bind(p.organizationId,limit).all();
  return c.json(asData(rows.results));
 });
 catalog.post('/inventory/adjustments',async c=>{
@@ -147,8 +147,8 @@ catalog.post('/inventory/adjustments',async c=>{
 const customerInput=z.object({name:z.string().trim().min(1).max(180),email:z.string().email().max(254).nullish(),phone:z.string().max(40).nullish(),notes:z.string().max(1000).nullish()});
 catalog.get('/customers',async c=>{
  const p=requirePermission(c,'sales:read'),query=(c.req.query('search')??'').trim().slice(0,100),limit=pageLimit(c.req.query('limit'));
- const rows=await c.env.DB.prepare(\`SELECT id,name,email,phone,notes,created_at AS createdAt FROM customers
- WHERE organization_id=? AND (?='' OR name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY created_at DESC LIMIT ?\`)
+ const rows=await c.env.DB.prepare(`SELECT id,name,email,phone,notes,created_at AS createdAt FROM customers
+ WHERE organization_id=? AND (?='' OR name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY created_at DESC LIMIT ?`)
  .bind(p.organizationId,query,'%'+query+'%','%'+query+'%','%'+query+'%',limit).all();
  return c.json(asData(rows.results));
 });
