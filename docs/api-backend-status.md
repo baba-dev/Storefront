@@ -48,7 +48,7 @@ Last updated: 2026-11-30. Branch: feat/pr-a-commerce-engine, draft PR #4. This i
 - Money values are integer minor units; POS quantity units are integers in this version. D1 timestamps are Unix epoch seconds. The frontend should format them to ISO/local time.
 
 ## How to validate
-\`\`\`sh
+```sh
 corepack enable
 pnpm install
 cp apps/api/.dev.vars.example apps/api/.dev.vars
@@ -57,7 +57,7 @@ pnpm db:local
 pnpm dev:api
 # In a separate shell: pnpm dev:web
 # CI additionally executes: node tests/api-smoke.mjs against local Wrangler + D1
-\`\`\`
+```
 
 ## Security and release blockers
 - This PR is not a bank-grade payment service; manual card/UPI claims are cashier-attested and returns don't send funds through a payment provider.

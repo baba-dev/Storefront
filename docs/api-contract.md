@@ -1,6 +1,6 @@
 # Storefront API v1 — frontend integration contract
 
-**Implementation reference:** PR-A #4, \`apps/api/src/*.ts\`. Detailed endpoint inventory: \`docs/api-backend-status.md\`. Claude PR-B should consume these endpoints; if a contract change is required, discuss it in PR #5 before changing server-owned files.
+**Implementation reference:** PR-A #4, `apps/api/src/*.ts`. Detailed endpoint inventory: `docs/api-backend-status.md`. Claude PR-B should consume these endpoints; if a contract change is required, discuss it in PR #5 before changing server-owned files.
 
 ## HTTP and authentication
 - API under /api/v1, JSON unless uploading binary media. Same-origin cookie session.
