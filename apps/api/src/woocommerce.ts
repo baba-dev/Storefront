@@ -107,7 +107,7 @@ woo.get('/integrations/woocommerce/status',async c=>{
 });
 function decimalMinor(text:string,currency='INR'):number|null{
  let scale=2;
- try{scale=new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits;}
+ try{scale=new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits??2;}
  catch{return null;}
  if(!Number.isInteger(scale)||scale<0||scale>3)return null;
  const regex=new RegExp('^\\d+(?:\\.\\d{1,'+scale+'})?$');
