@@ -1,7 +1,36 @@
 # Storefront
 
-Cloudflare-native, standalone multi-tenant retail POS with optional WooCommerce integration.
+A standalone retail POS SaaS powered by Cloudflare Workers, D1 and R2, with optional WooCommerce integration.
 
-**Status:** Initial development foundation. Do not use for live payments or inventory until checkout consistency and authorization tests pass.
+> **Development preview:** Interactive register data is illustrative only. It does not post actual orders, take payments, authorize merchants or deduct stock. Never use this bootstrap for a live retail operation.
 
-See `docs/architecture.md` and `docs/parallel-delivery.md` after the bootstrap PR lands.
+## Stack
+
+- React 19, Vite, TypeScript, Tailwind CSS 4 and shadcn-compatible design tokens
+- Hono API running on Cloudflare Workers
+- D1 SQLite and Drizzle ORM, R2 reserved for media
+- pnpm workspaces; shared domain and API contracts
+- Local development with Vite proxy to Wrangler
+
+## Quick start
+
+1. Install Node 24 and Corepack, then run \`corepack enable\`.
+2. Run \`pnpm install\`.
+3. In one terminal: \`pnpm dev:api\`.
+4. In another terminal: \`pnpm db:local\` once, then \`pnpm dev:web\`.
+5. Open http://localhost:5173. Health endpoint: http://localhost:5173/api/health.
+
+Local D1 is provisioned automatically by Wrangler. For remote deployment, create a real D1 database, replace the placeholder database_id in \`apps/api/wrangler.jsonc\`, apply migrations remotely, build the frontend and deploy the API Worker.
+
+See \`docs/architecture.md\` for safety boundaries, \`docs/parallel-delivery.md\` for PR ownership, and \`docs/deployment.md\` for deployment instructions.
+
+## Scripts
+
+- \`pnpm dev:api\` — Wrangler local API on port 8787
+- \`pnpm dev:web\` — Vite SPA on port 5173, proxy /api to Wrangler
+- \`pnpm db:local\` — apply migrations to local D1
+- \`pnpm build\` — production SPA build plus Worker TypeScript checks
+- \`pnpm typecheck\` — typecheck the monorepo
+- \`pnpm test\` — run domain unit tests
+
+The deploy command intentionally requires human-managed Cloudflare account setup. No credentials or database IDs are stored in this repository.
