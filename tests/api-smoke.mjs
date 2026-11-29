@@ -64,6 +64,18 @@ const passed=results.filter(r=>r.status==='fulfilled'&&r.value.data.data?.status
 const rejected=results.filter(r=>r.status==='fulfilled'&&r.value.data.error?.code==='STOCK_CONFLICT');
 assert.equal(passed.length,1,'Exactly one concurrent checkout must succeed');
 assert.equal(rejected.length,1,'The other checkout must reject insufficient stock');
+const winnerIndex=results.findIndex(r=>r.status==='fulfilled'&&r.value.data.data?.status==='completed');
+const winnerKey=winnerIndex===0?key1:key2;
+const original=results[winnerIndex].value.data.data;
+const replay=await req('POST','/checkout',{
+ registerSessionId:shiftId,idempotencyKey:winnerKey,lines:[{variantId:id,quantity:1}],
+ tender:{method:'cash',amountMinor:49900}
+},owner,200,winnerKey);
+assert.equal(replay.data.data.id,original.id,'Idempotent replay must return same committed order');
+await req('POST','/checkout',{
+ registerSessionId:shiftId,idempotencyKey:winnerKey,lines:[{variantId:id,quantity:2}],
+ tender:{method:'cash',amountMinor:99800}
+},owner,409,winnerKey);
 const orders=await req('GET','/orders',undefined,owner);
 assert.equal(orders.data.data.length,1,'Last available unit must only sell once');
 const orderId=orders.data.data[0].id;
@@ -94,6 +106,17 @@ await req('POST','/checkout',{
  tender:{method:'cash',amountMinor:49900}
 },owner,409,afterCloseKey);
 
+const plan=await req('GET','/billing/plan',undefined,owner);
+assert.equal(plan.data.data.plan,'free');
+await req('POST','/stores',{name:'Free plan blocked second store'},owner,403);
+await req('POST','/registers',{storeId:owner.storeId,name:'Second register blocked'},owner,403);
+const importRows=[{name:'Notebook A',sku:'NOTE-'+trace,priceMinor:35000,initialStock:3},{name:'Notebook B',sku:'PEN-'+trace,priceMinor:5000}];
+const dryRun=await req('POST','/catalog/imports',{storeId:owner.storeId,rows:importRows},owner);
+assert.equal(dryRun.data.data.valid,true);
+assert.equal(dryRun.data.data.dryRun,true);
+const applied=await req('POST','/catalog/imports',{dryRun:false,storeId:owner.storeId,rows:importRows},owner,201);
+assert.equal(applied.data.data.created.length,2);
+await req('POST','/catalog/imports',{dryRun:false,rows:importRows},owner,200).then(r=>assert.equal(r.data.data.valid,false));
 const staffEmail='cashier-'+trace+'@storefront.test';
 const invite=await req('POST','/team/invitations',{email:staffEmail,role:'cashier'},owner,201);
 assert.ok(invite.data.data.devInvitationToken,'Developer-only invite token should be returned');
