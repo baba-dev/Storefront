@@ -40,7 +40,15 @@ export function pepper(c:ApiContext):string{
 export function originAllowed(c:ApiContext):boolean {
  const origin=c.req.header('origin');
  const requestUrl=new URL(c.req.url);
- if(origin)return origin===requestUrl.origin;
+ if(origin){
+  if(origin===requestUrl.origin)return true;
+  if(c.env.APP_ENV==='development'){
+   const accepted=['http://localhost:5173','http://127.0.0.1:5173'];
+   const workerLocal=['localhost','127.0.0.1'];
+   if(workerLocal.includes(requestUrl.hostname) && accepted.includes(origin))return true;
+  }
+  return false;
+ }
  // Non-browser automation must still present an explicit CSRF token on authenticated mutations.
  return true;
 }
