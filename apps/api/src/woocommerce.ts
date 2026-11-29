@@ -109,8 +109,15 @@ function decimalMinor(text:string,currency='INR'):number|null{
  let scale=2;
  try{scale=new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits;}
  catch{return null;}
- if(scale<0||scale>3)return null;
- const matcher=new RegExp('^\\d+(?:\\.\\d{1,'+scale+'})?
+ if(!Number.isInteger(scale)||scale<0||scale>3)return null;
+ const regex=new RegExp('^\\d+(?:\\.\\d{1,'+scale+'})?$');
+ if(scale===0){if(!/^\d+$/.test(text))return null;}
+ else if(!regex.test(text))return null;
+ const [whole,fraction='']=text.split('.');
+ const multiplier=10**scale;
+ const val=Number(whole)*multiplier+Number(fraction.padEnd(scale,'0'));
+ return Number.isSafeInteger(val)?val:null;
+}
 type WooProduct={id:number;name:string;sku:string;price:string;type:string;status:string;variations?:number[];};
 woo.post('/integrations/woocommerce/sync',async c=>{
  const p=requirePermission(c,'integrations:manage'),conn=await connection(c);
