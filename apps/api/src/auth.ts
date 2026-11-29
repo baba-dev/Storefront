@@ -1,0 +1,102 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { AppEnv } from './types';
+import { apiId,now,asData,fail,jsonBody,parseBody,principal,requirePermission,sqlError } from './types';
+import { passwordHash,passwordVerify,issueSession,applySessionCookie,clearSessionCookie,throttle,authenticated,requireOrigin } from './security';
+const auth=new Hono<AppEnv>();
+const email=z.string().email().max(254).transform(s=>s.trim().toLowerCase());
+const registerInput=z.object({email,password:z.string().min(12).max(256),organizationName:z.string().trim().min(2).max(120),storeName:z.string().trim().min(2).max(120),currency:z.string().regex(/^[A-Z]{3}$/).default('INR')});
+const loginInput=z.object({email,password:z.string().min(1).max(256)});
+auth.post('/register',async c=>{
+ requireOrigin(c);
+ const body=parseBody(await jsonBody(c),registerInput);
+ await throttle(c,'signup',c.req.header('cf-connecting-ip')??'unknown',6);
+ const uid=apiId(),org=apiId(),store=apiId(),reg=apiId(),ts=now(),hash=await passwordHash(body.password);
+ const passwordExists=await c.env.DB.prepare('SELECT 1 AS n FROM users WHERE email=?').bind(body.email).first();
+ if(passwordExists)return fail('ALREADY_REGISTERED','This email address is already registered.',409);
+ try{
+  await c.env.DB.batch([
+   c.env.DB.prepare('INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)').bind(uid,body.email,hash,ts),
+   c.env.DB.prepare('INSERT INTO organizations(id,name,currency,created_at) VALUES(?,?,?,?)').bind(org,body.organizationName,body.currency,ts),
+   c.env.DB.prepare('INSERT INTO memberships(organization_id,user_id,role) VALUES(?,?,?)').bind(org,uid,'owner'),
+   c.env.DB.prepare('INSERT INTO stores(id,organization_id,name,timezone,created_at) VALUES(?,?,?,?,?)').bind(store,org,body.storeName,'Asia/Kolkata',ts),
+   c.env.DB.prepare('INSERT INTO registers(id,organization_id,store_id,name) VALUES(?,?,?,?)').bind(reg,org,store,'Register 01')
+  ]);
+ }catch(err){sqlError(err);}
+ const session=await issueSession(c,uid,org);applySessionCookie(c,session.token);
+ return c.json(asData({id:uid,email:body.email,organizationId:org,storeId:store,registerId:reg,role:'owner',csrfToken:session.csrfToken}),201);
+});
+auth.post('/login',async c=>{
+ requireOrigin(c);
+ const body=parseBody(await jsonBody(c),loginInput);
+ const ip=c.req.header('cf-connecting-ip')??'unknown';
+ await throttle(c,'signin',ip+':'+body.email,8);
+ const row=await c.env.DB.prepare(\`SELECT u.id,u.email,u.password_hash,m.organization_id,m.role FROM users u
+ LEFT JOIN memberships m ON m.user_id=u.id WHERE u.email=? ORDER BY m.organization_id LIMIT 1\`)
+ .bind(body.email).first<{id:string;email:string;password_hash:string|null;organization_id:string|null;role:string|null}>();
+ if(!row?.password_hash || !row.organization_id || !await passwordVerify(body.password,row.password_hash))
+  return fail('INVALID_CREDENTIALS','Invalid email address or password.',401);
+ const session=await issueSession(c,row.id,row.organization_id);applySessionCookie(c,session.token);
+ return c.json(asData({id:row.id,email:row.email,organizationId:row.organization_id,role:row.role,csrfToken:session.csrfToken}));
+});
+auth.use('*',authenticated);
+auth.get('/me',async c=>{
+ const p=principal(c);
+ const memberships=await c.env.DB.prepare(\`SELECT m.organization_id AS organizationId,o.name,m.role FROM memberships m
+ JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? ORDER BY o.created_at\`).bind(p.userId).all();
+ return c.json(asData({id:p.userId,email:p.email,organizationId:p.organizationId,role:p.role,csrfToken:p.csrfToken,organizations:memberships.results}));
+});
+auth.post('/logout',async c=>{
+ await c.env.DB.prepare('UPDATE auth_sessions SET revoked_at=? WHERE id=?').bind(now(),principal(c).sessionId).run();
+ clearSessionCookie(c);return c.json(asData({success:true}));
+});
+auth.post('/select-organization',async c=>{
+ const p=principal(c);const body=parseBody(await jsonBody(c),z.object({organizationId:z.string().uuid()}));
+ const membership=await c.env.DB.prepare('SELECT 1 AS ok FROM memberships WHERE organization_id=? AND user_id=?').bind(body.organizationId,p.userId).first();
+ if(!membership)return fail('FORBIDDEN','You are not a member of this organization.',403);
+ await c.env.DB.prepare('UPDATE auth_sessions SET organization_id=?,csrf_token=? WHERE id=?').bind(body.organizationId,crypto.randomUUID(),p.sessionId).run();
+ const session=await c.env.DB.prepare('SELECT csrf_token FROM auth_sessions WHERE id=?').bind(p.sessionId).first<{csrf_token:string}>();
+ return c.json(asData({organizationId:body.organizationId,csrfToken:session?.csrf_token}));
+});
+auth.get('/organization',async c=>{
+ const p=principal(c),org=await c.env.DB.prepare('SELECT id,name,currency,created_at AS createdAt FROM organizations WHERE id=?').bind(p.organizationId).first();
+ return c.json(asData(org));
+});
+auth.patch('/organization',async c=>{
+ const p=requirePermission(c,'members:manage');
+ const body=parseBody(await jsonBody(c),z.object({name:z.string().trim().min(2).max(120)}));
+ await c.env.DB.prepare('UPDATE organizations SET name=? WHERE id=?').bind(body.name,p.organizationId).run();
+ return c.json(asData({id:p.organizationId,name:body.name}));
+});
+auth.get('/stores',async c=>{
+ const p=principal(c),r=await c.env.DB.prepare('SELECT id,name,timezone,created_at AS createdAt FROM stores WHERE organization_id=? ORDER BY created_at').bind(p.organizationId).all();
+ return c.json(asData(r.results));
+});
+auth.post('/stores',async c=>{
+ const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({name:z.string().min(2).max(120),timezone:z.string().min(3).max(80).default('Asia/Kolkata')}));
+ const id=apiId();await c.env.DB.prepare('INSERT INTO stores(id,organization_id,name,timezone,created_at) VALUES(?,?,?,?,?)').bind(id,p.organizationId,body.name,body.timezone,now()).run();
+ return c.json(asData({id,...body}),201);
+});
+auth.patch('/stores/:id',async c=>{
+ const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({name:z.string().min(2).max(120)}));
+ const result=await c.env.DB.prepare('UPDATE stores SET name=? WHERE id=? AND organization_id=?').bind(body.name,c.req.param('id'),p.organizationId).run();
+ if(!result.meta.changes)return fail('NOT_FOUND','Store not found.',404);
+ return c.json(asData({id:c.req.param('id'),name:body.name}));
+});
+auth.get('/registers',async c=>{
+ const p=principal(c);const r=await c.env.DB.prepare('SELECT id,store_id AS storeId,name FROM registers WHERE organization_id=? ORDER BY name').bind(p.organizationId).all();
+ return c.json(asData(r.results));
+});
+auth.post('/registers',async c=>{
+ const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({storeId:z.string().uuid(),name:z.string().min(2).max(100)}));
+ const store=await c.env.DB.prepare('SELECT 1 AS ok FROM stores WHERE id=? AND organization_id=?').bind(body.storeId,p.organizationId).first();
+ if(!store)return fail('NOT_FOUND','Store not found.',404);
+ const id=apiId();await c.env.DB.prepare('INSERT INTO registers(id,organization_id,store_id,name) VALUES(?,?,?,?)').bind(id,p.organizationId,body.storeId,body.name).run();
+ return c.json(asData({id,...body}),201);
+});
+auth.get('/team',async c=>{
+ const p=requirePermission(c,'members:manage');const rows=await c.env.DB.prepare(\`SELECT u.id,u.email,m.role FROM memberships m JOIN users u ON u.id=m.user_id
+ WHERE m.organization_id=? ORDER BY u.email\`).bind(p.organizationId).all();
+ return c.json(asData(rows.results));
+});
+export default auth;
