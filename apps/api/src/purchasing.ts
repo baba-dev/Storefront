@@ -38,7 +38,7 @@ purchasing.post('/purchase-orders',async c=>{
  const supplier=await c.env.DB.prepare('SELECT 1 FROM suppliers WHERE id=? AND organization_id=?').bind(body.supplierId,p.organizationId).first();
  if(!store||!supplier)fail('NOT_FOUND','Store or supplier not found.',404);
  const ids=body.items.map(x=>x.variantId),marks=ids.map(()=>'?').join(',');
- const variants=await c.env.DB.prepare(`SELECT id FROM variants WHERE organization_id=? AND id IN (\${marks})`).bind(p.organizationId,...ids).all();
+ const variants=await c.env.DB.prepare(`SELECT id FROM variants WHERE organization_id=? AND id IN (${marks})`).bind(p.organizationId,...ids).all();
  if(variants.results.length!==ids.length)fail('NOT_FOUND','One or more variants were not found in this business.',404);
  const purchaseOrderId=apiId(),ts=now();
  const stmts:D1PreparedStatement[]=[
@@ -94,7 +94,7 @@ purchasing.post('/purchase-orders/:id/receive',async c=>{
  if(!['ordered','partial'].includes(po.status))fail('INVALID_PURCHASE_STATE','Purchase order cannot receive items.',409);
  const marks=body.items.map(()=>'?').join(',');
  const rows=await c.env.DB.prepare(`SELECT id,variant_id AS variantId,quantity,received_quantity AS receivedQuantity
- FROM purchase_order_items WHERE purchase_order_id=? AND id IN (\${marks})`)
+ FROM purchase_order_items WHERE purchase_order_id=? AND id IN (${marks})`)
   .bind(purchaseOrderId,...body.items.map(x=>x.itemId)).all();
  const valid=new Map(rows.results.map(x=>[String(x.id),x]));
  if(valid.size!==body.items.length)fail('NOT_FOUND','Purchase-order line not found.',404);
