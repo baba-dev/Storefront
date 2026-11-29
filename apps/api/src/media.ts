@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import type { AppEnv } from './types';
 import { asData,apiId,now,fail,requirePermission } from './types';
-import { sha256 } from './security';
 const media=new Hono<AppEnv>();
 const types:Record<string,string>={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'};
 media.post('/media',async c=>{
@@ -20,7 +19,9 @@ media.post('/media',async c=>{
   mime==='image/jpeg' ? bytes.length>=3&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255 :
   bytes.length>=12&&new TextDecoder().decode(bytes.slice(0,4))==='RIFF'&&new TextDecoder().decode(bytes.slice(8,12))==='WEBP';
  if(!valid)fail('INVALID_MEDIA_FORMAT','File header does not match image type.',422);
- const id=apiId(),key=p.organizationId+'/'+id+'.'+extension,checksum=await sha256(Array.from(bytes).map(b=>String.fromCharCode(b)).join(''));
+ const id=apiId(),key=p.organizationId+'/'+id+'.'+extension;
+ const digest=await crypto.subtle.digest('SHA-256',raw);
+ const checksum=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
  await c.env.MEDIA!.put(key,raw,{httpMetadata:{contentType:mime},customMetadata:{org:p.organizationId}});
  try{
   await c.env.DB.prepare('INSERT INTO media_assets(id,organization_id,object_key,content_type,byte_size,checksum,uploaded_by,created_at) VALUES(?,?,?,?,?,?,?,?)')
