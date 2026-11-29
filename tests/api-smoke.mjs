@@ -57,7 +57,7 @@ await req('POST','/register-sessions/open',{registerId:owner.registerId,openingC
 const checkout=(key,quantity)=>req('POST','/checkout',{
  registerSessionId:shiftId,idempotencyKey:key,lines:[{variantId:id,quantity}],
  tender:{method:'cash',amountMinor:quantity*49900}
-},owner,undefined,key);
+},owner,null,key);
 const key1=crypto.randomUUID(),key2=crypto.randomUUID();
 const results=await Promise.allSettled([checkout(key1,1),checkout(key2,1)]);
 const passed=results.filter(r=>r.status==='fulfilled'&&r.value.data.data?.status==='completed');
