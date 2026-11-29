@@ -12,6 +12,8 @@ auth.post('/auth/register',async c=>{
  requireOrigin(c);
  const body=parseBody(await jsonBody(c),registerInput);
  await throttle(c,'signup',c.req.header('cf-connecting-ip')??'unknown',6);
+ if(c.env.APP_ENV==='production' && (!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM||!c.env.APP_BASE_URL?.startsWith('https://')))
+  fail('REGISTRATION_DISABLED','Email verification is not configured. Registration is unavailable.',503);
  const uid=apiId(),org=apiId(),store=apiId(),reg=apiId(),ts=now(),hash=await passwordHash(body.password);
  const passwordExists=await c.env.DB.prepare('SELECT 1 AS n FROM users WHERE email=?').bind(body.email).first();
  if(passwordExists)return fail('ALREADY_REGISTERED','This email address is already registered.',409);
@@ -74,7 +76,7 @@ auth.post('/auth/forgot-password',async c=>{
  const row=await c.env.DB.prepare('SELECT id FROM users WHERE email=?').bind(body.email).first<{id:string}>();
  if(row && c.env.APP_ENV==='production'){
   const token=await emailToken(c,row.id,'reset');
-  await sendEmail(c,body.email,'Reset your Storefront password',frontendLink(c,'reset',token,body.email));
+  try{await sendEmail(c,body.email,'Reset your Storefront password',frontendLink(c,'reset',token,body.email));}catch{ /* Never reveal account existence through mail errors. */ }
  }
  return c.json(asData({sent:true}),202);
 });
@@ -97,9 +99,10 @@ for(const route of ['/auth/me','/auth/logout','/auth/select-organization','/orga
  auth.use(route,authenticated);
 auth.get('/auth/me',async c=>{
  const p=principal(c);
+ const verified=await c.env.DB.prepare('SELECT email_verified_at AS verifiedAt FROM users WHERE id=?').bind(p.userId).first<{verifiedAt:number|null}>();
  const memberships=await c.env.DB.prepare(`SELECT m.organization_id AS organizationId,o.name,m.role FROM memberships m
  JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? ORDER BY o.created_at`).bind(p.userId).all();
- return c.json(asData({id:p.userId,email:p.email,organizationId:p.organizationId,role:p.role,csrfToken:p.csrfToken,organizations:memberships.results}));
+ return c.json(asData({id:p.userId,email:p.email,emailVerified:!!verified?.verifiedAt,organizationId:p.organizationId,role:p.role,csrfToken:p.csrfToken,organizations:memberships.results}));
 });
 auth.post('/auth/logout',async c=>{
  await c.env.DB.prepare('UPDATE auth_sessions SET revoked_at=? WHERE id=?').bind(now(),principal(c).sessionId).run();
