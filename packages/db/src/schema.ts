@@ -196,3 +196,13 @@ export const teamInvitations=sqliteTable('team_invitations',{
  email:text('email').notNull(),role:text('role').notNull(),tokenHash:text('token_hash').notNull().unique(),
  createdAt:integer('created_at').notNull(),expiresAt:integer('expires_at').notNull(),acceptedAt:integer('accepted_at')
 },t=>[index('team_invitations_org_idx').on(t.organizationId,t.createdAt)]);
+
+export const onlineOrders=sqliteTable('online_orders',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ connectionId:text('connection_id').notNull().references(()=>integrationConnections.id),
+ externalOrderId:text('external_order_id').notNull(),fulfillmentStoreId:text('fulfillment_store_id').references(()=>stores.id),
+ status:text('status').notNull(),currency:text('currency').notNull(),
+ totalMinor:integer('total_minor').notNull().default(0),stockState:text('stock_state').notNull(),
+ createdAt:integer('created_at').notNull(),updatedAt:integer('updated_at').notNull()
+},t=>[index('online_orders_conn_idx').on(t.connectionId,t.createdAt),
+ uniqueIndex('online_orders_external_unique').on(t.connectionId,t.externalOrderId)]);
