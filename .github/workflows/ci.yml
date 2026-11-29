@@ -26,3 +26,5 @@ jobs:
         run: pnpm test
       - name: Build
         run: pnpm build
+      - name: Apply local D1 migrations
+        run: pnpm db:local
