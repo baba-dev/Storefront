@@ -7,6 +7,7 @@ import sales from './sales';
 import { woo, webhook } from './woocommerce';
 import billing from './billing';
 import media from './media';
+import purchasing from './purchasing';
 
 const app = new Hono<AppEnv>();
 
@@ -36,6 +37,7 @@ commerce.route('/',sales);
 commerce.route('/',woo);
 commerce.route('/',billing);
 commerce.route('/',media);
+commerce.route('/',purchasing);
 app.route('/api/v1',commerce);
 
 app.onError((error,c)=>{

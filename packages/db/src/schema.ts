@@ -206,3 +206,35 @@ export const onlineOrders=sqliteTable('online_orders',{
  createdAt:integer('created_at').notNull(),updatedAt:integer('updated_at').notNull()
 },t=>[index('online_orders_conn_idx').on(t.connectionId,t.createdAt),
  uniqueIndex('online_orders_external_unique').on(t.connectionId,t.externalOrderId)]);
+
+export const suppliers=sqliteTable('suppliers',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ name:text('name').notNull(),email:text('email'),phone:text('phone'),createdAt:integer('created_at').notNull()
+},t=>[index('suppliers_org_idx').on(t.organizationId,t.name)]);
+export const purchaseOrders=sqliteTable('purchase_orders',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ storeId:text('store_id').notNull().references(()=>stores.id),
+ supplierId:text('supplier_id').notNull().references(()=>suppliers.id),
+ status:text('status').notNull(),createdBy:text('created_by').notNull().references(()=>users.id),
+ createdAt:integer('created_at').notNull(),updatedAt:integer('updated_at').notNull()
+},t=>[index('purchase_orders_org_idx').on(t.organizationId,t.createdAt)]);
+export const purchaseOrderItems=sqliteTable('purchase_order_items',{
+ id:text('id').primaryKey(),purchaseOrderId:text('purchase_order_id').notNull().references(()=>purchaseOrders.id),
+ variantId:text('variant_id').notNull().references(()=>variants.id),quantity:integer('quantity').notNull(),
+ receivedQuantity:integer('received_quantity').notNull().default(0),
+ unitCostMinor:integer('unit_cost_minor').notNull()
+},t=>[index('purchase_order_items_po_idx').on(t.purchaseOrderId),
+ uniqueIndex('purchase_order_items_variant_unique').on(t.purchaseOrderId,t.variantId)]);
+export const purchaseReceipts=sqliteTable('purchase_receipts',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ purchaseOrderId:text('purchase_order_id').notNull().references(()=>purchaseOrders.id),
+ actorId:text('actor_id').notNull().references(()=>users.id),
+ idempotencyKey:text('idempotency_key').notNull(),requestHash:text('request_hash').notNull(),
+ createdAt:integer('created_at').notNull()
+},t=>[index('purchase_receipts_order_idx').on(t.purchaseOrderId),
+ uniqueIndex('purchase_receipts_idem_unique').on(t.organizationId,t.idempotencyKey)]);
+export const purchaseReceiptItems=sqliteTable('purchase_receipt_items',{
+ id:text('id').primaryKey(),receiptId:text('receipt_id').notNull().references(()=>purchaseReceipts.id),
+ purchaseOrderItemId:text('purchase_order_item_id').notNull().references(()=>purchaseOrderItems.id),
+ quantity:integer('quantity').notNull()
+});
