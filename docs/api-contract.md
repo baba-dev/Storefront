@@ -1,55 +1,47 @@
-# API v1 contract — implementation target
+# Storefront API v1 — frontend integration contract
 
-The bootstrap API intentionally returns 501 for /api/v1/*; PR-A implements these contracts. PR-B may build UI against fixtures but may not present mock data as live.
+**Implementation reference:** PR-A #4, \`apps/api/src/*.ts\`. Detailed endpoint inventory: \`docs/api-backend-status.md\`. Claude PR-B should consume these endpoints; if a contract change is required, discuss it in PR #5 before changing server-owned files.
 
-## Transport
-- Base path: /api/v1 on same origin; JSON over HTTPS.
-- Session: Secure HttpOnly SameSite=Lax cookie; CSRF defense on state-changing operations; no bearer tokens in localStorage.
-- Tenant selection is bound to authenticated membership and store authorization on the server; NEVER trust arbitrary organization_id from the UI.
-- Successful single resources: { "data": {...} }. Collections: { "data": [...], "page": { "cursor": null | "opaque" } }.
-- Errors: { "error": { "code": "STRING", "message": "User-readable", "details": [] } }, appropriate 400/401/403/404/409/422/429/500.
-- IDs: UUID strings. Money: integer minor units, currency ISO-4217; timestamps UTC ISO-8601. Quantities: integers in v1 (weighted goods later).
+## HTTP and authentication
+- API under /api/v1, JSON unless uploading binary media. Same-origin cookie session.
+- Registration: POST /auth/register {email,password,organizationName,storeName,currency?}. With APP_ENV=development returns 201 {data:{id,email,organizationId,storeId,registerId,role,csrfToken}} + HttpOnly cookie. Production returns 202 {data:{verificationRequired,email}} until verification.
+- Login POST /auth/login {email,password} returns session cookie and csrfToken. GET /auth/me returns id,email,emailVerified,role,organizationId,organizations,csrfToken. Logout POST /auth/logout.
+- Authenticated state mutation: include X-CSRF-Token with value from /auth/me or login response. For signup/login/reset, the Worker enforces Origin policy. No JWT or cookie token in localStorage.
+- Successful responses {data:{...}} or collection {data:[...],page:{cursor:string|null}} where implemented; errors {error:{code,message,details:[]}} with real HTTP 401/403/404/409/422/429/503.
+- UUID IDs, ISO-4217 currency, **integer minor units** for money, **Unix second** timestamps from D1 (convert in frontend), integer quantities (weighted quantity support postponed).
+- Roles owner,manager,cashier,inventory. Permissions enforced by Worker, not just navigation.
 
-## Identity and tenants
-POST /auth/register, /auth/login, /auth/logout
-GET /auth/me
-GET /organization, PATCH /organization
-GET /stores, POST /stores, PATCH /stores/:id
-GET /registers, POST /registers
-GET /team; POST /team/invitations; PATCH /team/:memberId
+## Operations
 
-## Catalog and inventory
-GET /categories, POST /categories
-GET /products?search=&cursor=&categoryId= ; POST /products ; GET /products/:id ; PATCH /products/:id
-GET /variants?sku=&barcode=&productId= ; POST /variants ; PATCH /variants/:id
-POST /catalog/imports (CSV intake + validation and preview)
-GET /inventory?storeId=&cursor= ; GET /inventory/movements ; POST /inventory/adjustments
-POST /inventory/transfers ; POST /inventory/transfers/:id/receive
+Identity: /auth/verification/resend, /auth/verify-email, /auth/forgot-password, /auth/reset-password, /auth/invitations/accept; /auth/select-organization; /organization; /stores; /registers; /team; /team/invitations; /team/:id.
 
-## Register, sales and payments
-POST /register-sessions/open ; GET /register-sessions/active?registerId= ; POST /register-sessions/:id/close
-GET /orders?storeId=&cursor=&from=&to= ; GET /orders/:id
-POST /checkout with Idempotency-Key header and { registerSessionId, idempotencyKey, lines:[{variantId,quantity,discountMinor?}], tender:{method,amountMinor} }
-- Allowed v1 tender methods: cash, external_card and manual_upi. 'manual' means cashier-confirmed, not payment-gateway-verified.
-- Server ignores any browser-submitted price, final total, tax or stock quantity.
-- Server computes totals, checks active session, role, stock, policies and amount; writes sale, line snapshots, confirmed manual payments, movements and outbox transactionally.
-- Duplicate idempotency key + identical body returns original receipt; same key with different body returns 409.
-- Stock must not go negative for stock-tracked, non-backorder products unless an explicit authorized policy exists.
-POST /orders/:id/returns (bounded quantities; reason, restock policy, refund tender)
-GET /orders/:id/receipt (print-safe data)
-GET /reports/summary?storeId=&from=&to=
-GET /reports/products?storeId=&from=&to=
+Catalog: GET/POST /categories, GET/POST /products, GET/PATCH /products/:id; GET/POST /variants, PATCH /variants/:id. Product input includes name,sku?,priceMinor,currency,taxable? (default true),taxRateBps? (default 0), categoryId?, barcode?. Initial product creation always creates default variant.
 
-## Customers and WooCommerce
-GET /customers, POST /customers, GET /customers/:id, PATCH /customers/:id
-POST /integrations/woocommerce/connect (URL and scoped API credentials; encrypted at rest)
-GET /integrations/woocommerce/status
-POST /integrations/woocommerce/sync
-POST /webhooks/woocommerce/:connectionId (HMAC-verified; never require browser cookie)
-GET /integrations/woocommerce/events (last sync, retries, errors)
+Import: POST /catalog/imports {dryRun?:boolean,storeId?:uuid,rows:[{name,sku,priceMinor,barcode?,taxRateBps?,initialStock?}]}; maximum 50 rows per atomic batch, dryRun true by default. If initialStock is nonzero, storeId required. Committed import will reject duplicate SKUs.
 
-## Reconciliation and concurrency
-- Authenticated operations require tenant/store checks in every query.
-- Atomic checkout needs integration tests for duplicate requests and two registers selling last unit.
-- Sync uses signed webhook inbox, event ID deduplication, D1 outbox and reconciliation jobs.
-- Errors must be explicit: OFFLINE_PROVISIONAL, STOCK_CONFLICT, SESSION_CLOSED, PAYMENT_PENDING, DUPLICATE_IDEMPOTENCY_CONFLICT.
+Inventory: GET /inventory?storeId=&cursor=; GET /inventory/movements; POST /inventory/adjustments {storeId,variantId,delta,reason}; GET/POST /inventory/transfers; POST /inventory/transfers/:id/receive.
+
+Customers: GET/POST /customers; GET/PATCH /customers/:id.
+
+Register: POST /register-sessions/open {registerId,openingCashMinor}; GET /register-sessions/active?registerId=; GET /register-sessions/:id/summary; POST /register-sessions/:id/cash-movements {amountMinor,reason}; POST /register-sessions/:id/close {closingCashMinor}.
+
+Checkout: POST /checkout {registerSessionId,idempotencyKey,lines:[{variantId,quantity,discountMinor?}],tender:{method:'cash'|'external_card'|'manual_upi',amountMinor}}, with same Idempotency-Key header. Server checks stock and session and calculates final line prices/tax; success 201 {data:{id,status,subtotalMinor,discountMinor,taxMinor,totalMinor,changeMinor,storeId,paymentMethod,createdAt}}. Replayed identical request returns 200 same receipt; different payload with same key returns 409. The tender methods are cashier-confirmed only; no automatic card charge is performed.
+
+Orders: GET /orders?storeId=&cursor=; GET /orders/:id; GET /orders/:id/receipt; POST /orders/:id/returns {reason,method,items:[{orderItemId,quantity,restock}]}. A refund entry represents an audited manual tender action, not money returned through a gateway.
+
+Reports: GET /reports/summary?storeId=&from=&to= and /reports/products?from=&to=. from/to currently Unix seconds, not ISO.
+
+Purchasing: GET/POST /suppliers; PATCH /suppliers/:id; GET/POST /purchase-orders; GET /purchase-orders/:id; POST /purchase-orders/:id/receive with Idempotency-Key and {idempotencyKey,items:[{itemId,quantity}]}.
+
+Media: POST /media binary file with image/png/jpeg/webp and max 2MB; GET /media/:id. Requires Worker R2 binding named MEDIA.
+
+Billing: GET /billing/plan read-only entitlements/usage. No payment processor.
+
+WooCommerce: POST /integrations/woocommerce/connect {url,consumerKey,consumerSecret,fulfillmentStoreId?}; GET /integrations/woocommerce/status; POST /integrations/woocommerce/sync {page}; POST /integrations/woocommerce/sync-orders {page}; POST /integrations/woocommerce/push-stock {limit}; GET /integrations/woocommerce/events and /orders; signed POST /webhooks/woocommerce/:connectionId. Initial imports only simple products; incoming webhook queued to inbox, not automatically applied.
+
+## Important limitations and UX behavior
+- Login/registration production email requires sender/provider setup; show mail configuration errors.
+- 409 STOCK_CONFLICT, SESSION_CLOSED, DUPLICATE_IDEMPOTENCY_CONFLICT are actionable client error states; keep the original idempotency key on retry after network failure.
+- Offline cash sales remain **provisional** until an acknowledged replay; offline payment gateways are not supported.
+- Public preview storefront data is illustrative and must be isolated from authenticated merchant records.
+- No production merchant launch until the backend, frontend, payment and Cloudflare quota/failover behaviors pass end-to-end.
