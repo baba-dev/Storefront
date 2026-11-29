@@ -148,6 +148,13 @@ const staff=authResult(await req('POST','/auth/invitations/accept',{
  email:staffEmail,token:invite.data.data.devInvitationToken,password:'cashier-account-password-98765'
 },undefined,201));
 await req('POST','/products',{name:'Blocked',priceMinor:100,currency:'INR'},staff,403);
+const cashierCustomers=await req('GET','/customers',undefined,staff);
+assert.equal(Array.isArray(cashierCustomers.data.data),true);
+const cashierOwnOrders=await req('GET','/orders',undefined,staff);
+assert.equal(cashierOwnOrders.data.data.length,0,'Cashier should not see other employees sales');
+await req('GET','/orders/'+orderId,undefined,staff,403);
+await req('GET','/reports/summary',undefined,staff,403);
+
 const changed=await req('PATCH','/team/'+staff.id,{role:'manager'},owner);
 assert.equal(changed.data.data.role,'manager');
 const whoStaff=await req('GET','/auth/me',undefined,staff);
