@@ -116,7 +116,7 @@ assert.equal(dryRun.data.data.valid,true);
 assert.equal(dryRun.data.data.dryRun,true);
 const applied=await req('POST','/catalog/imports',{dryRun:false,storeId:owner.storeId,rows:importRows},owner,201);
 assert.equal(applied.data.data.created.length,2);
-await req('POST','/catalog/imports',{dryRun:false,rows:importRows},owner,200).then(r=>assert.equal(r.data.data.valid,false));
+await req('POST','/catalog/imports',{dryRun:false,storeId:owner.storeId,rows:importRows},owner,200).then(r=>assert.equal(r.data.data.valid,false));
 
 const supplier=await req('POST','/suppliers',{name:'Test Wholesale Supplier'},owner,201);
 const purchased=await req('POST','/purchase-orders',{
