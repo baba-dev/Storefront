@@ -123,7 +123,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     signOut: async (opts) => {
       const acct = accountId;
       const unsynced = (await listPendingSales(acct)).length;
-      if (unsynced > 0 && !opts?.discardUnsynced) return { blocked: unsynced };
+      // Real money obligations must never be erased by a logout option.
+      // Demo fixtures can still be explicitly discarded.
+      if (unsynced > 0 && (apiRef.current.mode === 'live' || !opts?.discardUnsynced))
+        return { blocked: unsynced };
       try { await apiRef.current.logout(); } catch { /* server session may already be gone; local cleanup still proceeds */ }
       await purgeOfflineAccount(acct);
       try { localStorage.removeItem(wsKey(acct)); sessionStorage.removeItem(DEMO_FLAG_KEY); sessionStorage.removeItem('storefront-demo-db-v1'); } catch { /* ignore */ }
