@@ -167,7 +167,10 @@ sales.post('/register-sessions/:id/close',async c=>{
     WHERE id=? AND organization_id=? AND closed_at IS NULL`)
    .bind(timestamp,body.closingCashMinor,body.closingCashMinor,p.userId,
     requestKey,hash,body.notes??null,sessionId,p.organizationId).run();
-  if((changed.meta.changes??0)!==1){
+  // D1 metadata may count the AFTER UPDATE audit-trigger INSERT as a
+  // separate change. A successful close is one updated session plus one audit.
+  // Only a zero-change UPDATE lost the close race.
+  if((changed.meta.changes??0)<1){
    const race=accepted(await load());
    if(race)return race;
    fail('SESSION_CLOSED','Register closed concurrently.',409);
