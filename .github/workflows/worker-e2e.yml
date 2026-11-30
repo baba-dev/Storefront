@@ -28,7 +28,7 @@ jobs:
           node-version: '24'
       - run: pnpm install --no-frozen-lockfile
       # The isolated offline suite deliberately opts in; normal builds stay off.
-      - name: Build (offline suite: test-only provisional cash)
+      - name: 'Build (offline suite: test-only provisional cash)'
         run: pnpm build
         env:
           VITE_PROVISIONAL_QUEUE: ${{ matrix.suite == 'offline' && 'true' || 'false' }}
