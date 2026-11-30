@@ -370,6 +370,8 @@ export const woo2Api={
  deadLetters:()=>many<Woo2DeadLetter>(wooPath+'/dead-letters'),
  jobs:()=>many<Woo2Job>(wooPath+'/jobs'),
  syncRuns:()=>many<Woo2SyncRun>(wooPath+'/sync-runs'),
+ rotateSecret:()=>one<{webhookEndpoint:string;webhookSecret:string}>(wooPath+'/rotate-webhook-secret',
+  {method:'POST',json:{}}),
  remap:(mappingId:string,localVariantId:string,reason:string)=>one(wooPath+'/mappings/'+mappingId+'/remap',
   {method:'POST',json:{localVariantId,reason}}),
  approve:(mappingId:string,body:{localVariantId?:string;fulfillmentStoreId?:string})=>

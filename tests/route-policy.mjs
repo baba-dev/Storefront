@@ -56,6 +56,7 @@ export const routePolicy=Object.fromEntries(Object.entries({
   'POST /integrations/woocommerce/dead-letters/:id/redrive',
   'POST /integrations/woocommerce/process','POST /integrations/woocommerce/__fixture',
   'POST /integrations/woocommerce/mappings/:id/remap',
+  'POST /integrations/woocommerce/rotate-webhook-secret',
   'GET /integrations/woocommerce/jobs','POST /integrations/woocommerce/jobs/:id/retry',
   'GET /integrations/woocommerce/inbox','GET /integrations/woocommerce/outbox',
   'GET /integrations/woocommerce/sync-runs'

@@ -31,6 +31,7 @@ export function Woo2Workspace({status}:{status:WooStatus}){
  const [remapReason,setRemapReason]=useState('');
  const [resolution,setResolution]=useState('');
  const [retry,setRetry]=useState<Woo2DeadLetter|null>(null);
+ const [rotation,setRotation]=useState<{webhookEndpoint:string;webhookSecret:string}|null>(null);
  const [selectedOrder,setSelectedOrder]=useState<string|null>(null);
  const [restockByLine,setRestockByLine]=useState<Record<string,string>>({});
  useEffect(()=>setStoreId(status.fulfillmentStoreId??''),[status.fulfillmentStoreId]);
@@ -91,6 +92,12 @@ export function Woo2Workspace({status}:{status:WooStatus}){
      <div className="row" style={{flexWrap:'wrap'}}>
       <Button size="sm" variant="secondary" icon={<RefreshCw size={16} aria-hidden/>} disabled={busy}
        onClick={()=>perform('Product discovery queued',()=>api.wooSync())}>Discover products</Button>
+      {status.syncState==='paused'?<Button size="sm" variant="secondary" disabled={busy}
+       onClick={()=>{
+        setBusy(true);
+        void woo2Api.rotateSecret().then(value=>{setRotation(value);toast.show('Webhook secret rotated; update WooCommerce now');})
+         .catch(e=>toast.show(describeError(e).message,'danger')).finally(()=>setBusy(false));
+       }}>Rotate webhook secret</Button>:null}
       {status.syncState==='active'?<>
        <Button size="sm" variant="secondary" disabled={busy}
         onClick={()=>perform('Order reconciliation queued',()=>woo2Api.reconcile())}>Reconcile orders and catalog</Button>
@@ -215,6 +222,18 @@ export function Woo2Workspace({status}:{status:WooStatus}){
      ]}/>
    </Panel>
 
+   <Dialog open={rotation!==null} onClose={()=>setRotation(null)}
+    title="New WooCommerce webhook secret"
+    footer={<Button onClick={()=>setRotation(null)}>I updated WooCommerce</Button>}>
+    <div className="stack">
+     <Banner tone="warn" title="New signing secret — visible once">
+      Update the webhook signing secret in WooCommerce now. The previous secret
+      has been invalidated; delivery retries are expected until WooCommerce uses the new secret.
+     </Banner>
+     <Field label="Delivery URL"><Input readOnly value={rotation?.webhookEndpoint??''}/></Field>
+     <Field label="New webhook secret"><Input readOnly value={rotation?.webhookSecret??''}/></Field>
+    </div>
+   </Dialog>
    <Dialog open={remap!==null} onClose={()=>setRemap(null)}
     title="Review variation remapping" footer={<>
      <Button variant="secondary" onClick={()=>setRemap(null)}>Cancel</Button>

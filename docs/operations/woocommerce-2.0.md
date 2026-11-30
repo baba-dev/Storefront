@@ -38,6 +38,18 @@ Deploy egress with:
 
 The application must NOT silently activate any legacy connection. Migration stages older mappings as **pending**, and legacy already-applied orders must not be duplicated.
 
+## Reconnect and credential rotation
+
+Reconnecting a merchant WooCommerce store atomically pauses the previous integration and marks its old connection superseded. Old webhook endpoints then return not-found and cannot enqueue new work; any old outbox jobs are not processed. The new connection is paused until manual mapping approval and activation. Never run two live Woo connections against one Storefront tenant's physical stock.
+
+To rotate a compromised/lost webhook signing secret:
+1. Pause the active connection (new webhooks remain durably queued once they carry the correct signature).
+2. Use **Rotate webhook secret** in the merchant integration workspace. Copy the once-only secret and endpoint.
+3. Update WooCommerce → Settings → Advanced → Webhooks with that secret. The old signature is immediately invalid.
+4. Send a signed Woo test notification, inspect the inbox, confirm HMAC validation and then resume synchronization.
+
+The Woo REST consumer key/secret and the egress HMAC secret are separate from this webhook secret. Rotate them through their own infrastructure/change-management process, using a staging validation and a controlled connection replacement. Avoid revealing any secret in support logs.
+
 ## Retries, reconciliation and incidents
 
 - Temporary 429/408/5xx/TLS errors schedule bounded exponential retry with jitter; dead letters stay in D1. Absolute stock PUTs can safely repeat after an uncertain response.
