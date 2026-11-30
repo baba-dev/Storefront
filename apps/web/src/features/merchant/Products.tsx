@@ -28,6 +28,7 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
   const readOnly = !can('catalog:write');
+  const canPrice = can('catalog:price');
   const parsed = variants.map((v) => ({ price: parseMajor(v.price, currency, locale), tax: v.taxPct === '' ? undefined : Math.round(Number(v.taxPct) * 100) }));
   const invalid = !name.trim() || variants.some((v, i) => !v.sku.trim() || !v.name.trim() || parsed[i]!.price === null || (parsed[i]!.tax !== undefined && !(parsed[i]!.tax! >= 0 && parsed[i]!.tax! <= 10000)));
 
@@ -35,14 +36,20 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
     setBusy(true); setError(null);
     try {
       if (!product) {
+        if(!canPrice) throw new Error('Only owners or managers can create priced products.');
         await api.createProduct({ name: name.trim(), categoryId: categoryId || null, description: description.trim() || undefined,
           variants: variants.map((v, i) => ({ name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, priceMinor: parsed[i]!.price!, currency, taxRateBps: parsed[i]!.tax ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode, trackStock: v.trackStock })) });
       } else {
         await api.updateProduct(product.id, { name: name.trim(), categoryId: categoryId || null, description: description.trim(), active });
         for (const [i, v] of variants.entries()) {
-          const body = { name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, priceMinor: parsed[i]!.price!, taxRateBps: parsed[i]!.tax, taxMode:v.taxMode, trackStock: v.trackStock };
+          const body = { name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, trackStock: v.trackStock,
+            ...(canPrice ? {priceMinor:parsed[i]!.price!, taxRateBps:parsed[i]!.tax, taxMode:v.taxMode} : {}) };
           if (v.id) await api.updateVariant(v.id, body);
-          else await api.createVariant({ productId: product.id, ...body, currency, trackStock: v.trackStock, taxRateBps: body.taxRateBps ?? 0 });
+          else {
+            if (!canPrice) throw new Error('Only owners or managers can add priced variants.');
+            await api.createVariant({ productId: product.id, ...body, currency,
+              priceMinor:parsed[i]!.price!,taxRateBps:parsed[i]!.tax ?? 0,taxMode:v.taxMode });
+          }
         }
       }
       await qc.invalidateQueries({ queryKey: ['products'] }); await qc.invalidateQueries({ queryKey: ['catalog'] });
@@ -70,15 +77,15 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
               <Field label="Variant name" required><Input value={v.name} disabled={readOnly} onChange={(e) => upd(i, { name: e.target.value })} /></Field>
               <Field label="SKU" required><Input value={v.sku} disabled={readOnly} onChange={(e) => upd(i, { sku: e.target.value })} /></Field>
               <Field label="Barcode"><Input value={v.barcode} inputMode="numeric" disabled={readOnly} onChange={(e) => upd(i, { barcode: e.target.value })} /></Field>
-              <Field label={`Price (${currency})`} required error={v.price && parsed[i]!.price === null ? `Use up to ${digits} decimals, e.g. ${formatMoney(123456, currency, locale)}` : undefined}><Input inputMode="decimal" value={v.price} disabled={readOnly} onChange={(e) => upd(i, { price: e.target.value })} /></Field>
-              <Field label="Tax rate (%)" hint="Applied to this variant"><Input inputMode="decimal" value={v.taxPct} disabled={readOnly} onChange={(e) => upd(i, { taxPct: e.target.value })} /></Field>
-              <Field label="Price includes tax"><Select value={v.taxMode} disabled={readOnly} onChange={(e) => upd(i, { taxMode: e.target.value as 'exclusive'|'inclusive' })}><option value="exclusive">No — add tax at checkout</option><option value="inclusive">Yes — extract tax from price</option></Select></Field>
+              <Field label={`Price (${currency})`} required error={v.price && parsed[i]!.price === null ? `Use up to ${digits} decimals, e.g. ${formatMoney(123456, currency, locale)}` : undefined}><Input inputMode="decimal" value={v.price} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { price: e.target.value })} /></Field>
+              <Field label="Tax rate (%)" hint="Applied to this variant"><Input inputMode="decimal" value={v.taxPct} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { taxPct: e.target.value })} /></Field>
+              <Field label="Price includes tax"><Select value={v.taxMode} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { taxMode: e.target.value as 'exclusive'|'inclusive' })}><option value="exclusive">No — add tax at checkout</option><option value="inclusive">Yes — extract tax from price</option></Select></Field>
               <div style={{ alignSelf: 'end' }}><Switch checked={v.trackStock} disabled={readOnly} onChange={(e) => upd(i, { trackStock: e.target.checked })} label="Track stock" /></div>
             </div>
-            {!v.id && variants.length > 1 && !readOnly ? <Button variant="ghost" size="sm" icon={<Trash2 size={16} aria-hidden />} onClick={() => setVariants((vs) => vs.filter((_, j) => j !== i))}>Remove variant</Button> : null}
+            {!v.id && variants.length > 1 && !readOnly && canPrice ? <Button variant="ghost" size="sm" icon={<Trash2 size={16} aria-hidden />} onClick={() => setVariants((vs) => vs.filter((_, j) => j !== i))}>Remove variant</Button> : null}
           </fieldset>
         ))}
-        {!readOnly ? <Button variant="secondary" icon={<Plus size={18} aria-hidden />} onClick={() => setVariants((vs) => [...vs, { ...emptyVariant(), name: '' }])}>Add variant</Button> : null}
+        {!readOnly && canPrice ? <Button variant="secondary" icon={<Plus size={18} aria-hidden />} onClick={() => setVariants((vs) => [...vs, { ...emptyVariant(), name: '' }])}>Add variant</Button> : null}
       </div>
     </Dialog>
   );
@@ -155,7 +162,7 @@ export function Products() {
 
   return (
     <div className="page">
-      <PageHead title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={canWrite ? <><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => setImporting(true)}>Import CSV</Button><Button icon={<Plus size={18} aria-hidden />} onClick={() => setEditing('new')}>New product</Button></> : undefined} />
+      <PageHead title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={can('catalog:price') ? <><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => setImporting(true)}>Import CSV</Button><Button icon={<Plus size={18} aria-hidden />} onClick={() => setEditing('new')}>New product</Button></> : undefined} />
       <Panel flush>
         <div className="toolbar">
           <SearchInput className="grow" icon={<Search size={18} aria-hidden />} aria-label="Search products" placeholder="Search name, SKU or barcode" value={q} onChange={(e) => setQ(e.target.value)} />
