@@ -274,12 +274,16 @@ woo.post('/integrations/woocommerce/orders/:id/lines/:lineId/restock',async c=>{
  const p=requirePermission(c,'integrations:manage'),conn=await latest(c);
  if(conn.state!=='active')fail('WOO_PAUSED','Activate integration to reconcile restock.',409);
  const body=parseBody(await jsonBody(c),z.object({quantity:z.number().int().min(0).max(100000)}));
- const row=await c.env.DB.prepare(`SELECT ordered_quantity AS orderedQuantity,applied_quantity AS appliedQuantity
-  FROM woo_order_lines WHERE organization_id=? AND connection_id=? AND remote_order_id=? AND remote_line_id=?`)
+ const row=await c.env.DB.prepare(`SELECT ordered_quantity AS orderedQuantity,applied_quantity AS appliedQuantity,
+   refunded_quantity AS refundedQuantity FROM woo_order_lines WHERE organization_id=? AND connection_id=? AND remote_order_id=? AND remote_line_id=?`)
  .bind(p.organizationId,conn.id,c.req.param('id'),c.req.param('lineId'))
- .first<{orderedQuantity:number;appliedQuantity:number}>();
+ .first<{orderedQuantity:number;appliedQuantity:number;refundedQuantity:number}>();
  if(!row)fail('NOT_FOUND','Online order line not found.',404);
  if(body.quantity>row.orderedQuantity)fail('INVALID_RESTOCK','Restock cannot exceed purchased quantity.',422);
+ const remoteOrder=await c.env.DB.prepare('SELECT status FROM online_orders WHERE connection_id=? AND external_order_id=?')
+  .bind(conn.id,c.req.param('id')).first<{status:string}>();
+ if(remoteOrder&&['processing','completed'].includes(remoteOrder.status)&&body.quantity>row.refundedQuantity)
+  fail('RESTOCK_NOT_REFUNDED','A paid order needs Woo refund evidence before a stock restock approval.',409);
  const ts=now();
  await c.env.DB.batch([
   c.env.DB.prepare(`UPDATE woo_order_lines SET restock_approved_quantity=?,updated_at=?

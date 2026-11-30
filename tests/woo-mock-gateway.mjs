@@ -32,6 +32,11 @@ http.createServer((req,res)=>{
     variations.get(401).stock_quantity=5;variations.get(402).stock_quantity=5;
     return send(res,200,{ok:true});
    }
+   if(req.url==='/__control/variation'){
+    const data=JSON.parse(body),old=variations.get(data.id);
+    if(!old)return send(res,404,{error:'UNKNOWN_VARIATION'});
+    variations.set(data.id,{...old,...data});return send(res,200,{ok:true});
+   }
    if(req.url==='/__control/order'){
     const order=JSON.parse(body);orders.set(order.id,order);return send(res,200,{ok:true});
    }

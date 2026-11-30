@@ -36,6 +36,31 @@ export async function reconcileOrder(env:Bindings,conn:WooConnection,id:number):
  const total=decimalMinor(order.total,currencyMinorDigits(localCurrency));
  if(total===null)throw new WooFault('ORDER_AMOUNT_INVALID',false);
  const paid=['processing','completed'].includes(order.status),orderId=String(order.id);
+ const refundsByLine=new Map<string,number>();
+ if((order.refunds??[]).length){
+  // Woo refund item IDs are not always original order-line IDs. Only explicit
+  // order_item_id or _refunded_item_id metadata can attribute a refund safely.
+  for(let page=1;page<=8;page++){
+   const response=await remote(env,conn,{kind:'refunds',id:order.id,page});
+   let refunds:Array<{line_items?:Array<{quantity?:number;order_item_id?:number;
+    meta_data?:Array<{key:string;value:unknown}>}>}>;
+   try{refunds=await response.json() as typeof refunds;}catch{throw new WooFault('WOO_REFUND_INVALID',false);}
+   if(!Array.isArray(refunds))throw new WooFault('WOO_REFUND_INVALID',false);
+   for(const refund of refunds)for(const line of refund.line_items??[]){
+    const reference=line.order_item_id??Number(line.meta_data?.find(x=>x.key==='_refunded_item_id')?.value);
+    if(!integerId(reference)){
+     await conflict(env,conn,'REFUND_LINE_UNATTRIBUTED',{orderId},undefined,orderId);
+     continue;
+    }
+    const quantity=Math.abs(Number(line.quantity??0));
+    if(!Number.isSafeInteger(quantity)||quantity<1)continue;
+    refundsByLine.set(String(reference),(refundsByLine.get(String(reference))??0)+quantity);
+   }
+   if(refunds.length<25)break;
+   if(page===8)throw new WooFault('WOO_REFUND_PAGINATION_LIMIT',false);
+  }
+ }
+ 
  const previous=await env.DB.prepare(`SELECT id,stock_state AS stockState,status
  FROM online_orders WHERE connection_id=? AND external_order_id=?`)
   .bind(conn.id,orderId).first<{id:string;stockState:string;status:string}>();
@@ -81,6 +106,11 @@ export async function reconcileOrder(env:Bindings,conn:WooConnection,id:number):
    break;
   }
   const approved=old?.restockApprovedQuantity??0;
+  const refunded=refundsByLine.get(String(line.id))??0;
+  if(refunded>line.quantity)throw new WooFault('WOO_REFUND_EXCEEDS_QUANTITY',false);
+  if(refunded>approved)
+   await conflict(env,conn,'REFUND_RESTOCK_REVIEW_REQUIRED',
+    {orderId,lineId:line.id,refunded,approved},mapping.id,orderId);
   if(approved>line.quantity){
    state='stock_conflict';
    await conflict(env,conn,'RESTOCK_EXCEEDS_ORDER',{orderId,lineId:line.id},mapping.id,orderId);
@@ -124,10 +154,11 @@ export async function reconcileOrder(env:Bindings,conn:WooConnection,id:number):
    mapping_id,variant_id,store_id,ordered_quantity,refunded_quantity,applied_quantity,last_fingerprint,updated_at)
    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)
    ON CONFLICT(connection_id,remote_order_id,remote_line_id) DO UPDATE SET
-   ordered_quantity=excluded.ordered_quantity,last_fingerprint=excluded.last_fingerprint,updated_at=excluded.updated_at`)
+   ordered_quantity=excluded.ordered_quantity,refunded_quantity=excluded.refunded_quantity,
+   last_fingerprint=excluded.last_fingerprint,updated_at=excluded.updated_at`)
    .bind(old?.id??crypto.randomUUID(),conn.organizationId,conn.id,orderId,remoteLineId,
     line.product_id,integerId(line.variation_id)?line.variation_id:0,mapping.id,mapping.localVariantId,
-    storeId,line.quantity,Number(line.refunded_quantity??0),fingerprint,timestamp));
+    storeId,line.quantity,refundsByLine.get(remoteLineId)??0,fingerprint,timestamp));
   const before=old?.appliedQuantity??0;
   if(desired===before)continue;
   const effectId=crypto.randomUUID(),movementId=crypto.randomUUID(),delta=before-desired;
