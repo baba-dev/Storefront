@@ -2,6 +2,7 @@
 CREATE TABLE IF NOT EXISTS woo_fixture_variations (
  id INTEGER PRIMARY KEY,product_id INTEGER NOT NULL,
  sku TEXT NOT NULL,price TEXT NOT NULL,stock_quantity INTEGER NOT NULL,
+ manage_stock INTEGER NOT NULL DEFAULT 1,
  attributes_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS woo_fixture_orders (

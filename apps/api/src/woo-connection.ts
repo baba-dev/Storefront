@@ -100,8 +100,13 @@ async function stageVariant(env:Bindings,conn:WooConnection,product:RemoteProduc
  const attributes=normalizeAttributes(variation?.attributes),fingerprint=await sha256(JSON.stringify({
   name,price,sku,attributes,status:variation?.status??product.status
  }));
- const stockMode=variation?.manage_stock==='parent'?'parent':variation?.manage_stock===false?'unmanaged':
-  product.type==='variable'&&product.manage_stock===true&&variation?.manage_stock!==true?'parent':'variation';
+ // Woo stock management must be opt-in, never inferred from "has a variant".
+ // A simple product with manage_stock=false, or a variation with inherited
+ // unmanaged stock, must not receive any absolute stock PUT.
+ const mode=variation?.manage_stock??product.manage_stock;
+ const stockMode=mode==='parent'||
+  (product.type==='variable'&&product.manage_stock===true&&variation?.manage_stock!==true)
+  ?'parent':mode===true?'variation':'unmanaged';
  const ts=Math.floor(Date.now()/1000);
  const existing=await env.DB.prepare(`SELECT id,state,local_variant_id AS localVariantId
  FROM woo_mappings WHERE connection_id=? AND remote_product_id=? AND remote_variation_id=?`)

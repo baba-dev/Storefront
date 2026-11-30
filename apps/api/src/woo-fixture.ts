@@ -35,7 +35,7 @@ export async function fixtureRemote(env:Bindings,req:Request):Promise<Response>{
    if(parts.length===6){
     const all=await env.DB.prepare('SELECT * FROM woo_fixture_variations ORDER BY id').all();
     return data(all.results.map(v=>({id:v.id,sku:v.sku,price:v.price,status:'publish',
-     manage_stock:true,stock_quantity:v.stock_quantity,attributes:JSON.parse(String(v.attributes_json))})),
+     manage_stock:Boolean(v.manage_stock),stock_quantity:v.stock_quantity,attributes:JSON.parse(String(v.attributes_json))})),
      200,{'x-wp-totalpages':'1'});
    }
    const v=await env.DB.prepare('SELECT * FROM woo_fixture_variations WHERE id=?')
@@ -50,7 +50,7 @@ export async function fixtureRemote(env:Bindings,req:Request):Promise<Response>{
     v.stock_quantity=body.stock_quantity;
    }
    return data({id:v.id,sku:v.sku,price:v.price,status:'publish',
-    manage_stock:true,stock_quantity:v.stock_quantity,attributes:JSON.parse(String(v.attributes_json))});
+    manage_stock:Boolean(v.manage_stock),stock_quantity:v.stock_quantity,attributes:JSON.parse(String(v.attributes_json))});
   }
   return data(product);
  }
@@ -75,7 +75,7 @@ export async function fixtureManage(env:Bindings,command:string,payload:unknown)
    env.DB.prepare('DELETE FROM woo_fixture_orders'),
    env.DB.prepare('DELETE FROM woo_fixture_calls'),
    env.DB.prepare('UPDATE woo_fixture_failures SET remaining=0'),
-   env.DB.prepare("UPDATE woo_fixture_variations SET stock_quantity=5,price=CASE id WHEN 401 THEN '118.00' ELSE '125.00' END,sku=CASE id WHEN 401 THEN 'COTTON-BLUE' ELSE 'COTTON-RED' END")
+   env.DB.prepare("UPDATE woo_fixture_variations SET stock_quantity=5,manage_stock=1,price=CASE id WHEN 401 THEN '118.00' ELSE '125.00' END,sku=CASE id WHEN 401 THEN 'COTTON-BLUE' ELSE 'COTTON-RED' END")
   ]);
   return {ok:true};
  }
@@ -87,10 +87,10 @@ export async function fixtureManage(env:Bindings,command:string,payload:unknown)
   return {ok:true};
  }
  if(command==='variation'){
-  const v=payload as {id?:unknown;price?:string;sku?:string};
+  const v=payload as {id?:unknown;price?:string;sku?:string;manage_stock?:boolean};
   if(!integerId(v?.id)||typeof v.price!=='string'||typeof v.sku!=='string')throw Error('INVALID_FIXTURE_VARIATION');
-  await env.DB.prepare('UPDATE woo_fixture_variations SET price=?,sku=? WHERE id=?')
-  .bind(v.price,v.sku,v.id).run();
+  await env.DB.prepare('UPDATE woo_fixture_variations SET price=?,sku=?,manage_stock=COALESCE(?,manage_stock) WHERE id=?')
+  .bind(v.price,v.sku,typeof v.manage_stock==='boolean'?Number(v.manage_stock):null,v.id).run();
   return {ok:true};
  }
  if(command==='fail'){
