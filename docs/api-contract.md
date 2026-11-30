@@ -25,9 +25,9 @@ Customers: GET/POST /customers; GET/PATCH /customers/:id.
 
 Register: POST /register-sessions/open {registerId,openingCashMinor}; GET /register-sessions/active?registerId=; GET /register-sessions/:id/summary; POST /register-sessions/:id/cash-movements {amountMinor,reason}; POST /register-sessions/:id/close {closingCashMinor}.
 
-Checkout: POST /checkout {registerSessionId,idempotencyKey,lines:[{variantId,quantity,discountMinor?}],tender:{method:'cash'|'external_card'|'manual_upi',amountMinor}}, with same Idempotency-Key header. Server checks stock and session and calculates final line prices/tax; success 201 {data:{id,status,subtotalMinor,discountMinor,taxMinor,totalMinor,changeMinor,storeId,paymentMethod,createdAt}}. Replayed identical request returns 200 same receipt; different payload with same key returns 409. The tender methods are cashier-confirmed only; no automatic card charge is performed.
+Checkout: POST /checkout {registerSessionId,idempotencyKey,customerId?:uuid,lines:[{variantId,quantity,discountMinor?}],tender:{method:'cash'|'external_card'|'manual_upi',amountMinor}}, with same Idempotency-Key header. Server checks stock and session and calculates final line prices/tax; success 201 {data:{id,status,subtotalMinor,discountMinor,taxMinor,totalMinor,changeMinor,storeId,paymentMethod,createdAt}}. Replayed identical request returns 200 same receipt; different payload with same key returns 409. The tender methods are cashier-confirmed only; no automatic card charge is performed.
 
-Orders: GET /orders?storeId=&cursor=; GET /orders/:id; GET /orders/:id/receipt; POST /orders/:id/returns {reason,method,items:[{orderItemId,quantity,restock}]}. A refund entry represents an audited manual tender action, not money returned through a gateway.
+Orders: GET /orders?storeId=&cursor=; optional customerId on checkout must belong to the session's organization; GET /orders/:id; GET /orders/:id/receipt; POST /orders/:id/returns {reason,method,items:[{orderItemId,quantity,restock}]}. A refund entry represents an audited manual tender action, not money returned through a gateway.
 
 Reports: GET /reports/summary?storeId=&from=&to= and /reports/products?from=&to=. from/to currently Unix seconds, not ISO.
 

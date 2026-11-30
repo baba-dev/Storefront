@@ -64,7 +64,7 @@ export function normalizeCustomer(raw: Customer & {createdAt?:number|string}): C
   return {...raw,createdAt:iso(raw.createdAt)};
 }
 type ServerOrder = (SaleOrderSummary | SaleOrderDetail) & {
-  cashierId?:string;items?:Array<{id:string;variantId:string|null;name:string;sku:string|null;quantity:number;unitPriceMinor:number;discountMinor:number;taxMinor:number;totalMinor:number}>;
+  cashierId?:string;customerId?:string|null;items?:Array<{id:string;variantId:string|null;name:string;sku:string|null;quantity:number;unitPriceMinor:number;discountMinor:number;taxMinor:number;totalMinor:number}>;
   payments?:Array<{id:string;method:'cash'|'external_card'|'manual_upi';amountMinor:number;status:string}>;
 };
 export function normalizeOrder(raw: Order | ServerOrder): Order {
@@ -74,7 +74,7 @@ export function normalizeOrder(raw: Order | ServerOrder): Order {
     registerSessionId:o.registerSessionId??undefined,createdAt:iso(o.createdAt),
     status:o.status as Order['status'],currency:o.currency,subtotalMinor:o.subtotalMinor,
     discountMinor:o.discountMinor,taxMinor:o.taxMinor,totalMinor:o.totalMinor,
-    cashier:o.cashierId,lines:(o.items??[]).map(line=>({
+    cashier:o.cashierId,customerId:o.customerId??null,lines:(o.items??[]).map(line=>({
       id:line.id,variantId:line.variantId??'',name:line.name,sku:line.sku??'',
       quantity:line.quantity,unitPriceMinor:line.unitPriceMinor,discountMinor:line.discountMinor,
       taxMinor:line.taxMinor,totalMinor:line.totalMinor,

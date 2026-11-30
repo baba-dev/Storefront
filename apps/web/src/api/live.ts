@@ -260,8 +260,6 @@ export const liveApi: Api = {
         byTender:summary.payments.map(t=>({method:t.method,amountMinor:t.amountMinor}))}};
   },
   checkout: async (body:CheckoutBody) => {
-    // Customer attribution is not supported in the current Worker schema.
-    if(body.customerId)unsupported('Customer-attributed checkout');
     checkoutRequestSchema.parse(body);
     const result=await one<ServerReceipt>('/api/v1/checkout',{
       method:'POST',json:body,idempotencyKey:body.idempotencyKey});
