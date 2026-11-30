@@ -86,7 +86,7 @@ export const liveApi: Api = {
   logout: async () => { try { await call('/api/v1/auth/logout', { method: 'POST' }); } finally { csrfToken = undefined; } },
   // No password-recovery endpoint exists in the v1 contract yet; this surfaces a truthful error instead of faking success.
   requestPasswordReset: async (email) => { await call('/api/v1/auth/forgot-password', { method: 'POST', json: { email } }); },
-  getOrganization: async () => ({locale:'en-IN', ...(await one<Organization>('/api/v1/organization'))}),
+  getOrganization: async () => ({...(await one<Organization>('/api/v1/organization')),locale:'en-IN'}),
   updateOrganization: async (body) => {
     if (body.defaultTaxRateBps !== undefined || body.taxInclusive !== undefined ||
         body.cashRoundingMinor !== undefined || body.receiptHeader !== undefined ||
