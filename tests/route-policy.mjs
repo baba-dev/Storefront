@@ -54,6 +54,6 @@ export const routePolicy=Object.fromEntries(Object.entries({
   'POST /integrations/woocommerce/orders/:id/lines/:lineId/restock',
   'GET /integrations/woocommerce/diagnostics','GET /integrations/woocommerce/dead-letters',
   'POST /integrations/woocommerce/dead-letters/:id/redrive',
-  'POST /integrations/woocommerce/process'
+  'POST /integrations/woocommerce/process','POST /integrations/woocommerce/__fixture'
  ],
 }).flatMap(([permission, routes])=>routes.map(route=>[route,permission])));

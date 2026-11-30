@@ -6,6 +6,7 @@ import {sha256} from './security';
 import {approvedWooOrigin,wooRequest} from './woo-egress';
 import {conflict,decryptWoo,enqueueWoo,loadWoo,remote,type WooConfig} from './woo-connection';
 import {processWooDue} from './woo-runner';
+import {fixtureAllowed,fixtureManage} from './woo-fixture';
 
 const woo=new Hono<AppEnv>(),webhook=new Hono<AppEnv>();
 const id=z.string().uuid(),positive=z.number().int().positive();
@@ -48,6 +49,16 @@ async function settings(c:ApiContext){
  return {conn,row};
 }
 
+// Fixture access requires both an authenticated integration administrator AND
+// explicit disposable-development flags; absent from normal production operation.
+woo.post('/integrations/woocommerce/__fixture',async c=>{
+ requirePermission(c,'integrations:manage');
+ if(!fixtureAllowed(c.env))fail('NOT_FOUND','Route not found.',404);
+ const body=parseBody(await jsonBody(c),z.object({
+  kind:z.enum(['reset','order','variation','fail','state']),payload:z.unknown().optional()
+ }));
+ return c.json(asData(await fixtureManage(c.env,body.kind,body.payload??{})));
+});
 woo.post('/integrations/woocommerce/connect',async c=>{
  const p=requirePermission(c,'integrations:manage'),body=parseBody(await jsonBody(c),connectInput);
  const origin=approvedWooOrigin(body.url);

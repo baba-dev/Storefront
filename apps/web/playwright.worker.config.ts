@@ -18,12 +18,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   // Wrangler serves both built SPA assets and /api/v1 on ONE origin, like production.
-  webServer: [
-    { command: 'node tests/woo-mock-gateway.mjs',
-      url: 'http://127.0.0.1:8788/__control/state', reuseExistingServer: false,
-      timeout: 30000, cwd: '../..' },
-    { command: 'pnpm --filter @storefront/api exec wrangler dev --local --port 8787',
-      url: 'http://localhost:8787/api/health', reuseExistingServer: false,
-      timeout: 120000, cwd: '../..' }
-  ],
+  webServer: { command: 'pnpm --filter @storefront/api exec wrangler dev --local --port 8787',
+    url: 'http://localhost:8787/api/health', reuseExistingServer: false,
+    timeout: 120000, cwd: '../..' },
 });

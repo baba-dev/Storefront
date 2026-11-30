@@ -29,6 +29,8 @@ jobs:
       - run: pnpm install --no-frozen-lockfile
       - run: pnpm build
       - run: pnpm db:local
+      - name: Disposable Woo provider fixture schema
+        run: pnpm --filter @storefront/api exec wrangler d1 execute storefront-dev --local --file ../../tests/fixtures/woo.sql
       - name: Configure disposable local Worker
         run: |
           printf 'APP_ENV=development\nSESSION_PEPPER=ci-only-not-a-production-secret-1234567890abcdef\n' > apps/api/.dev.vars

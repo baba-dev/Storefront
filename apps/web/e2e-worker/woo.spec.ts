@@ -1,11 +1,9 @@
 import {createHmac} from 'node:crypto';
 import {expect,test,type APIRequestContext} from '@playwright/test';
 import {get,post,registerMerchant,type Merchant} from './support';
-const mock='http://127.0.0.1:8788';
-async function mockControl(api:APIRequestContext,kind:string,value:unknown={}){
- const r=await api.post(mock+'/__control/'+kind,{data:value});
- expect(r.status(),await r.text()).toBe(200);
- return r.json();
+async function mockControl(api:APIRequestContext,m:Merchant,kind:string,value:unknown={}){
+ const response=await post<{data:any}>(api,'/integrations/woocommerce/__fixture',{kind,payload:value},m,200);
+ return response.data;
 }
 async function work(api:APIRequestContext,m:Merchant,rounds=5){
  for(let i=0;i<rounds;i++){
@@ -26,8 +24,8 @@ async function webhook(api:APIRequestContext,connectionId:string,secret:string,t
 }
 test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',()=>{
  test('variable mappings, order replay, absolute stock, outages and operator-approved restock',async({request})=>{
-  await mockControl(request,'reset');
   const owner=await registerMerchant(request,'Woo Two Way');
+  await mockControl(request,owner,'reset');
   const connection=await post<{data:{id:string;webhookSecret:string;syncState:string}}>(
    request,'/integrations/woocommerce/connect',{
     url:'https://shop.example.com',consumerKey:'ck_test_1234567890',consumerSecret:'cs_test_1234567890',
@@ -54,7 +52,7 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
   }
   await post(request,'/integrations/woocommerce/resume',{},owner,200);
   await work(request,owner);
-  const firstRemote=await mockControl(request,'state');
+  const firstRemote=await mockControl(request,owner,'state');
   expect(firstRemote.stocks).toMatchObject({'401':5,'402':5});
 
   const originalOrder={
@@ -64,7 +62,7 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
     {id:902,product_id:301,variation_id:402,quantity:1}
    ],refunds:[]
   };
-  await mockControl(request,'order',originalOrder);
+  await mockControl(request,owner,'order',originalOrder);
   const initial=await webhook(request,conn.id,conn.webhookSecret,'order.created',501,'delivery-501');
   expect(initial.status()).toBe(202);
   const repeat=await webhook(request,conn.id,conn.webhookSecret,'order.created',501,'delivery-501');
@@ -82,7 +80,7 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
    request,'/inventory?storeId='+owner.storeId);
   expect(stock.data.find(x=>x.variantId===byVariation.get(401))?.quantity).toBe(4);
   expect(stock.data.find(x=>x.variantId===byVariation.get(402))?.quantity).toBe(4);
-  const remoteAfter=await mockControl(request,'state');
+  const remoteAfter=await mockControl(request,owner,'state');
   expect(remoteAfter.stocks).toMatchObject({'401':4,'402':4});
 
   const changed=await webhook(request,conn.id,conn.webhookSecret,'order.updated',501,'delivery-502');
@@ -92,7 +90,7 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
   expect(lines.data.every(x=>x.appliedQuantity===1)).toBe(true);
 
   // A variation price edit updates exactly the mapped variant, not its sibling.
-  await mockControl(request,'variation',{id:401,price:'119.00',sku:'COTTON-BLUE'});
+  await mockControl(request,owner,'variation',{id:401,price:'119.00',sku:'COTTON-BLUE'});
   await post(request,'/integrations/woocommerce/sync',{page:1},owner,202);
   await work(request,owner,5);
   const variants=await get<{data:Array<{id:string;priceMinor:number}>}>(request,'/variants');
@@ -100,7 +98,7 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
   expect(variants.data.find(v=>v.id===byVariation.get(402))?.priceMinor).toBe(12500);
 
   // Upstream failure is visible as a retry, without extra physical stock effects.
-  await mockControl(request,'fail',{put:1});
+  await mockControl(request,owner,'fail',{put:1});
   await post(request,'/inventory/adjustments',{
    storeId:owner.storeId,variantId:byVariation.get(401),delta:1,reason:'New receiving'
   },owner,201);
@@ -110,11 +108,11 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
   expect(diagnostic.data.outbox.some(s=>s.state==='retry'&&s.count>0)).toBe(true);
   await post(request,'/integrations/woocommerce/push-stock',{limit:25},owner,202);
   await work(request,owner,5);
-  const synced=await mockControl(request,'state');
+  const synced=await mockControl(request,owner,'state');
   expect(synced.stocks['401']).toBe(5);
 
   // Woo cancellation is NOT proof goods were physically returned.
-  await mockControl(request,'order',{...originalOrder,status:'cancelled'});
+  await mockControl(request,owner,'order',{...originalOrder,status:'cancelled'});
   expect((await webhook(request,conn.id,conn.webhookSecret,'order.updated',501,'delivery-503')).status()).toBe(202);
   await work(request,owner,4);
   const holding=await get<{data:Array<{remoteLineId:string;appliedQuantity:number}>}>(
@@ -130,14 +128,14 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
    request,'/inventory?storeId='+owner.storeId);
   expect(finalStock.data.find(x=>x.variantId===byVariation.get(401))?.quantity).toBe(6);
   expect(finalStock.data.find(x=>x.variantId===byVariation.get(402))?.quantity).toBe(5);
-  const finalRemote=await mockControl(request,'state');
+  const finalRemote=await mockControl(request,owner,'state');
   expect(finalRemote.stocks).toMatchObject({'401':6,'402':5});
   expect((await get<{data:Array<{externalOrderId:string}>}>(request,
    '/integrations/woocommerce/orders')).data.filter(o=>o.externalOrderId==='501')).toHaveLength(1);
  });
  test('unreviewed mappings never activate inventory writes',async({request})=>{
-  await mockControl(request,'reset');
   const owner=await registerMerchant(request,'Woo Pending Review');
+  await mockControl(request,owner,'reset');
   await post(request,'/integrations/woocommerce/connect',{
    url:'https://shop.example.com',consumerKey:'ck_test_1234567890',
    consumerSecret:'cs_test_1234567890',fulfillmentStoreId:owner.storeId

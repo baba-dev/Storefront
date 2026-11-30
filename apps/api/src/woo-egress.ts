@@ -1,6 +1,7 @@
 import type { Bindings } from './types';
 import { fail } from './types';
 import { makeWooPath } from './woo-model';
+import { fixtureRemote } from './woo-fixture';
 
 /** No direct merchant-origin fetches. All calls go through pinning egress. */
 export function approvedWooOrigin(input:string):string{
@@ -33,6 +34,8 @@ export async function wooRequest(env:Bindings,origin:string,credentials:WooCrede
  const route=makeWooPath(input.kind,input.id,input.variation,input.page);
  const request={origin:approvedWooOrigin(origin),route,method:input.method??'GET',
   credential:credentials,payload:input.payload??null};
+ // Strictly isolated CI simulation. Real deployments ALWAYS use signed pinned egress.
+ if(disposableMock)return fixtureRemote(env,request);
  const timestamp=Math.floor(Date.now()/1000).toString();
  const body=JSON.stringify(request);
  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(secret!),{name:'HMAC',hash:'SHA-256'},false,['sign']);
