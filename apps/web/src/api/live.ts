@@ -76,7 +76,7 @@ export const liveApi: Api = {
   register: async (body) => {
     const result = await call<One<{verificationRequired?:boolean}>>('/api/v1/auth/register', {
       method:'POST',json:{email:body.email,password:body.password,
-        organizationName:body.organizationName,storeName:body.organizationName,currency:'INR'},
+        organizationName:body.organizationName,storeName:body.organizationName,currency:body.currency??'INR'},
     });
     if (result.data.verificationRequired)
       throw new StorefrontApiError('VERIFICATION_REQUIRED','Your account was created. Check your email to verify it before signing in.',202);
