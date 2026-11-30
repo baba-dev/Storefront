@@ -1,80 +1,119 @@
 import { StorefrontApiError } from '../lib/api';
 import { describeError, type FriendlyError } from '../lib/errors';
 import type { Api, CheckoutBody, Receipt } from '../api';
-import { deletePendingSale, listPendingSales, putPendingSale, updatePendingSale, type PendingSaleRecord, type Scope } from '../lib/offline-db';
+import { claimPendingSale, finishPendingSale, listPendingSales, matchesSaleScope,
+ putPendingSale, type PendingSaleRecord, type Scope } from '../lib/offline-db';
 
-/** Display-only snapshot stored beside the request so the UI can describe an unsynced sale. */
-export type SaleSummary = { estimatedTotalMinor: number; currency: string; itemCount: number; lines: { name: string; quantity: number }[]; method: CheckoutBody['tender']['method']; createdLabel: string };
+/** Display-only snapshot stored beside the immutable checkout request. */
+export type SaleSummary = { estimatedTotalMinor: number; currency: string; itemCount: number;
+ lines: { name: string; quantity: number }[]; method: CheckoutBody['tender']['method']; createdLabel: string };
 
 export type SubmitResult =
-  | { kind: 'confirmed'; receipt: Receipt }
-  /** Request was sent but the outcome is unknown (network drop / 5xx). The sale is saved and MUST be retried with the same key. */
-  | { kind: 'unconfirmed'; pendingKey: string; error: FriendlyError }
-  /** Saved offline as a provisional cash sale. NOT recorded by the server. */
-  | { kind: 'provisional'; pendingKey: string }
-  /** Definitively rejected by the server; nothing was recorded. */
-  | { kind: 'rejected'; error: FriendlyError };
+ | {kind:'confirmed';receipt:Receipt}
+ | {kind:'unconfirmed';pendingKey:string;error:FriendlyError}
+ | {kind:'provisional';pendingKey:string}
+ | {kind:'rejected';error:FriendlyError};
 
-/** Statuses where the server may or may not have committed the sale. */
-export const isOutcomeUnknown = (e: unknown): boolean => e instanceof StorefrontApiError && (e.status === 0 || e.status >= 500 || e.status === 408);
+export const isOutcomeUnknown=(e:unknown):boolean=>
+ e instanceof StorefrontApiError&&(e.status===0||e.status>=500||e.status===408);
 
-export async function submitCheckout(args: {
-  api: Api; scope: Required<Scope>; body: CheckoutBody; summary: SaleSummary; online: boolean; provisionalEnabled: boolean;
-}): Promise<SubmitResult> {
-  const { api, scope, body, summary, online, provisionalEnabled } = args;
-  const offlineError = describeError(new StorefrontApiError('NETWORK_UNAVAILABLE', 'offline', 0));
+const storageError=()=>describeError(new StorefrontApiError('OFFLINE_STORAGE_UNAVAILABLE',
+ 'The sale could not be saved on this device. No request was sent and payment must not be recorded. Check browser storage and try again.',422));
+const retryError=()=>describeError(new StorefrontApiError('OFFLINE_REPLAY_BUSY',
+ 'Another tab is already checking this payment. Review the recovery queue before taking payment again.',409));
+const scopeError=()=>describeError(new StorefrontApiError('OFFLINE_SCOPE_MISMATCH',
+ 'This sale belongs to another account, business, store, or register. It cannot be replayed here.',403));
 
-  if (!online) {
-    if (provisionalEnabled && body.tender.method === 'cash') {
-      const rec = await putPendingSale(scope, { idempotencyKey: body.idempotencyKey, body, summary, status: 'provisional' });
-      return { kind: 'provisional', pendingKey: rec.key };
-    }
-    return { kind: 'rejected', error: offlineError };
-  }
-  try {
-    return { kind: 'confirmed', receipt: await api.checkout(body) };
-  } catch (error) {
-    if (isOutcomeUnknown(error)) {
-      const rec = await putPendingSale(scope, { idempotencyKey: body.idempotencyKey, body, summary, status: 'unconfirmed' });
-      return { kind: 'unconfirmed', pendingKey: rec.key, error: describeError(error) };
-    }
-    return { kind: 'rejected', error: describeError(error) };
-  }
+export function retryDelayMs(attempts:number,key:string):number{
+ const exp=Math.min(6,Math.max(0,attempts-1));
+ const base=Math.min(30*60_000,15_000*2**exp);
+ // Stable jitter across browser restarts; prevents synchronized POS storms.
+ let hash=0;for(let i=0;i<key.length;i++)hash=(Math.imul(hash,31)+key.charCodeAt(i))|0;
+ return Math.round(base*(.9+(Math.abs(hash%21)/100)));
 }
 
-export type RetryResult = { key: string; outcome: 'confirmed'; receipt: Receipt } | { key: string; outcome: 'still_pending'; error: FriendlyError } | { key: string; outcome: 'conflict'; error: FriendlyError };
-
-/** Replays a saved sale using its ORIGINAL idempotency key, so a sale the server already recorded is returned, not duplicated. */
-export async function retryPendingSale(api: Api, rec: PendingSaleRecord): Promise<RetryResult> {
-  await updatePendingSale(rec.key, { status: 'syncing', attempts: rec.attempts + 1 });
-  const wasProvisional = rec.status === 'provisional';
-  try {
-    const receipt = await api.checkout(JSON.parse(rec.bodyJson) as CheckoutBody);
-    await deletePendingSale(rec.key);
-    return { key: rec.key, outcome: 'confirmed', receipt };
-  } catch (error) {
-    const friendly = describeError(error);
-    if (isOutcomeUnknown(error) || (error instanceof StorefrontApiError && error.status === 429)) {
-      await updatePendingSale(rec.key, { status: wasProvisional ? 'provisional' : 'unconfirmed', errorCode: friendly.code, errorMessage: friendly.message });
-      return { key: rec.key, outcome: 'still_pending', error: friendly };
-    }
-    if (friendly.kind === 'auth') {
-      await updatePendingSale(rec.key, { status: wasProvisional ? 'provisional' : 'unconfirmed', errorCode: friendly.code, errorMessage: friendly.message });
-      return { key: rec.key, outcome: 'still_pending', error: friendly };
-    }
-    await updatePendingSale(rec.key, { status: 'conflict', errorCode: friendly.code, errorMessage: friendly.message });
-    return { key: rec.key, outcome: 'conflict', error: friendly };
-  }
+export async function submitCheckout(args:{
+ api:Api;scope:Required<Scope>;body:CheckoutBody;summary:SaleSummary;
+ online:boolean;provisionalEnabled:boolean;
+}):Promise<SubmitResult>{
+ const {api,scope,body,summary,online,provisionalEnabled}=args;
+ const offline=describeError(new StorefrontApiError('NETWORK_UNAVAILABLE','Offline',0));
+ if(!online&&(!provisionalEnabled||body.tender.method!=='cash'))
+  return {kind:'rejected',error:offline};
+ if(!online&&body.tender.method==='cash'&&summary.method!=='cash')
+  return {kind:'rejected',error:offline};
+ let record:PendingSaleRecord;
+ try{
+  // WRITE AHEAD: never initiate checkout unless the immutable request is on disk.
+  record=await putPendingSale(scope,{idempotencyKey:body.idempotencyKey,body,summary,
+   status:online?'unconfirmed':'provisional'});
+ }catch{
+  return {kind:'rejected',error:storageError()};
+ }
+ if(!online)return {kind:'provisional',pendingKey:record.key};
+ const result=await retryPendingSale(api,record,scope,true);
+ if(result.outcome==='confirmed')return {kind:'confirmed',receipt:result.receipt};
+ if(result.outcome==='conflict')return {kind:'rejected',error:result.error};
+ return {kind:'unconfirmed',pendingKey:record.key,
+  error:result.outcome==='still_pending'?result.error:retryError()};
 }
 
-/** Sequentially replays everything not already in conflict. Stops at the first connectivity failure. */
-export async function syncAllPending(api: Api, accountId: string): Promise<RetryResult[]> {
-  const rows = (await listPendingSales(accountId)).filter((r) => r.status === 'provisional' || r.status === 'unconfirmed');
-  const results: RetryResult[] = [];
-  for (const row of rows) {
-    const res = await retryPendingSale(api, row);
-    results.push(res);
-    if (res.outcome === 'still_pending') break;
+export type RetryResult =
+ | {key:string;outcome:'confirmed';receipt:Receipt}
+ | {key:string;outcome:'still_pending'|'conflict'|'blocked';error:FriendlyError}
+ | {key:string;outcome:'busy'};
+
+/** CAS IndexedDB lease + server idempotency. Replaying an unknown HTTP result is safe. */
+export async function retryPendingSale(
+ api:Api,record:PendingSaleRecord,scope:Required<Scope>,force=false
+):Promise<RetryResult>{
+ if(!matchesSaleScope(record,scope))return {key:record.key,outcome:'blocked',error:scopeError()};
+ const leased=await claimPendingSale(record.key,scope,force);
+ if(!leased)return {key:record.key,outcome:'busy'};
+ const token=leased.leaseToken!;
+ try{
+  const body=JSON.parse(leased.bodyJson) as CheckoutBody;
+  if(body.idempotencyKey!==leased.idempotencyKey||
+   typeof body.registerSessionId!=='string')throw Error('IMMUTABLE_REQUEST_MISMATCH');
+  const receipt=await api.checkout(body);
+  await finishPendingSale(leased.key,token,{
+   status:'confirmed',orderId:receipt.order.id,orderNumber:receipt.order.number
+  });
+  return {key:leased.key,outcome:'confirmed',receipt};
+ }catch(error){
+  const friendly=describeError(error);
+  if(isOutcomeUnknown(error)||(error instanceof StorefrontApiError&&error.status===429)){
+   const retryAfter=error instanceof StorefrontApiError&&error.status===429?
+    120000:retryDelayMs(leased.attempts,leased.idempotencyKey);
+   await finishPendingSale(leased.key,token,{status:leased.originStatus??'unconfirmed',
+    errorCode:friendly.code,errorMessage:friendly.message,nextRetryAt:Date.now()+retryAfter});
+   return {key:leased.key,outcome:'still_pending',error:friendly};
   }
-  return results;
+  if(friendly.kind==='auth'){
+   await finishPendingSale(leased.key,token,{status:leased.originStatus??'unconfirmed',
+    errorCode:friendly.code,errorMessage:friendly.message,nextRetryAt:Date.now()+60000});
+   return {key:leased.key,outcome:'still_pending',error:friendly};
+  }
+  const failure=error instanceof Error&&error.message==='IMMUTABLE_REQUEST_MISMATCH'?
+    describeError(new StorefrontApiError('IMMUTABLE_REQUEST_MISMATCH',
+     'The saved sale is corrupted. Manager review is required; it cannot be replayed.',409)):friendly;
+  await finishPendingSale(leased.key,token,{status:'conflict',errorCode:failure.code,
+   errorMessage:failure.message});
+  return {key:leased.key,outcome:'conflict',error:failure};
+ }
+}
+
+/** Only the authenticated current register is eligible; never replay across tenants. */
+export async function syncAllPending(api:Api,scope:Required<Scope>):Promise<RetryResult[]>{
+ const rows=(await listPendingSales(scope.accountId,scope.organizationId,scope.storeId,
+  scope.registerId)).filter(r=>r.status==='provisional'||r.status==='unconfirmed'||r.status==='syncing');
+ const results:RetryResult[]=[];
+ for(const row of rows){
+  if((row.nextRetryAt??0)>Date.now()&&!row.leaseToken)continue;
+  const result=await retryPendingSale(api,row,scope);
+  if(result.outcome==='busy')continue;
+  results.push(result);
+  if(result.outcome==='blocked'||result.outcome==='still_pending')break;
+ }
+ return results;
 }
