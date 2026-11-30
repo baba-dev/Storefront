@@ -67,3 +67,36 @@ test('offline recovery rejects cashier roles, foreign shifts, missing replacemen
   expect(invalid.error.code).toBe('ORDER_REQUIRED');
  }finally{await cashier.dispose();await outsider.dispose();}
 });
+
+test('offline cash is provisional and recovers into one confirmed real D1 order',async({page})=>{
+ const m=await registerMerchant(page.request,'Offline Cash Journey');
+ const variant=await createStockedVariant(page.request,m,2);
+ await openRegister(page.request,m);
+ await page.goto('/pos');
+ const item=page.getByRole('button',{name:/Worker Checkout Product/});
+ await expect(item).toBeVisible();
+ await item.click();
+ await page.getByTestId('pay').click();
+ const charge=page.getByTestId('charge');
+ await page.context().setOffline(true);
+ await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+ await expect(page.getByText(/Card and UPI cannot be accepted offline/)).toBeVisible();
+ await expect(charge).toBeDisabled();
+ const consent=page.getByRole('checkbox',{name:/I have received this cash/});
+ await consent.check();
+ await expect(charge).toBeEnabled();
+ await charge.click();
+ await expect(page.getByRole('heading',{name:/Saved on this device only/})).toBeVisible();
+ await expect(page.getByText(/not recorded by the server/).first()).toBeVisible();
+ await page.getByRole('button',{name:'Start next sale'}).click();
+ await expect(page.getByRole('button',{name:/Review recovery queue/})).toBeVisible();
+ // Browser network is offline, but the D1 Worker will only record the sale on replay.
+ await page.context().setOffline(false);
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(page.getByText(/Recovered sales history/)).toBeVisible({timeout:35000});
+ const orders=await get<{data:Array<{id:string}>}>(page.request,'/orders?storeId='+m.storeId);
+ expect(orders.data).toHaveLength(1);
+ const stock=await get<{data:Array<{variantId:string;quantity:number}>}>(
+  page.request,'/inventory?storeId='+m.storeId);
+ expect(stock.data.find(x=>x.variantId===variant)?.quantity).toBe(1);
+});
