@@ -11,7 +11,7 @@ const variantInput=z.object({
  productId:id, name:z.string().trim().min(1).max(180),
  sku:z.string().trim().max(80).nullish(),barcode:z.string().trim().max(80).nullish(),
  priceMinor:z.number().int().nonnegative(),costMinor:z.number().int().nonnegative().default(0),taxRateBps:z.number().int().min(0).max(10000).default(0),
- trackStock:z.boolean().default(true)
+ taxMode:z.enum(['exclusive','inclusive']).default('exclusive'),trackStock:z.boolean().default(true)
 });
 const variantPatch=variantInput.omit({productId:true}).partial();
 const productPatch=z.object({name:z.string().trim().min(1).max(180).optional(),status:z.enum(['active','archived']).optional(),categoryId:id.nullish(),imageAssetId:id.nullish()});
@@ -39,7 +39,7 @@ catalog.get('/products',async c=>{
  const categoryId=c.req.query('categoryId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
  const pattern='%'+search.replaceAll('%','\\%').replaceAll('_','\\_')+'%';
  const rows=await c.env.DB.prepare(`SELECT p.id,p.name,p.status,p.category_id AS categoryId,p.image_asset_id AS imageAssetId,p.created_at AS createdAt,
- v.id AS variantId,v.name AS variantName,v.sku,v.barcode,v.price_minor AS priceMinor,v.tax_rate_bps AS taxRateBps,v.currency,
+ v.id AS variantId,v.name AS variantName,v.sku,v.barcode,v.price_minor AS priceMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,
  (SELECT COALESCE(SUM(sb.quantity),0) FROM stock_balances sb WHERE sb.organization_id=p.organization_id AND sb.variant_id=v.id) AS stock
  FROM products p LEFT JOIN variants v ON v.id=(
   SELECT vv.id FROM variants vv WHERE vv.product_id=p.id AND vv.organization_id=p.organization_id ORDER BY vv.id LIMIT 1
@@ -65,8 +65,8 @@ catalog.post('/products',async c=>{
  await c.env.DB.batch([
   c.env.DB.prepare('INSERT INTO products(id,organization_id,category_id,name,status,created_at) VALUES(?,?,?,?,?,?)')
   .bind(productId,p.organizationId,body.categoryId??null,body.name,'active',ts),
-  c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-  .bind(variantId,p.organizationId,productId,body.sku??null,body.barcode??null,body.variantName??body.name,body.priceMinor,0,body.currency,1,body.taxable?body.taxRateBps:0),
+  c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+  .bind(variantId,p.organizationId,productId,body.sku??null,body.barcode??null,body.variantName??body.name,body.priceMinor,0,body.currency,1,body.taxable?body.taxRateBps:0,body.taxMode),
   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)').bind(apiId(),p.organizationId,p.userId,'product.created',productId,ts)
  ]);
  }catch(err){sqlError(err);}
@@ -75,7 +75,7 @@ catalog.post('/products',async c=>{
 catalog.get('/products/:id',async c=>{
  const p=requirePermission(c,'catalog:read');const item=await c.env.DB.prepare('SELECT id,name,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
  if(!item)fail('NOT_FOUND','Product not found.',404);
- const variants=await c.env.DB.prepare('SELECT id,name,sku,barcode,price_minor AS priceMinor,cost_minor AS costMinor,tax_rate_bps AS taxRateBps,currency,track_stock AS trackStock FROM variants WHERE product_id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).all();
+ const variants=await c.env.DB.prepare('SELECT id,name,sku,barcode,price_minor AS priceMinor,cost_minor AS costMinor,tax_rate_bps AS taxRateBps,tax_mode AS taxMode,currency,track_stock AS trackStock FROM variants WHERE product_id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).all();
  return c.json(asData({...item,variants:variants.results}));
 });
 catalog.patch('/products/:id',async c=>{
@@ -99,7 +99,7 @@ catalog.patch('/products/:id',async c=>{
 catalog.get('/variants',async c=>{
  const p=requirePermission(c,'catalog:read'),search=(c.req.query('sku')??c.req.query('barcode')??'').slice(0,80);
  const productId=c.req.query('productId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
- const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.currency,v.track_stock AS trackStock
+ const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock
  FROM variants v WHERE v.organization_id=? AND (?='' OR v.product_id=?)
  AND (?='' OR v.sku=? OR v.barcode=?) AND v.id>? ORDER BY v.id LIMIT ?`)
  .bind(p.organizationId,productId,productId,search,search,search,cursor,limit+1).all();
@@ -111,16 +111,16 @@ catalog.post('/variants',async c=>{
  await belongsToProduct(c,body.productId);
  const org=await c.env.DB.prepare('SELECT currency FROM organizations WHERE id=?').bind(p.organizationId).first<{currency:string}>();
  const variantId=apiId();
- try{await c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock) VALUES(?,?,?,?,?,?,?,?,?,?)')
- .bind(variantId,p.organizationId,body.productId,body.sku??null,body.barcode??null,body.name,body.priceMinor,body.costMinor,org?.currency??'INR',body.trackStock?1:0,body.taxRateBps).run();}catch(err){sqlError(err);}
+ try{await c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+ .bind(variantId,p.organizationId,body.productId,body.sku??null,body.barcode??null,body.name,body.priceMinor,body.costMinor,org?.currency??'INR',body.trackStock?1:0,body.taxRateBps,body.taxMode).run();}catch(err){sqlError(err);}
  return c.json(asData({id:variantId,...body,currency:org?.currency}),201);
 });
 catalog.patch('/variants/:id',async c=>{
  const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),variantPatch);
  const row=await c.env.DB.prepare('SELECT * FROM variants WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<Record<string,unknown>>();
  if(!row)fail('NOT_FOUND','Variant not found.',404);
- try{await c.env.DB.prepare('UPDATE variants SET name=?,sku=?,barcode=?,price_minor=?,cost_minor=?,track_stock=?,tax_rate_bps=? WHERE id=? AND organization_id=?')
- .bind(body.name??row.name,body.sku===undefined?row.sku:body.sku,body.barcode===undefined?row.barcode:body.barcode,body.priceMinor??row.price_minor,body.costMinor??row.cost_minor,body.trackStock===undefined?row.track_stock:(body.trackStock?1:0),body.taxRateBps??row.tax_rate_bps,c.req.param('id'),p.organizationId).run();}catch(err){sqlError(err);}
+ try{await c.env.DB.prepare('UPDATE variants SET name=?,sku=?,barcode=?,price_minor=?,cost_minor=?,track_stock=?,tax_rate_bps=?,tax_mode=? WHERE id=? AND organization_id=?')
+ .bind(body.name??row.name,body.sku===undefined?row.sku:body.sku,body.barcode===undefined?row.barcode:body.barcode,body.priceMinor??row.price_minor,body.costMinor??row.cost_minor,body.trackStock===undefined?row.track_stock:(body.trackStock?1:0),body.taxRateBps??row.tax_rate_bps,body.taxMode??row.tax_mode,c.req.param('id'),p.organizationId).run();}catch(err){sqlError(err);}
  return c.json(asData({id:c.req.param('id'),updated:true}));
 });
 catalog.get('/inventory',async c=>{
@@ -241,7 +241,7 @@ catalog.post('/catalog/imports',async c=>{
    sku:z.string().trim().min(1).max(80),
    barcode:z.string().max(80).optional(),
    priceMinor:z.number().int().nonnegative().safe(),
-   taxRateBps:z.number().int().min(0).max(10000).default(0),
+   taxRateBps:z.number().int().min(0).max(10000).default(0),taxMode:z.enum(['exclusive','inclusive']).default('exclusive'),
    initialStock:z.number().int().min(0).max(1000000).default(0)
   })).min(1).max(50)
  });
@@ -271,8 +271,8 @@ catalog.post('/catalog/imports',async c=>{
   created.push({productId,variantId,sku:row.sku});
   stmts.push(c.env.DB.prepare('INSERT INTO products(id,organization_id,name,status,created_at) VALUES(?,?,?,?,?)')
    .bind(productId,p.organizationId,row.name,'active',ts));
-  stmts.push(c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-   .bind(variantId,p.organizationId,productId,row.sku,row.barcode??null,row.name,row.priceMinor,0,org?.currency??'INR',1,row.taxRateBps));
+  stmts.push(c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+   .bind(variantId,p.organizationId,productId,row.sku,row.barcode??null,row.name,row.priceMinor,0,org?.currency??'INR',1,row.taxRateBps,row.taxMode));
   if(row.initialStock>0&&body.storeId)stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,created_at) VALUES(?,?,?,?,?,?,?)')
    .bind(apiId(),p.organizationId,body.storeId,variantId,row.initialStock,'import_opening',ts));
  }
