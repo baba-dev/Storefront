@@ -1,6 +1,6 @@
 # Offline POS 2.0 — cash handling, recovery and incident runbook
 
-PR-G / GitHub PR #13. This code must pass full CI and a local real-Worker test matrix before merging. This is **not** an authorization to accept unmonitored offline payments in production.
+PR-G / GitHub PR #13. This code must pass full CI and real-Worker tests on the integrated branch before merging. Merging recovery code is **not** authorization to accept unmonitored offline payments in production. Live provisional cash remains disabled by default and needs a deliberately approved `VITE_PROVISIONAL_QUEUE=true` pilot build after device/storage and cash-policy acceptance.
 
 ## What changes
 
@@ -20,7 +20,7 @@ The existing offline cache and sale-queue remain, upgraded to IndexedDB schema v
 
 **Before relying on offline cash**: sign in while connected, open the register/shift online, load the POS and product catalog, check this browser supports reliable IndexedDB and service worker app-shell caching, and record the device's storage policy. Offline-cached prices/tax/stock are provisional and may not match the final Worker quote.
 
-**When internet drops**: complete only cash transactions, obtain positive acknowledgment from the cashier, explain to the customer that a final receipt will be issued after server synchronization, and record the short reference shown on-screen. Do not use card/UPI while offline. A receipt or tax invoice must not be printed as confirmed before the Worker commits the sale. Do not close an offline shift until reconnection and reconciliation.
+**When internet drops**: when a specifically approved pilot has offline cash enabled, complete only cash transactions, obtain positive acknowledgment from the cashier, explain to the customer that a final receipt will be issued after server synchronization, and record the short reference shown on-screen. Do not use card/UPI while offline. A receipt or tax invoice must not be printed as confirmed before the Worker commits the sale. Do not close an offline shift until reconnection and reconciliation.
 
 **On reconnect**: select the original register. Storefront revalidates the session, replays eligible saved cash receipts sequentially under durable leases, and reports confirmed/unknown/conflict statuses. Retry now uses the original key. Multiple tabs cannot create separate server orders with the same key. Check the recovery queue and Orders; server receipts are the only final receipts.
 
@@ -52,4 +52,4 @@ The client cannot reserve remote stock while offline. If two devices sell the la
 - Browser: offline provisional cash has no receipt, survives page refresh, reconnects and produces exactly one real sale.
 - Confirm all existing WooCommerce, tax/refund, auth, PWA and browser gates remain green on the **exact PR head**.
 - Test application shell cold-boot, disk pressure and browser storage eviction policies on target Android tablets / desktop devices before live acceptance.
-- No merge/deployment/production onboarding without explicit staging acceptance.
+- Code may be merged after integrated CI and real-Worker checks, but live offline cash must remain disabled until explicit staging, physical-device and merchant cash-policy acceptance. No production activation merely because the code was merged.
