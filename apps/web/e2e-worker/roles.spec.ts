@@ -75,6 +75,42 @@ test('owner/manager/cashier/inventory capability boundaries hold in real D1',asy
   });
   expect(cannotCreatePricedItem.status()).toBe(403);
   expect((await inventory.client.get('/api/v1/orders')).status()).toBe(403);
+  // Discount privilege is not inferred from role in the browser: the Worker rejects it.
+  const shift=await post<{data:{id:string}}>(request,'/register-sessions/open',
+   {registerId:m.registerId,openingCashMinor:0},m,201);
+  const discountKey=crypto.randomUUID();
+  const discountedCart={registerSessionId:shift.data.id,idempotencyKey:discountKey,
+   lines:[{variantId:product.data.variantId,quantity:1,discountMinor:1000}],
+   tender:{method:'cash',amountMinor:0}};
+  const cashierDiscount=await cashier.client.post('/api/v1/checkout',{
+   data:discountedCart,headers:{'x-csrf-token':cashier.csrfToken,'idempotency-key':discountKey}
+  });
+  expect(cashierDiscount.status()).toBe(403);
+  const managerSaleKey=crypto.randomUUID();
+  const managerSale=await manager.client.post('/api/v1/checkout',{
+   data:{...discountedCart,idempotencyKey:managerSaleKey},
+   headers:{'x-csrf-token':manager.csrfToken,'idempotency-key':managerSaleKey}
+  });
+  expect(managerSale.status(),await managerSale.text()).toBe(201);
+  const managerSaleId=(await managerSale.json()).data.id as string;
+  const restrictedOrder=await cashier.client.get('/api/v1/orders/'+managerSaleId);
+  expect(restrictedOrder.status()).toBe(403);
+  const cashierList=await cashier.client.get('/api/v1/orders');
+  expect(cashierList.status()).toBe(200);
+  expect((await cashierList.json()).data).toHaveLength(0);
+  for(const uri of [
+   '/api/v1/billing/plan','/api/v1/reports/products','/api/v1/purchase-orders',
+   '/api/v1/suppliers','/api/v1/team','/api/v1/integrations/woocommerce/status'
+  ])expect((await cashier.client.get(uri)).status(),'cashier denied '+uri).toBe(403);
+  for(const uri of [
+   '/api/v1/orders','/api/v1/reports/summary','/api/v1/billing/plan','/api/v1/team',
+   '/api/v1/integrations/woocommerce/events'
+  ])expect((await inventory.client.get(uri)).status(),'inventory denied '+uri).toBe(403);
+  const forbiddenStock=await cashier.client.post('/api/v1/inventory/adjustments',{
+   data:{storeId:m.storeId,variantId:product.data.variantId,delta:1,reason:'Disallowed cashier stock'},
+   headers:{'x-csrf-token':cashier.csrfToken}
+  });
+  expect(forbiddenStock.status()).toBe(403);
   expect((await manager.client.get('/api/v1/reports/summary')).status()).toBe(200);
   expect((await request.get('/api/v1/billing/plan')).status()).toBe(200);
  }finally{await Promise.all([manager.client.dispose(),cashier.client.dispose(),inventory.client.dispose()]);}
