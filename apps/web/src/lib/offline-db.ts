@@ -55,7 +55,7 @@ class StorefrontOfflineDB extends Dexie {
     this.version(3).stores({
       catalog: 'key, accountId, organizationId, storeId, variantId, barcode',
       drafts: 'key, accountId, organizationId, storeId, registerId, kind',
-      pendingSales: 'key, accountId, organizationId, storeId, registerId, status, createdAt, nextRetryAt',
+      pendingSales: 'key, accountId, organizationId, storeId, registerId, idempotencyKey, status, createdAt, nextRetryAt',
     });
   }
 }
