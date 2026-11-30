@@ -111,7 +111,7 @@ export interface Api {
   readonly mode: 'live' | 'demo';
   me(): Promise<Me>;
   login(body: { email: string; password: string }): Promise<Me>;
-  register(body: { name: string; email: string; password: string; organizationName: string }): Promise<Me>;
+  register(body: { name: string; email: string; password: string; organizationName: string; currency?: string }): Promise<Me>;
   logout(): Promise<void>;
   requestPasswordReset(email: string): Promise<void>;
   getOrganization(): Promise<Organization>;
