@@ -11,6 +11,11 @@ test('offline cash recovery is manager-only, idempotent and cannot mutate money 
   request,'/inventory?storeId='+owner.storeId);
  const beforeOrders=await get<{data:Array<{id:string}>}>(request,
   '/orders?storeId='+owner.storeId);
+ const alreadyPaid=await post<{error:{code:string}}>(request,'/offline-recovery/reviews',{
+  idempotencyKey:original.idempotencyKey,storeId:owner.storeId,registerSessionId:shift,
+  resolution:'cash_not_taken',note:'This is disallowed since the server recorded payment.'
+ },owner,409);
+ expect(alreadyPaid.error.code).toBe('ORDER_ALREADY_RECORDED');
  const key=crypto.randomUUID();
  const body={idempotencyKey:key,storeId:owner.storeId,registerSessionId:shift,
   resolution:'cash_not_taken',note:'Customer did not tender cash before the network outage.'};
