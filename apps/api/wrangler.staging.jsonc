@@ -1,0 +1,23 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "storefront-pos-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "../web/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "storefront-staging",
+      "database_id": "314b0d34-3de9-48db-bcc8-66c7825869cb",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "routes": [{ "pattern": "pos.bababuilds.com", "custom_domain": true }],
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "vars": { "APP_ENV": "staging", "APP_BASE_URL": "https://pos.bababuilds.com" }
+}
