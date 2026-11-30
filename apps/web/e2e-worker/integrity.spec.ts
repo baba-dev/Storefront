@@ -56,8 +56,10 @@ test.describe('P0 financial ledger integrity · real Worker',()=>{
  test('closing shift races a cash movement without post-close mutation',async({request})=>{
   const m=await registerMerchant(request,'Shift Race');
   const shift=await openRegister(request,m,10000);
+  const movementKey=crypto.randomUUID();
   const move=request.post('/api/v1/register-sessions/'+shift+'/cash-movements',{
-   data:{amountMinor:1000,reason:'Petty cash float addition'},headers:{'x-csrf-token':m.csrfToken}
+   data:{idempotencyKey:movementKey,amountMinor:1000,reason:'Petty cash float addition'},
+   headers:{'x-csrf-token':m.csrfToken,'idempotency-key':movementKey}
   });
   const close=request.post('/api/v1/register-sessions/'+shift+'/close',{
    data:{closingCashMinor:10000},headers:{'x-csrf-token':m.csrfToken}
@@ -68,8 +70,9 @@ test.describe('P0 financial ledger integrity · real Worker',()=>{
   const before=await get<{data:{expectedCashMinor:number;cashDifferenceMinor:number}}>(request,'/register-sessions/'+shift+'/summary');
   expect(before.data.expectedCashMinor).toBe(mv.status()===201?11000:10000);
   expect(before.data.cashDifferenceMinor).toBe(10000-before.data.expectedCashMinor);
+  const lateKey=crypto.randomUUID();
   const late=await post<{error:{code:string}}>(request,'/register-sessions/'+shift+'/cash-movements',
-   {amountMinor:1200,reason:'Should not be recorded'},m,409);
+   {idempotencyKey:lateKey,amountMinor:1200,reason:'Should not be recorded'},m,409,lateKey);
   expect(late.error.code).toBe('SESSION_CLOSED');
   const after=await get<{data:{expectedCashMinor:number;cashDifferenceMinor:number}}>(request,'/register-sessions/'+shift+'/summary');
   expect(after.data).toMatchObject(before.data);
