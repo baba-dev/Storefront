@@ -47,6 +47,12 @@ test.describe('cash in / out', () => {
     api.state.dropNextCashMovementResponse=true;
     await page.getByRole('button', { name: /^Record/ }).click();
     await expect(page.getByText('Outcome unknown — retry same reference')).toBeVisible();
+    // The tab refresh must not discard the original reference or offer a second
+    // independent movement. This is a live-mode UI with network mocks only.
+    await page.reload();
+    await page.getByRole('button',{name:/shift options/}).click();
+    await page.getByRole('menuitem',{name:'Cash in / out…'}).click();
+    await expect(page.getByText('Outcome unknown — retry same reference')).toBeVisible();
     await expect(page.getByRole('button',{name:'Retry original reference'})).toBeEnabled();
     expect(api.state.cashMovements).toHaveLength(1); // the server actually recorded the movement
     await page.getByRole('button',{name:'Retry original reference'}).click();
