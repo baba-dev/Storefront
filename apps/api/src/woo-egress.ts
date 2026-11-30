@@ -24,8 +24,11 @@ export async function wooRequest(env:Bindings,origin:string,credentials:WooCrede
  if(!gateway||!secret||secret.length<32)fail('WOO_EGRESS_UNAVAILABLE','Verified public egress gateway is not configured.',503);
  let target:URL;
  try{target=new URL(gateway);}catch{fail('WOO_EGRESS_UNAVAILABLE','Egress gateway URL is invalid.',503);}
- if(target!.protocol!=='https:'||target!.username||target!.password||target!.search||target!.hash)
-  fail('WOO_EGRESS_UNAVAILABLE','Egress gateway must use HTTPS.',503);
+ const disposableMock=env.APP_ENV==='development'&&env.WOO_EGRESS_TEST_MODE==='true'
+  &&target!.href==='http://127.0.0.1:8788/woo';
+ if((target!.protocol!=='https:'&&!disposableMock)||target!.username||target!.password||
+  target!.search||target!.hash)
+  fail('WOO_EGRESS_UNAVAILABLE','Egress gateway must use HTTPS except for isolated local CI.',503);
  // Developers can run a signed local mock through an operator-only test flag.
  const route=makeWooPath(input.kind,input.id,input.variation,input.page);
  const request={origin:approvedWooOrigin(origin),route,method:input.method??'GET',
