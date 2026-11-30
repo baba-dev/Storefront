@@ -90,13 +90,45 @@ test('offline cash is provisional and recovers into one confirmed real D1 order'
  await expect(page.getByText(/not recorded by the server/).first()).toBeVisible();
  await page.getByRole('button',{name:'Start next sale'}).click();
  await expect(page.getByRole('button',{name:/Review recovery queue/})).toBeVisible();
- // Browser network is offline, but the D1 Worker will only record the sale on replay.
+ // Reconnect for app shell reload but block checkout replay: queued cash must
+ // survive a browser refresh and remain explicitly unconfirmed.
+ await page.route('**/api/v1/checkout',route=>route.abort('failed'));
  await page.context().setOffline(false);
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await page.reload();
+ await expect(page.getByRole('button',{name:/Review recovery queue/})).toBeVisible();
+ await page.unroute('**/api/v1/checkout');
+ await page.getByRole('button',{name:/Review recovery queue/}).click();
+ await page.getByRole('button',{name:'Retry original request'}).click();
  await expect(page.getByText(/Recovered sales history/)).toBeVisible({timeout:35000});
  const orders=await get<{data:Array<{id:string}>}>(page.request,'/orders?storeId='+m.storeId);
  expect(orders.data).toHaveLength(1);
  const stock=await get<{data:Array<{variantId:string;quantity:number}>}>(
   page.request,'/inventory?storeId='+m.storeId);
  expect(stock.data.find(x=>x.variantId===variant)?.quantity).toBe(1);
+});
+
+
+test('two cashiers reconnecting with one item cannot both reserve the same stock',async({request})=>{
+ const owner=await registerMerchant(request,'Competing Offline Devices');
+ const variant=await createStockedVariant(request,owner,1);
+ const shift=await openRegister(request,owner);
+ const key1=crypto.randomUUID(),key2=crypto.randomUUID();
+ const send=(key:string)=>request.post('/api/v1/checkout',{
+  data:checkoutPayload(shift,variant,1,key),
+  headers:{'x-csrf-token':owner.csrfToken,'idempotency-key':key}
+ });
+ const responses=await Promise.all([send(key1),send(key2)]);
+ expect(responses.map(r=>r.status()).sort()).toEqual([201,409]);
+ const committed=responses.find(r=>r.status()===201)!;
+ const id=(await committed.json()).data.id as string;
+ const row=await get<{data:Array<{id:string}>}>(request,'/orders?storeId='+owner.storeId);
+ expect(row.data).toHaveLength(1);
+ expect(row.data[0]?.id).toBe(id);
+ const stock=await get<{data:Array<{variantId:string;quantity:number}>}>(
+  request,'/inventory?storeId='+owner.storeId);
+ expect(stock.data.find(r=>r.variantId===variant)?.quantity).toBe(0);
+ const replay=await send(responses[0]!.status()===201?key1:key2);
+ expect(replay.status()).toBe(200);
+ expect((await replay.json()).data.id).toBe(id);
 });
