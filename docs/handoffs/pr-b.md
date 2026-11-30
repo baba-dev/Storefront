@@ -26,3 +26,13 @@ See GitHub issue #3 for the full phase checklist and definition of done.
 Implemented: design system (`packages/ui`), sign-in/up/recovery UI, onboarding wizard, register (scanner, search, cart, holds, discounts,
 customers, cash/manual tender, receipts, shifts, returns), merchant screens, offline cache + unsynced-sale queue, PWA shell, demo sandbox,
 component gallery (`/gallery`), unit/component/E2E/axe tests. Contract assumptions and gaps: `docs/handoffs/pr-b-contract-notes.md`.
+
+## Running the UI against the real Worker (local only)
+```bash
+cp apps/api/.dev.vars.example apps/api/.dev.vars   # set SESSION_PEPPER (32+ random chars) and APP_ENV=development
+pnpm db:local && pnpm --filter @storefront/web build
+pnpm --filter @storefront/api dev                  # Worker + built UI on http://127.0.0.1:8787
+pnpm --filter @storefront/web e2e:real             # sign up → product → stock → shift → sale → receipt → order → close shift
+```
+The Worker rate-limits auth to 10 attempts / 15 min; if the suite is re-run many times locally, clear it with
+`wrangler d1 execute storefront-dev --local --command "DELETE FROM auth_attempts"`. Restart the Worker after rebuilding `dist`.
