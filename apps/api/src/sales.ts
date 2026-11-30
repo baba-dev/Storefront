@@ -116,7 +116,7 @@ sales.post('/checkout',async c=>{
  }
  const variantIds=body.lines.map(line=>line.variantId),placeholders=variantIds.map(()=>'?').join(',');
  const fetched=await c.env.DB.prepare(`SELECT v.id,v.name,v.sku,v.price_minor AS priceMinor,v.tax_rate_bps AS taxRateBps,
- v.currency,v.track_stock AS trackStock,COALESCE(sb.quantity,0) AS available
+ v.currency,v.tax_mode AS taxMode,v.track_stock AS trackStock,COALESCE(sb.quantity,0) AS available
  FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id AND p.status='active'
  LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.variant_id=v.id AND sb.store_id=?
  WHERE v.organization_id=? AND v.id IN (${placeholders})`).bind(session.storeId,p.organizationId,...variantIds).all();
@@ -124,7 +124,7 @@ sales.post('/checkout',async c=>{
  for(const value of fetched.results as Record<string,unknown>[])variants.set(String(value.id),{
   id:String(value.id),name:String(value.name),sku:value.sku===null?null:String(value.sku),
   priceMinor:Number(value.priceMinor),taxRateBps:Number(value.taxRateBps),
-  currency:String(value.currency),trackStock:Boolean(value.trackStock),available:Number(value.available)
+  currency:String(value.currency),taxMode:value.taxMode==='inclusive'?'inclusive':'exclusive',trackStock:Boolean(value.trackStock),available:Number(value.available)
  });
  let quote:ReturnType<typeof quoteSale>;
  try{quote=quoteSale(body.lines,variants,body.tender);}catch(e){
@@ -140,15 +140,15 @@ sales.post('/checkout',async c=>{
   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(orderId,p.organizationId,session.storeId,session.id,p.userId,body.customerId??null,'completed',quote!.currency,quote!.totals.subtotalMinor,quote!.totals.discountMinor,quote!.totals.taxMinor,amount,timestamp)
  ];
  for(const line of quote!.lines){
-  statements.push(c.env.DB.prepare(`INSERT INTO order_items(id,order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,discount_minor,tax_minor,total_minor) VALUES(?,?,?,?,?,?,?,?,?,?)`)
-  .bind(apiId(),orderId,line.variantId,line.nameSnapshot,line.skuSnapshot,line.quantity,line.unitPriceMinor,line.discountMinor,line.taxMinor,line.totalMinor));
+  statements.push(c.env.DB.prepare(`INSERT INTO order_items(id,order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,discount_minor,tax_minor,total_minor,tax_mode,taxable_minor) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+  .bind(apiId(),orderId,line.variantId,line.nameSnapshot,line.skuSnapshot,line.quantity,line.unitPriceMinor,line.discountMinor,line.taxMinor,line.totalMinor,line.taxMode,line.taxableMinor));
   if(variants.get(line.variantId)?.trackStock){
    statements.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,created_at) VALUES(?,?,?,?,?,?,?,?)')
    .bind(apiId(),p.organizationId,session.storeId,line.variantId,-line.quantity,'sale',orderId,timestamp));
   }
  }
- statements.push(c.env.DB.prepare('INSERT INTO order_payments(id,order_id,method,amount_minor,status,reference) VALUES(?,?,?,?,?,?)')
-  .bind(apiId(),orderId,body.tender.method,amount,'confirmed_manual',null));
+ statements.push(c.env.DB.prepare('INSERT INTO order_payments(id,order_id,method,amount_minor,status,reference,verification,attested_by_user_id) VALUES(?,?,?,?,?,?,?,?)')
+  .bind(apiId(),orderId,body.tender.method,amount,'confirmed_manual',null,'cashier_attested',p.userId));
  statements.push(c.env.DB.prepare('INSERT INTO idempotency_keys(organization_id,key,request_hash,response,created_at) VALUES(?,?,?,?,?)')
   .bind(p.organizationId,body.idempotencyKey,hash,JSON.stringify(response),timestamp));
  statements.push(c.env.DB.prepare('INSERT INTO sync_outbox(id,organization_id,event_type,payload_json,created_at) VALUES(?,?,?,?,?)')
@@ -187,9 +187,9 @@ async function loadOrder(c:ApiContext,orderId:string){
  if(!order)fail('NOT_FOUND','Order not found.',404);
  const items=await c.env.DB.prepare(`SELECT id,variant_id AS variantId,name_snapshot AS name,
  sku_snapshot AS sku,oi.quantity,unit_price_minor AS unitPriceMinor,discount_minor AS discountMinor,
- tax_minor AS taxMinor,total_minor AS totalMinor,COALESCE(rq.quantity,0) AS returnedQuantity FROM order_items oi
+ tax_minor AS taxMinor,total_minor AS totalMinor,oi.tax_mode AS taxMode,oi.taxable_minor AS taxableMinor,COALESCE(rq.quantity,0) AS returnedQuantity FROM order_items oi
  LEFT JOIN returned_quantities rq ON rq.order_item_id=oi.id WHERE oi.order_id=?`).bind(orderId).all();
- const payments=await c.env.DB.prepare('SELECT id,method,amount_minor AS amountMinor,status FROM order_payments WHERE order_id=?').bind(orderId).all();
+ const payments=await c.env.DB.prepare('SELECT id,method,amount_minor AS amountMinor,status,verification,attested_by_user_id AS attestedByUserId FROM order_payments WHERE order_id=?').bind(orderId).all();
  return {...order,items:items.results,payments:payments.results};
 }
 sales.get('/orders/:id',async c=>{
@@ -298,13 +298,19 @@ sales.get('/reports/summary',async c=>{
  const from=Number(c.req.query('from')??0),to=Number(c.req.query('to')??now()+1);
  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||to<from)fail('VALIDATION_ERROR','Invalid date range.',422);
  const row=await c.env.DB.prepare(`SELECT COUNT(*) AS orderCount,COALESCE(SUM(total_minor),0) AS grossSalesMinor,COALESCE(SUM(tax_minor),0) AS taxMinor
- FROM orders WHERE organization_id=? AND status='completed' AND created_at>=? AND created_at<?
+ FROM orders WHERE organization_id=? AND status IN ('completed','partially_returned','returned') AND created_at>=? AND created_at<?
  AND (?='' OR store_id=?)`).bind(p.organizationId,from,to,storeId,storeId).first();
  const refunds=await c.env.DB.prepare(`SELECT COALESCE(SUM(rf.amount_minor),0) AS refundedMinor
  FROM refunds rf JOIN orders o ON o.id=rf.order_id
  WHERE rf.organization_id=? AND rf.created_at>=? AND rf.created_at<?
  AND (?='' OR o.store_id=?)`).bind(p.organizationId,from,to,storeId,storeId).first<{refundedMinor:number}>();
- return c.json(asData({...row,refundedMinor:refunds?.refundedMinor??0,
+ const refundedTaxes=await c.env.DB.prepare(`SELECT COALESCE(SUM(ri.tax_minor),0) AS value
+ FROM refund_items ri JOIN refunds rf ON rf.id=ri.refund_id JOIN orders o ON o.id=rf.order_id
+ WHERE rf.organization_id=? AND rf.created_at>=? AND rf.created_at<?
+ AND (?='' OR o.store_id=?)`).bind(p.organizationId,from,to,storeId,storeId).first<{value:number}>();
+ const refundedTaxMinor=Number(refundedTaxes?.value??0);
+ return c.json(asData({...row,refundedMinor:refunds?.refundedMinor??0,refundedTaxMinor,
+  netTaxMinor:Number(row?.taxMinor??0)-refundedTaxMinor,
   netSalesMinor:Number(row?.grossSalesMinor??0)-Number(refunds?.refundedMinor??0)}));
 });
 sales.get('/reports/products',async c=>{

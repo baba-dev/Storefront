@@ -23,11 +23,11 @@ export type ProductSummary={
  categoryId:string|null;imageAssetId?:string|null;createdAt:UnixSeconds;
  variantId:string|null;variantName:string|null;sku:string|null;
  barcode:string|null;priceMinor:MoneyMinor|null;
- taxRateBps?:number|null;currency:string|null;stock:number|null;
+ taxRateBps?:number|null;taxMode?:'exclusive'|'inclusive';currency:string|null;stock:number|null;
 };
 export type Variant={
  id:string;productId:string;name:string;sku:string|null;barcode:string|null;
- priceMinor:MoneyMinor;costMinor:MoneyMinor;taxRateBps:number;
+ priceMinor:MoneyMinor;costMinor:MoneyMinor;taxRateBps:number;taxMode?:'exclusive'|'inclusive';
  currency:string;trackStock:boolean|number;
 };
 export type StockBalance={
@@ -54,14 +54,16 @@ export type SaleOrderSummary={
 export type SaleOrderLine={
  id:string;variantId:string|null;name:string;sku:string|null;quantity:number;
  unitPriceMinor:MoneyMinor;discountMinor:MoneyMinor;taxMinor:MoneyMinor;totalMinor:MoneyMinor;
+ taxMode?:'exclusive'|'inclusive';taxableMinor?:MoneyMinor;returnedQuantity?:number;
 };
 export type SaleOrderDetail=SaleOrderSummary&{
  cashierId:string;items:SaleOrderLine[];
- payments:Array<{id:string;method:SaleTenderMethod;amountMinor:MoneyMinor;status:string}>;
+ payments:Array<{id:string;method:SaleTenderMethod;amountMinor:MoneyMinor;status:string;
+  verification?:'cashier_attested'|'provider_verified';attestedByUserId?:string|null}>;
 };
 export type SalesSummary={
  orderCount:number;grossSalesMinor:MoneyMinor;taxMinor:MoneyMinor;
- refundedMinor:MoneyMinor;netSalesMinor:MoneyMinor;
+ refundedMinor:MoneyMinor;netSalesMinor:MoneyMinor;refundedTaxMinor?:MoneyMinor;netTaxMinor?:MoneyMinor;
 };
 export type PlanSummary={
  plan:'free'|'pro'|'business';

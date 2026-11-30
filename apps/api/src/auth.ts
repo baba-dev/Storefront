@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { currencyMinorDigits } from '@storefront/domain';
 import { z } from 'zod';
 import type { AppEnv } from './types';
 import { apiId,now,asData,fail,jsonBody,parseBody,principal,requirePermission,sqlError } from './types';
@@ -11,6 +12,7 @@ const loginInput=z.object({email,password:z.string().min(1).max(256)});
 auth.post('/auth/register',async c=>{
  requireOrigin(c);
  const body=parseBody(await jsonBody(c),registerInput);
+ try{currencyMinorDigits(body.currency);}catch{fail('UNSUPPORTED_CURRENCY','This currency or minor-unit scale is not yet supported.',422);}
  await throttle(c,'signup',c.req.header('cf-connecting-ip')??'unknown',6);
  if(c.env.APP_ENV!=='development' && (!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM||!c.env.APP_BASE_URL?.startsWith('https://')))
   fail('REGISTRATION_DISABLED','Email verification is not configured. Registration is unavailable.',503);
