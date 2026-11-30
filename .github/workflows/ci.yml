@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
         with:
           version: 11.29.0
@@ -29,8 +31,11 @@ jobs:
         run: node tests/verify-route-policy.mjs
       - name: Staging operation gates, fault injection and workflow safety
         run: |
-          node --test tests/d1-ops.test.mjs tests/staging-health.test.mjs tests/ops-metrics.test.mjs tests/staging-workflows.test.mjs
+          node --test tests/d1-ops.test.mjs tests/staging-health.test.mjs tests/ops-metrics.test.mjs tests/staging-workflows.test.mjs tests/migration-immutability.test.mjs
           python3 -m unittest discover -s tests -p 'test_d1_restore_drill.py'
+      - name: Reject rewrites or deletions of previously merged migrations
+        if: github.event_name == 'pull_request'
+        run: node tests/migration-immutability.mjs "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}"
       - name: Typecheck
         run: pnpm typecheck
       - name: Unit tests
