@@ -280,7 +280,8 @@ export const liveApi: Api = {
   getOrder: async (id) => normalizeOrder(await one<Order>('/api/v1/orders/'+id)),
   getReceipt: async (id) => normalizeReceipt(await one<Receipt>('/api/v1/orders/'+id+'/receipt')),
   returnOrder: async (id,body:ReturnBody) => {
-    await one('/api/v1/orders/'+id+'/returns',{method:'POST',json:{
+    await one('/api/v1/orders/'+id+'/returns',{method:'POST',idempotencyKey:body.idempotencyKey,json:{
+      idempotencyKey:body.idempotencyKey,registerSessionId:body.registerSessionId,
       reason:body.reason,method:body.refundTender,
       items:body.lines.map(line=>({orderItemId:line.orderLineId,quantity:line.quantity,restock:body.restock})),
     }});

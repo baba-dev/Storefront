@@ -79,7 +79,7 @@ export type CheckoutBody = {
   customerId?: Id;
 };
 export type ReturnBody = {
-  idempotencyKey: Id; reason: string; restock: boolean;
+  idempotencyKey: Id; registerSessionId?: Id; reason: string; restock: boolean;
   lines: { orderLineId: Id; quantity: number }[];
   refundTender: TenderMethod;
 };

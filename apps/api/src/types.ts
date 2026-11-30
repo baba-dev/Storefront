@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import type { MiddlewareHandler } from 'hono';
-import type { StorefrontRole, Permission } from '@storefront/domain';
+import { can, type StorefrontRole, type Permission } from '@storefront/domain';
 export type Bindings = {
  DB: D1Database; MEDIA?: R2Bucket; APP_ENV: string; SESSION_PEPPER?: string; WOO_ENCRYPTION_KEY?: string; RESEND_API_KEY?: string; EMAIL_FROM?: string; APP_BASE_URL?: string;
 };
@@ -23,13 +23,7 @@ export const asData=<T>(data:T)=>({data});
 export function principal(c:ApiContext):Principal { return c.get('principal'); }
 export function requirePermission(c:ApiContext, permission:Permission):Principal {
  const p=principal(c);
- const matrix:Record<StorefrontRole, readonly Permission[]>={
-  owner:['catalog:read','catalog:write','inventory:read','inventory:write','sales:read','sales:create','sales:refund','register:open','register:close','reports:read','members:manage','billing:manage','integrations:manage'],
-  manager:['catalog:read','catalog:write','inventory:read','inventory:write','sales:read','sales:create','sales:refund','register:open','register:close','reports:read','members:manage','integrations:manage'],
-  cashier:['catalog:read','inventory:read','sales:create','register:open','register:close'],
-  inventory:['catalog:read','catalog:write','inventory:read','inventory:write'],
- };
- if (!matrix[p.role].includes(permission)) return fail('FORBIDDEN','You do not have permission to perform this action.',403);
+ if(!can(p.role,permission))return fail('FORBIDDEN','You do not have permission to perform this action.',403);
  return p;
 }
 export function pageLimit(value:string|undefined):number {
@@ -52,6 +46,9 @@ export function sqlError(error:unknown):never {
  if(raw.includes('PLAN_LIMIT')) return fail('PLAN_LIMIT','Your plan limit has been reached.',403);
  if(raw.includes('INSUFFICIENT_STOCK')) return fail('STOCK_CONFLICT','Insufficient stock to complete this operation.',409);
  if(raw.includes('INVALID_STOCK_TENANT')) return fail('INVALID_STOCK_SCOPE','Stock reference does not belong to this store.',409);
+ if(raw.includes('SESSION_CLOSED'))return fail('SESSION_CLOSED','Register has already closed.',409);
+ if(raw.includes('REFUND_REGISTER_REQUIRED'))return fail('REFUND_REGISTER_REQUIRED','Cash refunds require an open register in the order store.',409);
+ if(raw.includes('REFUND_STALE'))return fail('REFUND_STALE','Refund quantities changed during processing; review and retry.',409);
  if(raw.includes('REFUND_QUANTITY_EXCEEDED')) return fail('REFUND_QUANTITY_EXCEEDED','Refund quantity exceeds purchased quantity.',409);
  if(raw.includes('REFUND_ORDER_MISMATCH')) return fail('REFUND_ORDER_MISMATCH','Refund line belongs to another order.',409);
  if(/UNIQUE constraint failed|SQLITE_CONSTRAINT_UNIQUE|constraint failed/i.test(raw)) return fail('CONFLICT','A conflicting record already exists.',409);
