@@ -208,41 +208,90 @@ sales.get('/orders/:id/receipt',async c=>{
  return c.json(asData({organization,store,order}));
 });
 sales.post('/orders/:id/returns',async c=>{
- const p=requirePermission(c,'sales:refund'),order=await loadOrder(c,c.req.param('id'));
- if(order.status!=='completed')fail('ORDER_NOT_REFUNDABLE','Order is not completed.',409);
- const schema=z.object({reason:z.string().trim().min(3).max(250),method:z.enum(['cash','external_card','manual_upi']),
- items:z.array(z.object({orderItemId:id,quantity:z.number().int().positive(),restock:z.boolean().default(false)})).min(1).max(100)});
+ const p=requirePermission(c,'sales:refund'),orderId=c.req.param('id');
+ const schema=z.object({
+  idempotencyKey:id, registerSessionId:id.optional(),
+  reason:z.string().trim().min(3).max(250),
+  method:z.enum(['cash','external_card','manual_upi']),
+  items:z.array(z.object({orderItemId:id,quantity:z.number().int().positive(),restock:z.boolean().default(false)})).min(1).max(100)
+ });
  const body=parseBody(await jsonBody(c),schema);
- const ids=new Set(body.items.map(i=>i.orderItemId));
- if(ids.size!==body.items.length)fail('DUPLICATE_RETURN_LINE','A return item cannot be repeated.',422);
+ if(c.req.header('Idempotency-Key')!==body.idempotencyKey)
+  fail('IDEMPOTENCY_REQUIRED','Refund requires matching Idempotency-Key header and body.',422);
+ if(body.method==='cash'&&!body.registerSessionId)
+  fail('REFUND_REGISTER_REQUIRED','An open register session is required for a cash refund.',422);
+ if(new Set(body.items.map(i=>i.orderItemId)).size!==body.items.length)
+  fail('DUPLICATE_RETURN_LINE','A return item cannot be repeated.',422);
+ const hash=await sha256(JSON.stringify({orderId,...body}));
+ const loadPrior=()=>c.env.DB.prepare(
+  'SELECT request_hash AS hash,response_json AS response FROM refund_request_keys WHERE organization_id=? AND key=?'
+ ).bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
+ const previous=await loadPrior();
+ if(previous){
+  if(previous.hash!==hash)fail('DUPLICATE_IDEMPOTENCY_CONFLICT','Refund reference was used for a different request.',409);
+  return c.json(JSON.parse(previous.response));
+ }
+ const order=await loadOrder(c,orderId);
+ if(!['completed','partially_returned'].includes(order.status))
+  fail('ORDER_NOT_REFUNDABLE','Order is not eligible for another refund.',409);
  const refundId=apiId(),timestamp=now(),stmts:D1PreparedStatement[]=[];
  const itemMap=new Map((order.items as Record<string,unknown>[]).map(item=>[String(item.id),item]));
- let totalMinor=0;
- const currentReturned=await c.env.DB.prepare('SELECT ri.order_item_id AS id,COALESCE(SUM(ri.quantity),0) AS quantity FROM refund_items ri JOIN refunds r ON r.id=ri.refund_id WHERE r.order_id=? AND r.organization_id=? GROUP BY ri.order_item_id').bind(order.id,p.organizationId).all();
- const returned=new Map(currentReturned.results.map(row=>[String(row.id),Number(row.quantity)]));
- const inserts:{item:Record<string,unknown>;quantity:number;restock:boolean;amountMinor:number}[]=[];
+ const returned=new Map((order.items as Record<string,unknown>[]).map(item=>[String(item.id),Number(item.returnedQuantity??0)]));
+ let totalMinor=0,taxRefundMinor=0;
+ const allocations:{item:Record<string,unknown>;quantity:number;before:number;restock:boolean;amountMinor:number;taxMinor:number}[]=[];
  for(const requested of body.items){
   const line=itemMap.get(requested.orderItemId);
   if(!line)fail('NOT_FOUND','Order item not found.',404);
-  const sold=Number(line.quantity),already=returned.get(requested.orderItemId)??0;
-  if(already+requested.quantity>sold)fail('REFUND_QUANTITY_EXCEEDED','Refund exceeds the purchased quantity.',409);
-  const amount=Math.round(Number(line.totalMinor)*(already+requested.quantity)/sold)-Math.round(Number(line.totalMinor)*already/sold);
-  totalMinor+=amount;
-  if(!Number.isSafeInteger(totalMinor))fail('AMOUNT_OVERFLOW','Refund exceeds currency precision.',422);
-  inserts.push({item:line,quantity:requested.quantity,restock:requested.restock,amountMinor:amount});
+  const sold=Number(line.quantity),before=returned.get(requested.orderItemId)??0;
+  if(before+requested.quantity>sold)fail('REFUND_QUANTITY_EXCEEDED','Refund exceeds the purchased quantity.',409);
+  let allocation:{amountMinor:number;taxMinor:number};
+  try{
+   allocation=allocateRefundLine({quantity:sold,totalMinor:Number(line.totalMinor),taxMinor:Number(line.taxMinor)},before,requested.quantity);
+  }catch{fail('INVALID_REFUND','Refund arithmetic exceeds supported precision.',422);}
+  totalMinor+=allocation!.amountMinor;taxRefundMinor+=allocation!.taxMinor;
+  if(!Number.isSafeInteger(totalMinor)||!Number.isSafeInteger(taxRefundMinor))
+   fail('AMOUNT_OVERFLOW','Refund exceeds supported currency precision.',422);
+  allocations.push({item:line,quantity:requested.quantity,before,restock:requested.restock,...allocation!});
  }
- stmts.push(c.env.DB.prepare('INSERT INTO refunds(id,organization_id,order_id,actor_id,amount_minor,reason,method,created_at) VALUES(?,?,?,?,?,?,?,?)')
- .bind(refundId,p.organizationId,order.id,p.userId,totalMinor,body.reason,body.method,timestamp));
- for(const entry of inserts){
-  stmts.push(c.env.DB.prepare('INSERT INTO refund_items(id,refund_id,order_item_id,quantity,amount_minor,restock) VALUES(?,?,?,?,?,?)')
-  .bind(apiId(),refundId,entry.item.id,entry.quantity,entry.amountMinor,entry.restock?1:0));
-  if(entry.restock&&entry.item.variantId)stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,created_at) VALUES(?,?,?,?,?,?,?,?)')
-   .bind(apiId(),p.organizationId,order.storeId,entry.item.variantId,entry.quantity,'return',refundId,timestamp));
+ const response=asData({id:refundId,orderId:order.id,amountMinor:totalMinor,
+  taxMinor:taxRefundMinor,method:body.method,refundVerification:'cashier_attested',
+  cashSessionId:body.method==='cash'?body.registerSessionId:null,createdAt:timestamp});
+ stmts.push(c.env.DB.prepare(
+  'INSERT INTO refunds(id,organization_id,order_id,actor_id,amount_minor,reason,method,cash_session_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)'
+ ).bind(refundId,p.organizationId,order.id,p.userId,totalMinor,body.reason,body.method,
+  body.method==='cash'?body.registerSessionId!:null,timestamp));
+ for(const entry of allocations){
+  stmts.push(c.env.DB.prepare(
+   'INSERT INTO refund_items(id,refund_id,order_item_id,quantity,amount_minor,tax_minor,restock,returned_before) VALUES(?,?,?,?,?,?,?,?)'
+  ).bind(apiId(),refundId,entry.item.id,entry.quantity,entry.amountMinor,entry.taxMinor,
+   entry.restock?1:0,entry.before));
+  if(entry.restock&&entry.item.variantId)stmts.push(c.env.DB.prepare(
+   'INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,created_at) VALUES(?,?,?,?,?,?,?,?)'
+  ).bind(apiId(),p.organizationId,order.storeId,entry.item.variantId,entry.quantity,'return',refundId,timestamp));
  }
- stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
- .bind(apiId(),p.organizationId,p.userId,'sale.refunded',order.id,JSON.stringify({refundId,amountMinor:totalMinor}),timestamp));
- try{await c.env.DB.batch(stmts);}catch(err){sqlError(err);}
- return c.json(asData({id:refundId,orderId:order.id,amountMinor:totalMinor,method:body.method,refundVerification:'cashier_attested',createdAt:timestamp}),201);
+ stmts.push(c.env.DB.prepare(`UPDATE orders
+  SET status=CASE WHEN EXISTS(
+   SELECT 1 FROM order_items oi LEFT JOIN returned_quantities rq ON rq.order_item_id=oi.id
+   WHERE oi.order_id=? AND COALESCE(rq.quantity,0)<oi.quantity
+  ) THEN 'partially_returned' ELSE 'returned' END
+  WHERE id=? AND organization_id=? AND status IN ('completed','partially_returned')`)
+  .bind(order.id,order.id,p.organizationId));
+ stmts.push(c.env.DB.prepare(
+  'INSERT INTO refund_request_keys(organization_id,key,order_id,request_hash,refund_id,response_json,created_at) VALUES(?,?,?,?,?,?,?)'
+ ).bind(p.organizationId,body.idempotencyKey,order.id,hash,refundId,JSON.stringify(response),timestamp));
+ stmts.push(c.env.DB.prepare(
+  'INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)'
+ ).bind(apiId(),p.organizationId,p.userId,'sale.refunded',order.id,
+  JSON.stringify({refundId,amountMinor:totalMinor,taxMinor:taxRefundMinor,verification:'cashier_attested'}),timestamp));
+ try{await c.env.DB.batch(stmts);}catch(err){
+  const competing=await loadPrior();
+  if(competing){
+   if(competing.hash===hash)return c.json(JSON.parse(competing.response));
+   fail('DUPLICATE_IDEMPOTENCY_CONFLICT','Refund reference was used for another request.',409);
+  }
+  sqlError(err);
+ }
+ return c.json(response,201);
 });
 sales.get('/reports/summary',async c=>{
  const p=requirePermission(c,'reports:read'),storeId=c.req.query('storeId')??'';
