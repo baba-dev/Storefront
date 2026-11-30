@@ -14,7 +14,7 @@ export type RemoteOrderLine = {
 export type RemoteOrder = {
  id:number;status:string;currency:string;total:string;
  line_items?:RemoteOrderLine[];refunds?:Array<{id:number;line_items?:Array<{id:number;quantity:number}>}>;
- date_modified_gmt?:string;
+ date_created_gmt?:string;date_modified_gmt?:string;
 };
 export function integerId(id:unknown):id is number {
  return typeof id==='number' && Number.isSafeInteger(id)&&id>0;
