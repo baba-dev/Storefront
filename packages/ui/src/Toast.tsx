@@ -1,0 +1,38 @@
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { X } from 'lucide-react';
+import { cn } from './cn';
+
+export type ToastTone = 'neutral' | 'danger';
+type ToastItem = { id: number; message: string; tone: ToastTone };
+type ToastApi = { show: (message: string, tone?: ToastTone) => void };
+const ToastContext = createContext<ToastApi | null>(null);
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [items, setItems] = useState<ToastItem[]>([]);
+  const next = useRef(1);
+  const dismiss = useCallback((id: number) => setItems((cur) => cur.filter((t) => t.id !== id)), []);
+  const show = useCallback((message: string, tone: ToastTone = 'neutral') => {
+    const id = next.current++;
+    setItems((cur) => [...cur.slice(-3), { id, message, tone }]);
+    window.setTimeout(() => dismiss(id), tone === 'danger' ? 9000 : 5000);
+  }, [dismiss]);
+  const api = useMemo(() => ({ show }), [show]);
+  return (
+    <ToastContext.Provider value={api}>
+      {children}
+      <div className="sf-toasts sf-no-print">
+        {items.map((t) => (
+          <div key={t.id} className={cn('sf-toast', t.tone === 'danger' && 'sf-toast-danger')} role={t.tone === 'danger' ? 'alert' : 'status'}>
+            <span style={{ flex: 1 }}>{t.message}</span>
+            <button type="button" aria-label="Dismiss notification" onClick={() => dismiss(t.id)}><X size={16} /></button>
+          </div>
+        ))}
+      </div>
+    </ToastContext.Provider>
+  );
+}
+export function useToast(): ToastApi {
+  const ctx = useContext(ToastContext);
+  if (!ctx) throw new Error('useToast must be used inside ToastProvider');
+  return ctx;
+}

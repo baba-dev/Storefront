@@ -98,11 +98,13 @@ catalog.patch('/products/:id',async c=>{
 });
 catalog.get('/variants',async c=>{
  const p=requirePermission(c,'catalog:read'),search=(c.req.query('sku')??c.req.query('barcode')??'').slice(0,80);
- const productId=c.req.query('productId')??'';
+ const productId=c.req.query('productId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
  const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.currency,v.track_stock AS trackStock
  FROM variants v WHERE v.organization_id=? AND (?='' OR v.product_id=?)
- AND (?='' OR v.sku=? OR v.barcode=?) ORDER BY v.name LIMIT 100`).bind(p.organizationId,productId,productId,search,search,search).all();
- return c.json(asData(rows.results));
+ AND (?='' OR v.sku=? OR v.barcode=?) AND v.id>? ORDER BY v.id LIMIT ?`)
+ .bind(p.organizationId,productId,productId,search,search,search,cursor,limit+1).all();
+ const data=rows.results as Record<string,unknown>[];
+ return c.json({data:data.slice(0,limit),page:{cursor:data.length>limit?String(data[limit-1]?.id):null}});
 });
 catalog.post('/variants',async c=>{
  const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),variantInput);

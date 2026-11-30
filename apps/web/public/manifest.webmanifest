@@ -1,10 +1,23 @@
 {
   "name": "Storefront Point of Sale",
   "short_name": "Storefront",
-  "description": "A beautifully simple retail operating system",
-  "start_url": "/",
+  "description": "A beautifully simple retail point of sale",
+  "id": "/",
+  "start_url": "/pos",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#f8f9f6",
-  "theme_color": "#f8f9f6",
-  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+  "orientation": "any",
+  "background_color": "#f7f9f6",
+  "theme_color": "#f7f9f6",
+  "categories": ["business", "finance", "shopping"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Point of sale", "url": "/pos", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Sales & orders", "url": "/orders", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+  ]
 }

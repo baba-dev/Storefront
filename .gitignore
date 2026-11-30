@@ -12,3 +12,7 @@ coverage/
 .DS_Store
 *.tsbuildinfo
 .pnpm-store/
+node_modules
+dist
+test-results
+playwright-report

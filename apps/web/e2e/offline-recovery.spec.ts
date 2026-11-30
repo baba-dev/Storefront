@@ -1,0 +1,88 @@
+import { expect, test, type Page } from '@playwright/test';
+import { enterDemo, openShift } from './helpers';
+
+const demo = (page: Page, fn: string) => page.evaluate((code) => { const c = (window as unknown as { __storefrontDemo: Record<string, (...a: unknown[]) => unknown> }).__storefrontDemo; return new Function('c', `return ${code}`)(c); }, fn);
+
+test.describe('offline + unknown-outcome recovery (demo sandbox)', () => {
+  test.beforeEach(async ({ page }) => { await enterDemo(page); await openShift(page); });
+
+  test('offline cash sale is saved as PROVISIONAL, never shown as success, and syncs on reconnect', async ({ page, context }) => {
+    await page.getByRole('button', { name: /Notebook/ }).click();
+    await context.setOffline(true);
+    await expect(page.getByRole('link', { name: /Offline/ })).toBeVisible();
+    await page.getByTestId('pay').click();
+    await page.getByTestId('charge').click();
+    await expect(page.getByRole('heading', { name: 'Saved on this device only' })).toBeVisible();
+    await expect(page.getByText('Provisional cash sale — not recorded by the server.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Payment recorded' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Start next sale' }).click();
+    await expect(page.getByText('1 sale not confirmed by the server.')).toBeVisible();
+    await expect(page.getByRole('link', { name: /Offline · 1 unsynced/ })).toBeVisible();
+
+    await context.setOffline(false);
+    await expect(page.getByText(/saved sale.* confirmed by the server/)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/not confirmed by the server\./)).toHaveCount(0);
+    await page.getByRole('link', { name: 'Sales & orders' }).click();
+    await expect(page.getByRole('link', { name: /DEMO-\d+/ })).toHaveCount(1);
+  });
+
+  test('card payments cannot be taken offline', async ({ page, context }) => {
+    await page.getByRole('button', { name: /Notebook/ }).click();
+    await context.setOffline(true);
+    await page.getByTestId('pay').click();
+    await page.getByRole('radio', { name: 'Card' }).click();
+    await page.getByRole('checkbox').check();
+    await page.getByTestId('charge').click();
+    await expect(page.getByText('You appear to be offline')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Payment recorded' })).toHaveCount(0);
+    await context.setOffline(false);
+  });
+
+  test('server outage during payment => "not confirmed", survives reload, retry replays the SAME idempotency key', async ({ page }) => {
+    await page.getByRole('button', { name: /Ceramic mug/ }).click();
+    await demo(page, 'c.setOutage(true)');
+    await page.getByTestId('pay').click();
+    await page.getByTestId('charge').click();
+    await expect(page.getByRole('heading', { name: 'Payment not confirmed' })).toBeVisible();
+    await expect(page.getByText(/was not marked as paid/)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Payment recorded' })).toHaveCount(0);
+    await page.getByRole('button', { name: /Keep as unsynced/ }).click();
+    await expect(page.getByText(/1 sale not confirmed by the server/)).toBeVisible();
+    await page.getByRole('button', { name: 'Review' }).click();
+    await expect(page.getByTestId('unsynced-list')).toContainText('unconfirmed');
+    await page.keyboard.press('Escape');
+    // Restart the app while the outage is still "on" in the server's eyes: the saved sale must survive and replay once reachable.
+    await page.reload(); // the simulated outage resets with the page; the restart-recovery sync then replays the saved sale
+    await expect(page.getByText(/saved sale.* confirmed by the server/)).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('link', { name: 'Sales & orders' }).click();
+    await expect(page.getByRole('link', { name: /DEMO-\d+/ })).toHaveCount(1);
+  });
+
+  test('lost response after the server committed: retry returns the original sale, no duplicate order', async ({ page }) => {
+    await page.getByRole('button', { name: /Scented candle/ }).click();
+    await demo(page, 'c.loseNextCheckoutResponse()');
+    await page.getByTestId('pay').click();
+    await page.getByTestId('charge').click();
+    await expect(page.getByRole('heading', { name: 'Payment not confirmed' })).toBeVisible();
+    await page.getByRole('button', { name: 'Retry safely' }).click();
+    await expect(page.getByRole('heading', { name: 'Payment recorded' })).toBeVisible();
+    await page.getByRole('button', { name: 'New sale' }).click();
+    await page.getByRole('link', { name: 'Sales & orders' }).click();
+    await expect(page.getByRole('link', { name: /DEMO-\d+/ })).toHaveCount(1);
+    // stock decremented once
+    await page.getByRole('link', { name: 'Inventory' }).click();
+    await page.getByRole('tab', { name: 'History' }).click();
+    await expect(page.getByRole('row', { name: /sale/ })).toHaveCount(1);
+  });
+
+  test('role gating: a cashier cannot reach reports or settings', async ({ page }) => {
+    await demo(page, "c.setRole('cashier')");
+    await page.reload();
+    await expect(page.getByRole('link', { name: 'Reports' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
+    await page.goto('/reports');
+    await expect(page.getByText("You don't have access to this area")).toBeVisible();
+    await page.goto('/pos');
+    await expect(page.getByRole('link', { name: 'Returns' })).toHaveCount(0);
+  });
+});

@@ -47,7 +47,7 @@ export type SaleReceipt={
  paymentVerification:'cashier_attested';createdAt:UnixSeconds;
 };
 export type SaleOrderSummary={
- id:string;storeId:string;registerSessionId:string|null;
+ id:string;storeId:string;registerSessionId:string|null;customerId?:string|null;
  status:string;currency:string;subtotalMinor:MoneyMinor;
  discountMinor:MoneyMinor;taxMinor:MoneyMinor;totalMinor:MoneyMinor;createdAt:UnixSeconds;
 };

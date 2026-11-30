@@ -6,7 +6,11 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "e2e:screenshots": "SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts",
+    "preview": "vite preview --port 4173 --strictPort"
   },
   "dependencies": {
     "react": "^19.2.0",
@@ -16,7 +20,9 @@
     "@storefront/contracts": "workspace:*",
     "@tanstack/react-query": "^5.90.0",
     "zustand": "^5.0.8",
-    "dexie": "^4.2.0"
+    "dexie": "^4.2.0",
+    "@storefront/ui": "workspace:*",
+    "react-router": "^7.9.0"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",
@@ -25,6 +31,14 @@
     "@tailwindcss/vite": "^4.1.12",
     "tailwindcss": "^4.1.12",
     "vite": "^7.1.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4",
+    "jsdom": "^26.1.0",
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.1",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@playwright/test": "^1.56.0",
+    "fake-indexeddb": "^6.2.2",
+    "@axe-core/playwright": "^4.10.2"
   }
 }

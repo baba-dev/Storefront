@@ -93,6 +93,11 @@ sales.post('/checkout',async c=>{
   return c.json(JSON.parse(prior.response));
  }
  const session=await activeSession(c,body.registerSessionId);
+ if(body.customerId){
+  const customer=await c.env.DB.prepare('SELECT id FROM customers WHERE id=? AND organization_id=?')
+   .bind(body.customerId,p.organizationId).first();
+  if(!customer)fail('CUSTOMER_NOT_FOUND','Customer is not part of this business.',404);
+ }
  const variantIds=body.lines.map(line=>line.variantId),placeholders=variantIds.map(()=>'?').join(',');
  const fetched=await c.env.DB.prepare(`SELECT v.id,v.name,v.sku,v.price_minor AS priceMinor,v.tax_rate_bps AS taxRateBps,
  v.currency,v.track_stock AS trackStock,COALESCE(sb.quantity,0) AS available
@@ -115,8 +120,8 @@ sales.post('/checkout',async c=>{
  const response=asData({id:orderId,status:'completed',currency:quote!.currency,...quote!.totals,changeMinor:change,storeId:session.storeId,
   paymentMethod:body.tender.method,paymentVerification:'cashier_attested',createdAt:timestamp});
  const statements:D1PreparedStatement[]=[
-  c.env.DB.prepare(`INSERT INTO orders(id,organization_id,store_id,register_session_id,cashier_id,status,currency,subtotal_minor,discount_minor,tax_minor,total_minor,created_at)
-  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).bind(orderId,p.organizationId,session.storeId,session.id,p.userId,'completed',quote!.currency,quote!.totals.subtotalMinor,quote!.totals.discountMinor,quote!.totals.taxMinor,amount,timestamp)
+  c.env.DB.prepare(`INSERT INTO orders(id,organization_id,store_id,register_session_id,cashier_id,customer_id,status,currency,subtotal_minor,discount_minor,tax_minor,total_minor,created_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(orderId,p.organizationId,session.storeId,session.id,p.userId,body.customerId??null,'completed',quote!.currency,quote!.totals.subtotalMinor,quote!.totals.discountMinor,quote!.totals.taxMinor,amount,timestamp)
  ];
  for(const line of quote!.lines){
   statements.push(c.env.DB.prepare(`INSERT INTO order_items(id,order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,discount_minor,tax_minor,total_minor) VALUES(?,?,?,?,?,?,?,?,?,?)`)
@@ -151,7 +156,7 @@ sales.get('/orders',async c=>{
   const belongs=await c.env.DB.prepare('SELECT 1 FROM stores WHERE id=? AND organization_id=?').bind(storeId,p.organizationId).first();
   if(!belongs)fail('NOT_FOUND','Store not found.',404);
  }
- const rows=await c.env.DB.prepare(`SELECT id,store_id AS storeId,register_session_id AS registerSessionId,status,currency,
+ const rows=await c.env.DB.prepare(`SELECT id,store_id AS storeId,register_session_id AS registerSessionId,customer_id AS customerId,status,currency,
  subtotal_minor AS subtotalMinor,discount_minor AS discountMinor,tax_minor AS taxMinor,total_minor AS totalMinor,created_at AS createdAt
  FROM orders WHERE organization_id=? AND id>? AND (?='' OR store_id=?) AND (?=0 OR cashier_id=?) ORDER BY id LIMIT ?`)
  .bind(p.organizationId,cursor,storeId,storeId,p.role==='cashier'?1:0,p.userId,limit+1).all();
@@ -160,9 +165,9 @@ sales.get('/orders',async c=>{
 });
 async function loadOrder(c:ApiContext,orderId:string){
  const p=principal(c);
- const order=await c.env.DB.prepare(`SELECT id,store_id AS storeId,register_session_id AS registerSessionId,cashier_id AS cashierId,
+ const order=await c.env.DB.prepare(`SELECT id,store_id AS storeId,register_session_id AS registerSessionId,cashier_id AS cashierId,customer_id AS customerId,
  status,currency,subtotal_minor AS subtotalMinor,discount_minor AS discountMinor,tax_minor AS taxMinor,
- total_minor AS totalMinor,created_at AS createdAt FROM orders WHERE id=? AND organization_id=?`).bind(orderId,p.organizationId).first<{id:string;storeId:string;registerSessionId:string|null;cashierId:string;status:string;currency:string;subtotalMinor:number;discountMinor:number;taxMinor:number;totalMinor:number;createdAt:number}>();
+ total_minor AS totalMinor,created_at AS createdAt FROM orders WHERE id=? AND organization_id=?`).bind(orderId,p.organizationId).first<{id:string;storeId:string;registerSessionId:string|null;cashierId:string;customerId:string|null;status:string;currency:string;subtotalMinor:number;discountMinor:number;taxMinor:number;totalMinor:number;createdAt:number}>();
  if(!order)fail('NOT_FOUND','Order not found.',404);
  const items=await c.env.DB.prepare(`SELECT id,variant_id AS variantId,name_snapshot AS name,
  sku_snapshot AS sku,quantity,unit_price_minor AS unitPriceMinor,discount_minor AS discountMinor,

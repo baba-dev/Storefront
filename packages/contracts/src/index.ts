@@ -18,6 +18,7 @@ export const checkoutLineSchema = z.object({
 export const checkoutRequestSchema = z.object({
   registerSessionId: idSchema,
   idempotencyKey: idSchema,
+  customerId: idSchema.optional(),
   lines: z.array(checkoutLineSchema).min(1).max(200),
   tender: z.object({
     method: z.enum(['cash','external_card','manual_upi']),

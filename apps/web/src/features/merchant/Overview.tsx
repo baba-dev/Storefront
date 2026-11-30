@@ -1,0 +1,81 @@
+import { Link } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { Package, Receipt, ScanBarcode, ShoppingBag, TrendingUp, Undo2 } from 'lucide-react';
+import { Banner, DataGrid, EmptyState, Panel, Stat, StatusBadge } from '@storefront/ui';
+import { Navigate } from 'react-router';
+import { useSession } from '../../state/session';
+import { useMoney } from '../../components/useMoney';
+import { PageHead } from '../../components/PageHead';
+import { ErrorPanel, QueryBoundary } from '../../components/QueryBoundary';
+import { addDays, formatDateTime, isoDay } from '../../lib/format';
+import type { Order } from '../../api';
+import { statusTone } from './Orders';
+import { canAccess } from '../../state/permissions';
+
+export function Overview() {
+  const { api, me, workspace, can } = useSession();
+  const { fmt } = useMoney();
+  const storeId = workspace.storeId;
+  const today = isoDay(new Date());
+  const weekStart = isoDay(addDays(new Date(), -6));
+  const summary = useQuery({ queryKey: ['report', 'summary', storeId, weekStart, today], enabled: !!storeId && can('reports:read'), queryFn: () => api.reportSummary({ storeId: storeId!, from: weekStart, to: today }) });
+  const todayQ = useQuery({ queryKey: ['report', 'summary', storeId, today, today], enabled: !!storeId && can('reports:read'), queryFn: () => api.reportSummary({ storeId: storeId!, from: today, to: today }) });
+  const orders = useQuery({ queryKey: ['orders', storeId, weekStart, today], enabled: !!storeId && can('sales:read'), queryFn: () => api.listOrders({ storeId: storeId!, from: weekStart, to: today }) });
+  const products = useQuery({ queryKey: ['products', 'all'], enabled: can('catalog:read'), queryFn: () => api.listAllProducts() });
+  const inventory = useQuery({ queryKey: ['inventory-full', storeId], enabled: !!storeId && can('inventory:read'), queryFn: () => api.listInventory(storeId!) });
+
+  if (me && !canAccess(me.role, 'overview')) return <Navigate to={canAccess(me.role, 'pos') ? '/pos' : '/inventory'} replace />;
+  if (!storeId) return <div className="page"><EmptyState icon={Package} title="Create your first store">Add a store to see sales and stock.</EmptyState></div>;
+
+  const names = new Map((products.data ?? []).flatMap((p) => p.variants.map((v) => [v.id, p.variants.length > 1 ? `${p.name} — ${v.name}` : p.name] as const)));
+  const low = (inventory.data ?? []).filter((i) => i.onHand <= (i.lowStockThreshold ?? 5)).sort((a, b) => a.onHand - b.onHand).slice(0, 6);
+  const days = Array.from({ length: 7 }, (_, i) => isoDay(addDays(new Date(), i - 6)));
+  const byDay = new Map((summary.data?.byDay ?? []).map((d) => [d.date, d.amountMinor]));
+  const max = Math.max(1, ...days.map((d) => byDay.get(d) ?? 0));
+  const store = me?.stores.find((s) => s.id === storeId);
+
+  return (
+    <div className="page">
+      <PageHead eyebrow={store?.name} title={`Good to see you${me ? `, ${me.user.name.split(' ')[0]}` : ''}`} subtitle="Live figures for this store, straight from the server."
+        actions={<><Link className="sf-btn sf-btn-secondary" to="/products"><Package size={18} aria-hidden />Add product</Link><Link className="sf-btn sf-btn-primary" to="/pos"><ScanBarcode size={18} aria-hidden />Open register</Link></>} />
+      <div className="grid-stats">
+        <Stat icon={TrendingUp} label="Sales today" value={todayQ.data ? fmt(todayQ.data.grossSalesMinor) : todayQ.isError ? '—' : '…'} note={todayQ.data ? `${todayQ.data.orderCount} order${todayQ.data.orderCount === 1 ? '' : 's'}` : undefined} />
+        <Stat icon={ShoppingBag} label="Orders (7 days)" value={summary.data ? String(summary.data.orderCount) : summary.isError ? '—' : '…'} />
+        <Stat icon={Receipt} label="Average order" value={summary.data ? fmt(summary.data.averageOrderMinor) : summary.isError ? '—' : '…'} note="Last 7 days" />
+        <Stat icon={Undo2} label="Refunds (7 days)" value={summary.data ? fmt(summary.data.refundsMinor) : summary.isError ? '—' : '…'} />
+      </div>
+      {summary.isError ? <ErrorPanel error={summary.error} onRetry={() => void summary.refetch()} /> : null}
+      <div className="grid-2">
+        <Panel title="Sales, last 7 days" description="Gross sales per day">
+          {summary.isPending ? <div className="sf-skeleton" style={{ height: 200 }} /> : !summary.data?.byDay?.length ? (
+            <Banner tone="info" title="Daily breakdown unavailable">The current commerce API returns verified period totals but not a daily revenue series. Showing zero-value bars would be misleading.</Banner>
+          ) : (
+            <>
+              <div className="bars" role="img" aria-label={`Bar chart of daily sales. ${days.map((d) => `${d}: ${fmt(byDay.get(d) ?? 0)}`).join('; ')}`}>
+                {days.map((d) => <div key={d} className="bar"><span className="mono" style={{ fontSize: 10 }}>{byDay.get(d) ? fmt(byDay.get(d)!) : ''}</span><div className="bar-fill" style={{ height: `${Math.max(2, ((byDay.get(d) ?? 0) / max) * 150)}px` }} /><span>{new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short' })}</span></div>)}
+              </div>
+            </>
+          )}
+        </Panel>
+        <Panel title="Low stock" description="At or below reorder level" actions={<Link className="link" to="/inventory">View all</Link>}>
+          {inventory.isPending ? <div className="sf-skeleton" style={{ height: 120 }} /> : inventory.isError ? <ErrorPanel error={inventory.error} /> : low.length === 0 ? <p className="muted">Everything is well stocked.</p> : (
+            <ul className="list">{low.map((i) => <li key={i.variantId}><span>{names.get(i.variantId) ?? 'Item'}</span><StatusBadge tone={i.onHand <= 0 ? 'danger' : 'warn'}>{i.onHand <= 0 ? 'Out' : `${i.onHand} left`}</StatusBadge></li>)}</ul>
+          )}
+        </Panel>
+      </div>
+      <Panel title="Recent activity" description="Latest orders in this store" flush actions={<Link className="link" to="/orders">All orders</Link>}>
+        <QueryBoundary query={orders}>{(rows) => (
+          <DataGrid<Order> caption="Recent orders" rows={[...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6)} rowKey={(o) => o.id} emptyTitle="No sales yet" emptyBody="Orders appear here as soon as the server records them."
+            columns={[
+              { key: 'n', header: 'Order', render: (o) => <Link className="link" to={`/orders/${o.id}`}>{o.number}</Link> },
+              { key: 'w', header: 'When', render: (o) => formatDateTime(o.createdAt) },
+              { key: 'c', header: 'Customer', render: (o) => o.customerName ?? <span className="muted">Walk-in</span> },
+              { key: 's', header: 'Status', render: (o) => <StatusBadge tone={statusTone(o.status)}>{o.status.replace('_', ' ')}</StatusBadge> },
+              { key: 't', header: 'Total', align: 'right', render: (o) => fmt(o.totalMinor) },
+            ]} />
+        )}</QueryBoundary>
+      </Panel>
+      {!can('reports:read') ? <Banner tone="info">Some figures are hidden for your role.</Banner> : null}
+    </div>
+  );
+}

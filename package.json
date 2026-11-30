@@ -12,7 +12,7 @@
     "dev:web": "pnpm --filter @storefront/web dev",
     "build": "pnpm --filter @storefront/domain build && pnpm --filter @storefront/contracts build && pnpm --filter @storefront/db build && pnpm --filter @storefront/web build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @storefront/domain test",
+    "test": "pnpm --filter @storefront/domain test && pnpm --filter @storefront/ui test && pnpm --filter @storefront/web test",
     "db:local": "pnpm --filter @storefront/api exec wrangler d1 migrations apply storefront-dev --local",
     "db:remote": "pnpm --filter @storefront/api exec wrangler d1 migrations apply storefront-dev --remote",
     "deploy": "pnpm build && pnpm --filter @storefront/api deploy"
