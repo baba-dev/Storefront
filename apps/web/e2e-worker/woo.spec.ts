@@ -130,6 +130,16 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
   expect(finalStock.data.find(x=>x.variantId===byVariation.get(402))?.quantity).toBe(5);
   const finalRemote=await mockControl(request,owner,'state');
   expect(finalRemote.stocks).toMatchObject({'401':6,'402':5});
+  // Cancellation notifications and periodic reconciliation must never replay a restock.
+  expect((await webhook(request,conn.id,conn.webhookSecret,'order.updated',501,
+   'delivery-504')).status()).toBe(202);
+  await work(request,owner,6);
+  const repeatRemote=await mockControl(request,owner,'state');
+  expect(repeatRemote.stocks).toMatchObject({'401':6,'402':5});
+  const repeatLocal=await get<{data:Array<{variantId:string;quantity:number}>}>(
+   request,'/inventory?storeId='+owner.storeId);
+  expect(repeatLocal.data.find(x=>x.variantId===byVariation.get(401))?.quantity).toBe(6);
+  expect(repeatLocal.data.find(x=>x.variantId===byVariation.get(402))?.quantity).toBe(5);
   expect((await get<{data:Array<{externalOrderId:string}>}>(request,
    '/integrations/woocommerce/orders')).data.filter(o=>o.externalOrderId==='501')).toHaveLength(1);
  });
