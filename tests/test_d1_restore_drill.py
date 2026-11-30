@@ -3,6 +3,7 @@ All data and database files are created locally and disposed of.
 """
 import importlib.util
 import pathlib
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -37,7 +38,9 @@ class RestoreDrillTests(unittest.TestCase):
         self.assertEqual(result["export_sha256"],sha256(self.sql.read_bytes()).hexdigest())
 
     def test_missing_tables_fail_closed(self):
-        damaged=self.sql.read_text().replace("CREATE TABLE audit_log", "CREATE TABLE missing_audit_log")
+        original=self.sql.read_text()
+        damaged=re.sub(r'CREATE TABLE "?audit_log"?', 'CREATE TABLE missing_audit_log', original)
+        self.assertNotEqual(original,damaged)
         self.sql.write_text(damaged)
         with self.assertRaisesRegex(ValueError, "Missing core tables"):
             module.run(self.sql)
