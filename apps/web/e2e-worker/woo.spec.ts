@@ -191,4 +191,50 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
    'product.updated',301,'new-connection')).status()).toBe(202);
  });
 
+ test('historical Woo paid orders stay visible but never double-deduct first-activation stock',async({request})=>{
+  const owner=await registerMerchant(request,'Woo Historical Baseline');
+  await mockControl(request,owner,'reset');
+  const conn=await post<{data:{id:string;webhookSecret:string}}>(request,
+   '/integrations/woocommerce/connect',{
+    url:'https://shop.example.com',consumerKey:'ck_test_1234567890',
+    consumerSecret:'cs_test_1234567890',fulfillmentStoreId:owner.storeId
+   },owner,201);
+  await post(request,'/integrations/woocommerce/sync',{page:1},owner,202);
+  await work(request,owner);
+  const links=await get<{data:Array<{id:string;remoteVariationId:number}>}>(
+   request,'/integrations/woocommerce/mappings');
+  const blue=links.data.find(x=>x.remoteVariationId===401);
+  expect(blue).toBeTruthy();
+  const mapping=await post<{data:{localVariantId:string}}>(request,
+   '/integrations/woocommerce/mappings/'+blue!.id+'/approve',{},owner,200);
+  await post(request,'/inventory/adjustments',{
+   storeId:owner.storeId,variantId:mapping.data.localVariantId,delta:5,
+   reason:'Already reconciled Woo stock baseline'
+  },owner,201);
+  await post(request,'/integrations/woocommerce/resume',{},owner,200);
+  await work(request,owner);
+  const historical={
+   id:777,status:'completed',currency:'INR',total:'118.00',
+   date_created_gmt:'2020-01-02T00:00:00',
+   line_items:[{id:1777,product_id:301,variation_id:401,quantity:1}],refunds:[]
+  };
+  await mockControl(request,owner,'order',historical);
+  const delivered=await webhook(request,conn.data.id,conn.data.webhookSecret,
+   'order.created',777,'historical-777');
+  expect(delivered.status()).toBe(202);
+  await work(request,owner,5);
+  const orders=await get<{data:Array<{externalOrderId:string;stockState:string}>}>(
+   request,'/integrations/woocommerce/orders');
+  expect(orders.data.find(o=>o.externalOrderId==='777')?.stockState).toBe('not_mapped');
+  const conflicts=await get<{data:Array<{code:string;remoteOrderId:string}>}>(
+   request,'/integrations/woocommerce/conflicts');
+  expect(conflicts.data.some(x=>x.remoteOrderId==='777'&&x.code==='HISTORICAL_ORDER_STOCK_BASELINE')).toBe(true);
+  const balance=await get<{data:Array<{variantId:string;quantity:number}>}>(
+   request,'/inventory?storeId='+owner.storeId);
+  expect(balance.data.find(x=>x.variantId===mapping.data.localVariantId)?.quantity).toBe(5);
+  const effects=await get<{data:Array<{appliedQuantity:number}>}>(
+   request,'/integrations/woocommerce/orders/777');
+  expect(effects.data).toHaveLength(0);
+ });
+
 });
