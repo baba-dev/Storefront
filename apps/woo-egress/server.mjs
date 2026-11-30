@@ -10,7 +10,16 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import crypto from 'node:crypto';
 const limit=1024*1024; // max Woo response byte size
-const u8=new TextEncoder();
+// DNS-pinned TLS must not connect to globally formatted but non-public IPv6
+// transition, documentation or special-purpose ranges. BlockList compares
+// canonical binary prefixes, including compressed IPv6 representations.
+const deniedIPv6=new net.BlockList();
+for(const [subnet,bits] of [
+ ['2001::',23],       // special-purpose 2001:0000–2001:01ff
+ ['2001:db8::',32],   // RFC 3849 documentation
+ ['2002::',16],       // 6to4 transition can encode private IPv4
+ ['3fff::',20]        // RFC 9637 documentation
+])deniedIPv6.addSubnet(subnet,bits,'ipv6');
 export function publicAddress(ip){
  const family=net.isIP(ip);
  if(family===4){
@@ -25,7 +34,8 @@ export function publicAddress(ip){
  }
  if(family===6){
   const lower=ip.toLowerCase();
-  if(lower.startsWith('::ffff:')||lower.includes('.'))return false;
+  if(lower.startsWith('::ffff:')||lower.includes('.')||lower.includes('%')||
+   deniedIPv6.check(lower,'ipv6'))return false;
   // Allow only publicly routed global unicast; exclude documentation and special allocations.
   if(!/^[23][0-9a-f]{0,3}:/.test(lower))return false;
   if(lower.startsWith('2001:db8:')||lower.startsWith('2001:db8::')||
