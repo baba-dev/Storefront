@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          printf 'APP_ENV=development\n' > apps/api/.dev.vars
+          printf 'APP_ENV=development\nSESSION_PEPPER=ci-only-not-a-production-secret-1234567890abcdef\n' > apps/api/.dev.vars
           pnpm --filter @storefront/api exec wrangler dev --local --port 8787 > /tmp/storefront-api-smoke.log 2>&1 &
           worker_pid=$!
           trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
