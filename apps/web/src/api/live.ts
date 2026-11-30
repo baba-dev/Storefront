@@ -393,3 +393,15 @@ export const woo2Api={
   wooPath+'/orders/'+encodeURIComponent(orderId)+'/lines/'+encodeURIComponent(lineId)+'/restock',
   {method:'POST',json:{quantity}})
 };
+
+/** Manager-reviewed offline cash recovery: audit only, never writes order or stock. */
+export type OfflineRecoveryReview={
+ idempotencyKey:string;storeId:string;registerSessionId:string;
+ resolution:'cash_refunded'|'cash_not_taken'|'handled_in_another_order';
+ note:string;orderId?:string;
+};
+export const offlineRecoveryApi={
+ review:(body:OfflineRecoveryReview)=>
+  one<{id:string;resolution:string;alreadyReviewed:boolean}>(
+   '/api/v1/offline-recovery/reviews',{method:'POST',json:body})
+};
