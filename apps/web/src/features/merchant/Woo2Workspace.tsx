@@ -118,7 +118,7 @@ export function Woo2Workspace({status}:{status:WooStatus}){
        {key:'state',header:'Status',render:m=><StatusBadge tone={tone(m.state)}>{m.state}</StatusBadge>},
        {key:'map',header:'Local variant',render:m=>m.state==='approved'?
         <span className="cell-sub">Linked · {variants.find(v=>v.id===m.localVariantId)?.label??m.localVariantId}</span>:
-        <Select aria-label={'Local variant for '+m.remoteName} value={mappingChoices[m.id]??''}
+        <Select aria-label={'Local variant for '+m.remoteName} value={mappingChoices[m.id]??m.localVariantId??''}
          disabled={busy||status.syncState==='active'}
          onChange={e=>setMappingChoices(p=>({...p,[m.id]:e.target.value}))}
          style={{minWidth:150}}>
@@ -128,7 +128,7 @@ export function Woo2Workspace({status}:{status:WooStatus}){
        {key:'action',header:'Review',align:'right',render:m=>m.state==='approved'?null:
         <Button size="sm" disabled={busy||status.syncState==='active'||m.state==='archived'||m.remotePriceMinor===null}
          onClick={()=>perform('Variation mapping approved',()=>woo2Api.approve(m.id,{
-          localVariantId:mappingChoices[m.id]||undefined
+          localVariantId:mappingChoices[m.id]||m.localVariantId||undefined
          }))}>Approve</Button>}
       ]}/>}
    </Panel>

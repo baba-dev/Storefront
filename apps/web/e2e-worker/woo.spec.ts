@@ -5,11 +5,11 @@ async function mockControl(api:APIRequestContext,m:Merchant,kind:string,value:un
  const response=await post<{data:any}>(api,'/integrations/woocommerce/__fixture',{kind,payload:value},m,200);
  return response.data;
 }
-async function work(api:APIRequestContext,m:Merchant,rounds=5){
+async function work(api:APIRequestContext,m:Merchant,rounds=5,allowFailure=false){
  for(let i=0;i<rounds;i++){
   const p=await post<{data:{processed:number;failed:number}}>(api,'/integrations/woocommerce/process',
    {budget:12},m,200);
-  expect(p.data.failed,'Woo process errors on round '+i).toBe(0);
+  if(!allowFailure)expect(p.data.failed,'Woo process errors on round '+i).toBe(0);
  }
 }
 async function webhook(api:APIRequestContext,connectionId:string,secret:string,topic:string,id:number,delivery:string){
@@ -102,7 +102,7 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
   await post(request,'/inventory/adjustments',{
    storeId:owner.storeId,variantId:byVariation.get(401),delta:1,reason:'New receiving'
   },owner,201);
-  await work(request,owner,2);
+  await work(request,owner,2,true);
   const diagnostic=await get<{data:{outbox:Array<{state:string;count:number}>}}>(
    request,'/integrations/woocommerce/diagnostics');
   expect(diagnostic.data.outbox.some(s=>s.state==='retry'&&s.count>0)).toBe(true);

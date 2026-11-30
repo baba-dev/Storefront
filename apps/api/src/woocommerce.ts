@@ -196,14 +196,19 @@ woo.post('/integrations/woocommerce/mappings/:id/approve',async c=>{
  }));
  if(body.fulfillmentStoreId)await ownedStore(c,body.fulfillmentStoreId);
  const row=await c.env.DB.prepare(`SELECT id,remote_product_id AS remoteProductId,remote_variation_id AS remoteVariationId,
- remote_name AS remoteName,sku,remote_price_minor AS priceMinor,state
+ remote_name AS remoteName,sku,remote_price_minor AS priceMinor,state,
+ local_variant_id AS currentVariantId,remote_stock_mode AS stockMode
  FROM woo_mappings WHERE id=? AND connection_id=? AND organization_id=?`)
  .bind(c.req.param('id'),conn.id,p.organizationId).first<{
   id:string;remoteProductId:number;remoteVariationId:number;remoteName:string;sku:string|null;
-  priceMinor:number|null;state:string
+  priceMinor:number|null;state:string;currentVariantId:string|null;stockMode:string
  }>();
  if(!row||row.state==='archived')fail('NOT_FOUND','Mapping not available.',404);
+ if(row.state==='approved')return c.json(asData({id:row.id,state:'approved',
+  localVariantId:row.currentVariantId,created:false}));
  if(row.priceMinor===null)fail('MAPPING_PRICE_INVALID','Resolve remote price before approving.',422);
+ if(row.stockMode==='parent')fail('PARENT_MANAGED_STOCK',
+  'Woo parent-managed stock cannot safely map to variation-specific physical stock. Configure variation-managed stock in Woo first.',409);
  let variant=body.localVariantId,productId:string,created=false;
  const ts=now(),statements:D1PreparedStatement[]=[];
  if(variant){
