@@ -106,7 +106,7 @@ test('offline cash is provisional and recovers into one confirmed real D1 order'
  // online while the service was briefly unreachable. Public health probing
  // must restore reachability and let the scoped replay confirm the order.
  await page.unroute('**/api/v1/checkout');
- await page.getByRole('button',{name:'Close dialog'}).click();
+ // Reload closes the modal; do not wait for a dialog that no longer exists.
  await expect(page.getByText(/Recovered sales history/)).toBeVisible({timeout:35000});
  const orders=await get<{data:Array<{id:string}>}>(page.request,'/orders?storeId='+m.storeId);
  expect(orders.data).toHaveLength(1);
