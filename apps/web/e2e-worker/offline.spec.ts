@@ -22,6 +22,12 @@ test('offline cash recovery is manager-only, idempotent and cannot mutate money 
  const created=await post<{data:{id:string;alreadyReviewed:boolean}}>(
   request,'/offline-recovery/reviews',body,owner,201);
  expect(created.data.alreadyReviewed).toBe(false);
+ // The manager returned/settled this cash and recorded a permanent decision.
+ // Any delayed offline checkout with the SAME UUID must now be rejected in D1,
+ // even if the old browser subsequently reconnects and replays that payload.
+ const late=checkoutPayload(shift,variant,1,key);
+ const rejectedLate=await post<{error:{code:string}}>(request,'/checkout',late,owner,409,key);
+ expect(rejectedLate.error.code).toBe('OFFLINE_PAYMENT_ALREADY_REVIEWED');
  const replay=await post<{data:{id:string;alreadyReviewed:boolean}}>(
   request,'/offline-recovery/reviews',body,owner,200);
  expect(replay.data).toMatchObject({id:created.data.id,alreadyReviewed:true});
