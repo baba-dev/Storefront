@@ -21,7 +21,7 @@ for(const file of modules){
   if(['GET /orders','GET /orders/:id','GET /orders/:id/receipt'].includes(key))continue;
   const end=routes[i+1]?.index??source.length;
   const handler=source.slice(match.index,end);
-  const found=/requirePermission\\(c,'([^']+)'\\)/.exec(handler)?.[1];
+  const found=/requirePermission\(c,'([^']+)'\)/.exec(handler)?.[1];
   if(found!==policy){
    throw new Error('Authorization mismatch on '+key+': manifest='+policy+' handler='+String(found));
   }
