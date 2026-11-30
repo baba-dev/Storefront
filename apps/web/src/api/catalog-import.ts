@@ -29,7 +29,7 @@ export function parseCatalogCsv(csv:string,currency:string):CatalogRow[]{
   const stockCol=column(['stock','initialstock','initial stock']);
   if(nameCol<0||skuCol<0||priceCol<0)throw new Error('CSV requires name, SKU and price columns.');
   if(table.length<1||table.length>50)throw new Error('Import 1–50 products per batch.');
-  const precision=new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits;
+  const precision=new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits ?? 2;
   const factor=10**precision;
   const rows=table.map((r,index)=>{
     const name=(r[nameCol]??'').trim(),sku=(r[skuCol]??'').trim();
