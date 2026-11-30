@@ -47,7 +47,9 @@ export function Overview() {
       {summary.isError ? <ErrorPanel error={summary.error} onRetry={() => void summary.refetch()} /> : null}
       <div className="grid-2">
         <Panel title="Sales, last 7 days" description="Gross sales per day">
-          {summary.isPending ? <div className="sf-skeleton" style={{ height: 200 }} /> : (
+          {summary.isPending ? <div className="sf-skeleton" style={{ height: 200 }} /> : !summary.data?.byDay?.length ? (
+            <Banner tone="info" title="Daily breakdown unavailable">The current commerce API returns verified period totals but not a daily revenue series. Showing zero-value bars would be misleading.</Banner>
+          ) : (
             <>
               <div className="bars" role="img" aria-label={`Bar chart of daily sales. ${days.map((d) => `${d}: ${fmt(byDay.get(d) ?? 0)}`).join('; ')}`}>
                 {days.map((d) => <div key={d} className="bar"><span className="mono" style={{ fontSize: 10 }}>{byDay.get(d) ? fmt(byDay.get(d)!) : ''}</span><div className="bar-fill" style={{ height: `${Math.max(2, ((byDay.get(d) ?? 0) / max) * 150)}px` }} /><span>{new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short' })}</span></div>)}
