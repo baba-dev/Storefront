@@ -33,5 +33,5 @@ response schemas. Everything below goes **beyond** the written contract and need
 ## Update: now supported by the Worker and wired in the UI
 Password reset/verify/resend (`/reset-password`, `/verify-email` pages), `GET /billing/plan` (Settings → Plan), `GET /inventory/transfers` (single-item transfers),
 `POST /register-sessions/:id/cash-movements` (pay-in/out; no idempotency key, so the UI never auto-retries an unknown outcome),
-WooCommerce `sync`, `sync-orders`, `push-stock`, `orders` (+ optional `fulfillmentStoreId` at connect).
-No longer gaps: password recovery, transfers list, cash pay-in/out, subscription view (read-only).
+WooCommerce operations are covered by the Woo 2.0 workspace (PR-F).
+No longer gaps: password recovery, transfers list, cash pay-in/out, subscription view (read-only), WooCommerce orders/push-stock (Woo 2.0).

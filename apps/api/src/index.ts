@@ -8,6 +8,7 @@ import { woo, webhook } from './woocommerce';
 import billing from './billing';
 import media from './media';
 import purchasing from './purchasing';
+import {sweepWoo} from './woo-runner';
 
 const app = new Hono<AppEnv>();
 
@@ -47,4 +48,10 @@ app.onError((error,c)=>{
  return c.json({error:{code:'INTERNAL_ERROR',message:'Unexpected server error.',details:[]}},500);
 });
 app.notFound(c=>c.json({error:{code:'NOT_FOUND',message:'Route not found.',details:[]}},404));
-export default app;
+// Cron is opt-in at deployment; no remote connector runs unless explicitly activated.
+export default {
+ fetch:(request:Request,env:AppEnv['Bindings'],ctx:ExecutionContext)=>app.fetch(request,env,ctx),
+ scheduled:(_event:ScheduledEvent,env:AppEnv['Bindings'],ctx:ExecutionContext)=>{
+  ctx.waitUntil(sweepWoo(env));
+ }
+};

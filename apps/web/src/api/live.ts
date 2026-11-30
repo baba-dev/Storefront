@@ -1,7 +1,7 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import type {
   Api, Category, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
-  ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, WooProductSync, WooOrderSync, WooPushResult, WooOnlineOrder,
+  ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus, PlanSummary, CashMovement,
 } from './types';
 import { checkoutRequestSchema, type AuthSession as ServerSession, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
 import { parseCatalogCsv, type CatalogRow } from './catalog-import';
@@ -315,10 +315,83 @@ export const liveApi: Api = {
   },
   wooConnect: async (body) => normalizeWoo(await one<WooStatus>(
     '/api/v1/integrations/woocommerce/connect',
-    {method:'POST',json:{url:body.siteUrl,consumerKey:body.consumerKey,consumerSecret:body.consumerSecret,...(body.fulfillmentStoreId?{fulfillmentStoreId:body.fulfillmentStoreId}:{})}})),
-  wooSync: (page=1) => one<WooProductSync>('/api/v1/integrations/woocommerce/sync',{method:'POST',json:{page}}),
-  wooSyncOrders: (page=1) => one<WooOrderSync>('/api/v1/integrations/woocommerce/sync-orders',{method:'POST',json:{page}}),
-  wooPushStock: (limit=10) => one<WooPushResult>('/api/v1/integrations/woocommerce/push-stock',{method:'POST',json:{limit}}),
-  wooOrders: async () => (await many<WooOnlineOrder & {createdAt:number|string}>('/api/v1/integrations/woocommerce/orders')).map((o)=>({...o,createdAt:iso(o.createdAt)})),
+    {method:'POST',json:{url:body.siteUrl,consumerKey:body.consumerKey,consumerSecret:body.consumerSecret}})),
+  wooSync: async () => {await call('/api/v1/integrations/woocommerce/sync',{method:'POST',json:{page:1}});},
   wooEvents: async () => (await many<WooEvent>('/api/v1/integrations/woocommerce/events')).map(normalizeWooEvent),
+};
+
+/** Woo 2.0 owner/manager console. Uses the existing in-memory CSRF/session flow. */
+export type Woo2ConnectReceipt={
+ id:string;status:string;syncState:string;siteUrl:string;
+ webhookEndpoint:string;webhookSecret:string;webhookSetupRequired:boolean;
+ fulfillmentStoreId:string|null;
+};
+export type Woo2Mapping={
+ id:string;remoteProductId:number;remoteVariationId:number;remoteName:string;sku:string|null;
+ attributesJson:string;remotePriceMinor:number|null;remoteStockMode:string;
+ state:'pending'|'approved'|'conflict'|'archived';localProductId:string|null;
+ localVariantId:string|null;fulfillmentStoreId:string|null;lastSeenAt:number
+};
+export type Woo2Conflict={
+ id:string;mappingId:string|null;remoteOrderId:string|null;code:string;
+ detailJson:string;state:string;createdAt:number
+};
+export type Woo2Diagnostics={
+ syncState:string;connectionId:string;
+ inbox:Array<{state:string;count:number;nextAttemptAt:number|null}>;
+ jobs:Array<{state:string;count:number;nextAttemptAt:number|null}>;
+ outbox:Array<{state:string;count:number;nextAttemptAt:number|null}>
+};
+export type Woo2DeadLetter={
+ id:string;sourceKind:string;sourceId:string;errorCode:string;attempts:number;createdAt:number;
+};
+export type Woo2Job={
+ id:string;kind:string;targetId:string|null;state:string;attempts:number;
+ nextAttemptAt:number;leaseUntil:number|null;lastError:string|null;
+ createdAt:number;updatedAt:number;
+};
+export type Woo2SyncRun={
+ id:string;kind:string;cursor:string|null;scanned:number;updated:number;
+ conflicts:number;startedAt:number;completedAt:number|null;errorCode:string|null;
+};
+export type Woo2OnlineOrder={
+ id:string;externalOrderId:string;status:string;stockState:string;totalMinor:number;
+ currency:string;createdAt:number
+};
+export type Woo2OrderLine={
+ remoteLineId:string;productId:number;variationId:number;variantId:string|null;
+ storeId:string|null;orderedQuantity:number;refundedQuantity:number;
+ appliedQuantity:number;grossAppliedQuantity:number;restockApprovedQuantity:number
+};
+const wooPath='/api/v1/integrations/woocommerce';
+export const woo2Api={
+ connectDetailed:(body:{siteUrl:string;consumerKey:string;consumerSecret:string})=>
+  one<Woo2ConnectReceipt>(wooPath+'/connect',{method:'POST',
+   json:{url:body.siteUrl,consumerKey:body.consumerKey,consumerSecret:body.consumerSecret}}),
+ mappings:()=>many<Woo2Mapping>(wooPath+'/mappings'),
+ conflicts:()=>many<Woo2Conflict>(wooPath+'/conflicts'),
+ orders:()=>many<Woo2OnlineOrder>(wooPath+'/orders'),
+ lines:(remoteId:string)=>many<Woo2OrderLine>(wooPath+'/orders/'+encodeURIComponent(remoteId)),
+ diagnostics:()=>one<Woo2Diagnostics>(wooPath+'/diagnostics'),
+ deadLetters:()=>many<Woo2DeadLetter>(wooPath+'/dead-letters'),
+ jobs:()=>many<Woo2Job>(wooPath+'/jobs'),
+ syncRuns:()=>many<Woo2SyncRun>(wooPath+'/sync-runs'),
+ rotateSecret:()=>one<{webhookEndpoint:string;webhookSecret:string}>(wooPath+'/rotate-webhook-secret',
+  {method:'POST',json:{}}),
+ remap:(mappingId:string,localVariantId:string,reason:string)=>one(wooPath+'/mappings/'+mappingId+'/remap',
+  {method:'POST',json:{localVariantId,reason}}),
+ approve:(mappingId:string,body:{localVariantId?:string;fulfillmentStoreId?:string})=>
+  one<{id:string;state:string}>(wooPath+'/mappings/'+mappingId+'/approve',{method:'POST',json:body}),
+ resolve:(id:string,resolution:string)=>one(wooPath+'/conflicts/'+id+'/resolve',{method:'POST',json:{resolution}}),
+ setStore:(fulfillmentStoreId:string|null)=>one(wooPath+'/settings',{method:'PATCH',json:{fulfillmentStoreId}}),
+ pause:()=>one<{state:string}>(wooPath+'/pause',{method:'POST',json:{}}),
+ resume:()=>one<{state:string}>(wooPath+'/resume',{method:'POST',json:{}}),
+ reconcile:()=>one(wooPath+'/reconciliation/run',{method:'POST',json:{}}),
+ syncOrders:()=>one(wooPath+'/sync-orders',{method:'POST',json:{page:1}}),
+ pushStock:()=>one(wooPath+'/push-stock',{method:'POST',json:{limit:50}}),
+ redrive:(id:string)=>one(wooPath+'/dead-letters/'+id+'/redrive',{method:'POST',json:{}}),
+ retryJob:(id:string)=>one(wooPath+'/jobs/'+id+'/retry',{method:'POST',json:{}}),
+ restock:(orderId:string,lineId:string,quantity:number)=>one(
+  wooPath+'/orders/'+encodeURIComponent(orderId)+'/lines/'+encodeURIComponent(lineId)+'/restock',
+  {method:'POST',json:{quantity}})
 };
