@@ -35,7 +35,8 @@ export async function loadWoo(env:Bindings,id:string):Promise<WooConnection>{
   config:JSON.parse(row.configJson) as WooConfig,storeId:row.storeId};
 }
 export async function remote(env:Bindings,conn:WooConnection,input:WooRequest):Promise<Response>{
- if(conn.state!=='active')throw new WooFault('WOO_CONNECTION_PAUSED',false);
+ if(conn.state==='quarantined'||(conn.state!=='active'&&(input.method==='PUT'||input.kind==='orders'||input.kind==='refunds')))
+  throw new WooFault('WOO_CONNECTION_PAUSED',false);
  const credential=JSON.parse(await decryptWoo(env,conn.config.cipher)) as WooCredentials;
  let res:Response;
  try{res=await wooRequest(env,conn.config.url,credential,input);}

@@ -23,6 +23,8 @@ jobs:
           node-version: '24'
       - name: Install
         run: pnpm install --no-frozen-lockfile
+      - name: Signed egress and SSRF unit tests
+        run: node --test tests/woo-egress.test.mjs
       - name: Full API authorization inventory
         run: node tests/verify-route-policy.mjs
       - name: Typecheck

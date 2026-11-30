@@ -17,5 +17,6 @@
       "migrations_dir": "migrations"
     }
   ],
+  "triggers": { "crons": ["*/15 * * * *"] },
   "vars": { "APP_ENV": "production" }
 }

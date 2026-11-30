@@ -7,6 +7,11 @@ CREATE TABLE IF NOT EXISTS woo_settings (
  last_reconcile_at INTEGER, last_error_code TEXT,
  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );
+-- Existing Woo 1.x connections are migrated PAUSED; never auto-enable two-way stock.
+INSERT OR IGNORE INTO woo_settings(connection_id,organization_id,state,fulfillment_store_id,created_at,updated_at)
+ SELECT id,organization_id,'paused',
+  json_extract(config_json,'$.fulfillmentStoreId'),created_at,created_at
+ FROM integration_connections WHERE provider='woocommerce';
 CREATE INDEX IF NOT EXISTS woo_settings_tenant ON woo_settings(organization_id,state);
 CREATE TABLE IF NOT EXISTS woo_mappings (
  id TEXT PRIMARY KEY,
