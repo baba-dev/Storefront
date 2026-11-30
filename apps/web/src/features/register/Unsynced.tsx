@@ -28,7 +28,9 @@ export function UnsyncedSales({catalog,scope,onReceipt}:{
 }){
  const {api,me,can,offlineSession,mode}=useSession();
  const {fmt}=useMoney(),toast=useToast(),cart=useCart();
- const online=useConnectivity(s=>s.browserOnline&&s.serviceReachable);
+ const browserOnline=useConnectivity(s=>s.browserOnline);
+ const serviceOnline=useConnectivity(s=>s.browserOnline&&s.serviceReachable);
+ const online=mode==='demo'?browserOnline:serviceOnline;
  const all=useLiveQuery(()=>listPendingSales(scope.accountId,scope.organizationId,
   scope.storeId,scope.registerId),[scope.accountId,scope.organizationId,scope.storeId,scope.registerId],[] as PendingSaleRecord[]);
  const allHistory=useLiveQuery(()=>listSaleHistory(scope),
@@ -44,7 +46,9 @@ export function UnsyncedSales({catalog,scope,onReceipt}:{
  if(rows.length===0&&history.length===0)return null;
  const conflicts=rows.filter(r=>r.status==='conflict').length;
  const verify=async()=>{
-  if(!online||offlineSession||mode!=='live')return false;
+  if(!online||offlineSession)return false;
+  if(mode==='demo')return scope.accountId==='demo'; // isolated local simulation only
+  if(mode!=='live')return false;
   const identity=await api.me();
   return identity.user.id===scope.accountId&&identity.organization?.id===scope.organizationId;
  };

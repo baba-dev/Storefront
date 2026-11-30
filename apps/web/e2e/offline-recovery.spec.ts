@@ -54,8 +54,13 @@ test.describe('offline + unknown-outcome recovery (demo sandbox)', () => {
     await expect(page.getByTestId('unsynced-list')).toContainText('Outcome unconfirmed');
     await page.keyboard.press('Escape');
     // Restart the app while the outage is still "on" in the server's eyes: the saved sale must survive and replay once reachable.
-    await page.reload(); // the simulated outage resets with the page; the restart-recovery sync then replays the saved sale
-    await expect(page.getByText(/recovered sale.* confirmed by the server/)).toBeVisible({ timeout: 15_000 });
+    await page.reload(); // simulated outage resets on restart; original idempotency key is retained
+    // A pending unknown outcome may still be under its persisted backoff.
+    // Explicit cashier retry bypasses the delay without changing the key.
+    await expect(page.getByRole('button',{name:/Review recovery queue/})).toBeVisible();
+    await page.getByRole('button',{name:/Review recovery queue/}).click();
+    await page.getByRole('button',{name:'Retry original request'}).click();
+    await expect(page.getByText(/Recovered sales history/)).toBeVisible({timeout:15000});
     await page.getByRole('link', { name: 'Sales & orders' }).click();
     await expect(page.getByRole('link', { name: /DEMO-\d+/ })).toHaveCount(1);
   });

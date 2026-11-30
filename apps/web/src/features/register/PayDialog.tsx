@@ -37,7 +37,10 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
   onFinished: () => void; onSessionClosed: () => void; onStockConflict: (details: unknown) => void;
 }) {
   const { api, mode, accountId, organizationId, offlineSession } = useSession();
-  const online = useConnectivity(s=>s.browserOnline&&s.serviceReachable);
+  const browserOnline=useConnectivity(s=>s.browserOnline);
+  const serviceOnline=useConnectivity(s=>s.browserOnline&&s.serviceReachable);
+  // Demo is local: it should not require an external Worker health check.
+  const online=mode==='demo'?browserOnline:serviceOnline;
   const { fmt, currency, locale } = useMoney();
   const qc = useQueryClient();
   const estimate = useMemo(() => estimateTotals(cart), [cart]);
@@ -73,7 +76,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
       tender: { method, amountMinor: tender, ...(method !== 'cash' ? {attestedByCashier:confirmed} : {}) }, ...(cart.customer ? { customerId: cart.customer.id } : {}),
     };
     const summary: SaleSummary = { estimatedTotalMinor: total, currency, itemCount: cartItemCount(cart.lines), lines: cart.lines.map((l) => ({ name: l.name, quantity: l.quantity })), method, createdLabel: new Date().toISOString() };
-    const res = await submitCheckout({ api, scope, body, summary, online: isOnline(), provisionalEnabled: provisionalEnabledFor(mode) && provisionalAck });
+    const res = await submitCheckout({ api, scope, body, summary, online:mode==='demo'?browserOnline:isOnline(), provisionalEnabled: provisionalEnabledFor(mode) && provisionalAck });
     if (res.kind === 'confirmed') {
       setReceipt(res.receipt); setPhase('receipt');
       void qc.invalidateQueries({ queryKey: ['inventory'] }); void qc.invalidateQueries({ queryKey: ['orders'] }); void qc.invalidateQueries({ queryKey: ['report'] });
@@ -92,9 +95,15 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     const rec = await offlineDB.pendingSales.get(pendingKey);
     if (!rec) { setPhase('entry'); return; }
     setPhase('submitting');
-    if(!isOnline()||offlineSession){setPhase('unconfirmed');return;}
-    const current=await api.me().catch(()=>null);
-    if(!current||current.user.id!==accountId||current.organization?.id!==organizationId){
+    if(!(mode==='demo'?browserOnline:isOnline())||offlineSession){
+      setPhase('unconfirmed');return;
+    }
+    if(mode==='live'){
+      const current=await api.me().catch(()=>null);
+      if(!current||current.user.id!==accountId||current.organization?.id!==organizationId){
+        setPhase('unconfirmed');return;
+      }
+    }else if(mode!=='demo'||accountId!=='demo'){
       setPhase('unconfirmed');return;
     }
     const res = await retryPendingSale(api, rec, scope, true);
