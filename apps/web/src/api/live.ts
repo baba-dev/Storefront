@@ -1,4 +1,5 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
+import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
   Api, Category, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
   ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
@@ -72,10 +73,10 @@ const reportQuery=(p:{storeId?:string;from?:string;to?:string})=>{
 export const liveApi: Api = {
   mode: 'live',
   me: async () => adoptMe(await one<Me | ServerSession>('/api/v1/auth/me')),
-  login: async (body) => { await call('/api/v1/auth/login', { method: 'POST', json: body }); return adoptMe(await one<Me | ServerSession>('/api/v1/auth/me')); },
+  login: async (body) => { await call('/api/v1/auth/login', { method: 'POST', json: { email: body.email, passwordKey: await derivePasswordKey(body.email, body.password) } }); return adoptMe(await one<Me | ServerSession>('/api/v1/auth/me')); },
   register: async (body) => {
     const result = await call<One<{verificationRequired?:boolean}>>('/api/v1/auth/register', {
-      method:'POST',json:{email:body.email,password:body.password,
+      method:'POST',json:{email:body.email,passwordKey:await derivePasswordKey(body.email,body.password),
         organizationName:body.organizationName,storeName:body.organizationName,currency:body.currency??'INR'},
     });
     if (result.data.verificationRequired)
@@ -85,7 +86,7 @@ export const liveApi: Api = {
   logout: async () => { try { await call('/api/v1/auth/logout', { method: 'POST' }); } finally { csrfToken = undefined; } },
   // The Worker always answers 202 (it never reveals whether an account exists).
   requestPasswordReset: async (email) => { await call('/api/v1/auth/forgot-password', { method: 'POST', json: { email } }); },
-  resetPassword: async (body) => { await call('/api/v1/auth/reset-password', { method: 'POST', json: body }); },
+  resetPassword: async (body) => { await call('/api/v1/auth/reset-password', { method: 'POST', json: { email: body.email, token: body.token, newPasswordKey: await derivePasswordKey(body.email, body.newPassword) } }); },
   verifyEmail: async (body) => { await call('/api/v1/auth/verify-email', { method: 'POST', json: body }); },
   resendVerification: async (email) => { await call('/api/v1/auth/verification/resend', { method: 'POST', json: { email } }); },
   getPlan: () => one<PlanSummary>('/api/v1/billing/plan'),

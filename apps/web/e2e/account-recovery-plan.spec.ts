@@ -1,3 +1,4 @@
+import { derivePasswordKey } from '../src/lib/passwordKdf';
 import { expect, test } from '@playwright/test';
 import { createMockApi, GOOD_TOKEN } from './fixtures/mock-api';
 import { enterDemo } from './helpers';
@@ -27,7 +28,8 @@ test.describe('password reset + email verification (emailed-link flows)', () => 
     await page.getByRole('button', { name: 'Update password' }).click();
     await expect(page.getByText('Password updated.')).toBeVisible();
     const call = api.state.requests.find((r) => r.path === '/auth/reset-password')!;
-    expect(call.body).toMatchObject({ email: 'owner@example.test', token: GOOD_TOKEN, newPassword: 'a much longer passphrase' });
+    expect(call.body).toMatchObject({ email: 'owner@example.test', token: GOOD_TOKEN, newPasswordKey: await derivePasswordKey('owner@example.test', 'a much longer passphrase') });
+    expect(JSON.stringify(call.body)).not.toContain('a much longer passphrase'); // plaintext never leaves the browser
 
     await page.goto(`/reset-password?token=${'b'.repeat(40)}&email=owner%40example.test`);
     await page.getByLabel(/^New password/).fill('another long passphrase');

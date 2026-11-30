@@ -3,12 +3,16 @@ import { currencyMinorDigits } from '@storefront/domain';
 import { z } from 'zod';
 import type { AppEnv } from './types';
 import { apiId,now,asData,fail,jsonBody,parseBody,principal,requirePermission,sqlError } from './types';
-import { passwordHash,passwordVerify,issueSession,applySessionCookie,clearSessionCookie,throttle,authenticated,requireOrigin,randomToken,sha256,pepper } from './security';
+import { PASSWORD_KEY_PATTERN,hashCredential,verifyCredential,issueSession,applySessionCookie,clearSessionCookie,throttle,authenticated,requireOrigin,randomToken,sha256,pepper } from './security';
 import { emailToken,consumeToken,sendEmail,frontendLink } from './email';
 const auth=new Hono<AppEnv>();
 const email=z.string().email().max(254).transform(s=>s.trim().toLowerCase());
-const registerInput=z.object({email,password:z.string().min(12).max(256),organizationName:z.string().trim().min(2).max(120),storeName:z.string().trim().min(2).max(120),currency:z.string().regex(/^[A-Z]{3}$/).default('INR')});
-const loginInput=z.object({email,password:z.string().min(1).max(256)});
+// Exactly one credential form: `passwordKey` (browser-stretched, required outside development) or raw `password` (development tests only).
+const passwordKey=z.string().regex(PASSWORD_KEY_PATTERN);
+const oneCredential=<T extends {password?:string|undefined;passwordKey?:string|undefined}>(v:T)=>(v.password===undefined)!==(v.passwordKey===undefined);
+const credentialMessage={message:'Provide passwordKey.'};
+const loginInput=z.object({email,password:z.string().min(1).max(256).optional(),passwordKey:passwordKey.optional()}).refine(oneCredential,credentialMessage);
+const registerInput=z.object({email,password:z.string().min(12).max(256).optional(),passwordKey:passwordKey.optional(),organizationName:z.string().trim().min(2).max(120),storeName:z.string().trim().min(2).max(120),currency:z.string().regex(/^[A-Z]{3}$/).default('INR')}).refine(oneCredential,credentialMessage);
 auth.post('/auth/register',async c=>{
  requireOrigin(c);
  const body=parseBody(await jsonBody(c),registerInput);
@@ -16,7 +20,7 @@ auth.post('/auth/register',async c=>{
  await throttle(c,'signup',c.req.header('cf-connecting-ip')??'unknown',6);
  if(c.env.APP_ENV!=='development' && (!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM||!c.env.APP_BASE_URL?.startsWith('https://')))
   fail('REGISTRATION_DISABLED','Email verification is not configured. Registration is unavailable.',503);
- const uid=apiId(),org=apiId(),store=apiId(),reg=apiId(),ts=now(),hash=await passwordHash(body.password);
+ const uid=apiId(),org=apiId(),store=apiId(),reg=apiId(),ts=now(),hash=await hashCredential(c,body);
  const passwordExists=await c.env.DB.prepare('SELECT 1 AS n FROM users WHERE email=?').bind(body.email).first();
  if(passwordExists)return fail('ALREADY_REGISTERED','This email address is already registered.',409);
  try{
@@ -46,7 +50,7 @@ auth.post('/auth/login',async c=>{
  const row=await c.env.DB.prepare(`SELECT u.id,u.email,u.password_hash,u.email_verified_at AS emailVerifiedAt,m.organization_id,m.role FROM users u
  LEFT JOIN memberships m ON m.user_id=u.id WHERE u.email=? ORDER BY m.organization_id LIMIT 1`)
  .bind(body.email).first<{id:string;email:string;password_hash:string|null;emailVerifiedAt:number|null;organization_id:string|null;role:string|null}>();
- if(!row?.password_hash || !row.organization_id || !await passwordVerify(body.password,row.password_hash))
+ if(!row?.password_hash || !row.organization_id || !await verifyCredential(c,body,row.password_hash))
   return fail('INVALID_CREDENTIALS','Invalid email address or password.',401);
  if(c.env.APP_ENV!=='development'&&!row.emailVerifiedAt)fail('EMAIL_UNVERIFIED','Please verify your email before signing in.',403);
  const session=await issueSession(c,row.id,row.organization_id);applySessionCookie(c,session.token);
@@ -85,9 +89,9 @@ auth.post('/auth/forgot-password',async c=>{
 });
 auth.post('/auth/reset-password',async c=>{
  requireOrigin(c);
- const body=parseBody(await jsonBody(c),z.object({email,token:z.string().min(30).max(256),newPassword:z.string().min(12).max(256)}));
+ const body=parseBody(await jsonBody(c),z.object({email,token:z.string().min(30).max(256),newPassword:z.string().min(12).max(256).optional(),newPasswordKey:passwordKey.optional()}).refine(v=>(v.newPassword===undefined)!==(v.newPasswordKey===undefined),credentialMessage));
  await throttle(c,'reset',body.email+':'+(c.req.header('cf-connecting-ip')??'unknown'),6);
- const hash=await passwordHash(body.newPassword);
+ const hash=await hashCredential(c,{password:body.newPassword,passwordKey:body.newPasswordKey});
  const userId=await consumeToken(c,body.email,'reset',body.token);
  await c.env.DB.batch([
   c.env.DB.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(hash,userId),
@@ -99,7 +103,7 @@ auth.post('/auth/reset-password',async c=>{
 
 auth.post('/auth/invitations/accept',async c=>{
  requireOrigin(c);
- const body=parseBody(await jsonBody(c),z.object({email,token:z.string().min(30).max(256),password:z.string().min(12).max(256)}));
+ const body=parseBody(await jsonBody(c),z.object({email,token:z.string().min(30).max(256),password:z.string().min(12).max(256).optional(),passwordKey:passwordKey.optional()}).refine(oneCredential,credentialMessage));
  await throttle(c,'accept-invite',body.email+':'+(c.req.header('cf-connecting-ip')??'unknown'),6);
  const tokenHash=await sha256(pepper(c)+':invite:'+body.token);
  const invite=await c.env.DB.prepare(`SELECT id,organization_id AS organizationId,role FROM team_invitations
@@ -111,9 +115,9 @@ auth.post('/auth/invitations/accept',async c=>{
  let userId=existing?.id??apiId();
  let hash:string|undefined;
  if(existing){
-  if(!existing.passwordHash||!await passwordVerify(body.password,existing.passwordHash))fail('INVALID_CREDENTIALS','Existing users must enter their correct password.',401);
+  if(!existing.passwordHash||!await verifyCredential(c,body,existing.passwordHash))fail('INVALID_CREDENTIALS','Existing users must enter their correct password.',401);
  }else{
-  hash=await passwordHash(body.password);
+  hash=await hashCredential(c,body);
  }
  const timestamp=now();
  const stmts:D1PreparedStatement[]=[];

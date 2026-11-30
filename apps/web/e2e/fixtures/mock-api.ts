@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import { derivePasswordKey } from '../../src/lib/passwordKdf';
 
 /**
  * TEST-ONLY stand-in for the PR-A API, installed with page.route(). It enforces the documented contract rules the
@@ -51,13 +52,13 @@ export function createMockApi(opts: MockOptions = {}) {
 
     if (opts.status501) return err(route, 501, 'NOT_IMPLEMENTED', 'Not implemented');
     if (method === 'POST' && path === '/auth/login') {
-      if (body?.email === user.email && body?.password === user.password) { s.loggedIn = true; return json(route, 200, { data: { ok: true } }); }
+      if (body?.email === user.email && body?.passwordKey === await derivePasswordKey(user.email, user.password)) { s.loggedIn = true; return json(route, 200, { data: { ok: true } }); }
       return err(route, 401, 'INVALID_CREDENTIALS', 'Invalid email or password');
     }
     if (method === 'POST' && path === '/auth/logout') { s.loggedIn = false; return json(route, 204, null); }
     if (method === 'POST' && path === '/auth/forgot-password') return json(route, 202, { data: { sent: true } });
     if (method === 'POST' && path === '/auth/verification/resend') return json(route, 202, { data: { sent: true } });
-    if (method === 'POST' && path === '/auth/reset-password') return body?.token === GOOD_TOKEN && body?.newPassword?.length >= 12 ? json(route, 200, { data: { reset: true } }) : err(route, 400, 'INVALID_TOKEN', 'Invalid or expired token');
+    if (method === 'POST' && path === '/auth/reset-password') return body?.token === GOOD_TOKEN && /^[A-Za-z0-9_-]{43}$/.test(body?.newPasswordKey ?? '') && body?.newPassword === undefined ? json(route, 200, { data: { reset: true } }) : err(route, 400, 'INVALID_TOKEN', 'Invalid or expired token');
     if (method === 'POST' && path === '/auth/verify-email') return body?.token === GOOD_TOKEN ? json(route, 200, { data: { verified: true } }) : err(route, 400, 'INVALID_TOKEN', 'Invalid or expired token');
     if (!s.loggedIn) return err(route, 401, 'UNAUTHENTICATED', 'Sign in required');
     if (method !== 'GET' && req.headers()['x-csrf-token'] !== CSRF) return err(route, 403, 'CSRF', 'Missing CSRF token');

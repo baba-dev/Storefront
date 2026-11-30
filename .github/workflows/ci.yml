@@ -37,7 +37,7 @@ jobs:
         run: pnpm db:local
       - name: Populated WooCommerce 1.x migration rehearsal
         run: node tests/woo-migration-smoke.mjs
-      - name: Runtime commerce API smoke (local Wrangler + D1)
+      - name: Runtime commerce API smoke + Workers Free CPU budget (local Wrangler + D1)
         shell: bash
         run: |
           set -euo pipefail
@@ -53,6 +53,9 @@ jobs:
           done
           if [ "$ready" != 1 ]; then cat /tmp/storefront-api-smoke.log; exit 1; fi
           if ! node tests/api-smoke.mjs; then cat /tmp/storefront-api-smoke.log; exit 1; fi
+          # Workers Free allows 10 ms CPU per request: fail PRs that add CPU-heavy work (see docs/cpu-budget.md).
+          pnpm --filter @storefront/api exec wrangler deploy --dry-run --outdir /tmp/storefront-bundle > /dev/null
+          if ! WORKER_BUNDLE=/tmp/storefront-bundle/index.js node tests/cpu-budget.mjs; then cat /tmp/storefront-api-smoke.log; exit 1; fi
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
