@@ -4,6 +4,9 @@ on:
     branches: [main, 'chore/**', 'feat/**']
   pull_request:
     branches: [main, 'chore/**']
+concurrency:
+  group: storefront-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -28,6 +31,22 @@ jobs:
         run: pnpm build
       - name: Apply local D1 migrations
         run: pnpm db:local
+      - name: Runtime commerce API smoke (local Wrangler + D1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'APP_ENV=development\nSESSION_PEPPER=ci-only-not-a-production-secret-1234567890abcdef\n' > apps/api/.dev.vars
+          pnpm --filter @storefront/api exec wrangler dev --local --port 8787 > /tmp/storefront-api-smoke.log 2>&1 &
+          worker_pid=$!
+          trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8787/api/health >/dev/null 2>&1; then ready=1; break; fi
+            if ! kill -0 "$worker_pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then cat /tmp/storefront-api-smoke.log; exit 1; fi
+          if ! node tests/api-smoke.mjs; then cat /tmp/storefront-api-smoke.log; exit 1; fi
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
