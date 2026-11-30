@@ -247,4 +247,86 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
   expect(effects.data).toHaveLength(0);
  });
 
+ test('order line edits after partial restock never return stock twice',async({request})=>{
+  const owner=await registerMerchant(request,'Woo Order Edit Stock Invariant');
+  await mockControl(request,owner,'reset');
+  const c=await post<{data:{id:string;webhookSecret:string}}>(request,
+   '/integrations/woocommerce/connect',{
+    url:'https://shop.example.com',consumerKey:'ck_test_1234567890',
+    consumerSecret:'cs_test_1234567890',fulfillmentStoreId:owner.storeId
+   },owner,201);
+  await post(request,'/integrations/woocommerce/sync',{page:1},owner,202);
+  await work(request,owner,6);
+  const mappings=await get<{data:Array<{id:string;remoteVariationId:number}>}>(
+   request,'/integrations/woocommerce/mappings');
+  const blue=mappings.data.find(x=>x.remoteVariationId===401);
+  expect(blue).toBeDefined();
+  const mapping=await post<{data:{localVariantId:string}}>(request,
+   '/integrations/woocommerce/mappings/'+blue!.id+'/approve',{},owner,200);
+  await post(request,'/inventory/adjustments',{
+   storeId:owner.storeId,variantId:mapping.data.localVariantId,delta:10,reason:'Starting stock'
+  },owner,201);
+  await post(request,'/integrations/woocommerce/resume',{},owner,200);
+  await work(request,owner,8);
+  const order={
+   id:701,status:'processing',currency:'INR',total:'236.00',
+   date_created_gmt:new Date().toISOString().slice(0,19),
+   line_items:[{id:801,product_id:301,variation_id:401,quantity:2}],refunds:[]
+  };
+  await mockControl(request,owner,'order',order);
+  expect((await webhook(request,c.data.id,c.data.webhookSecret,
+   'order.created',701,'gross-edit-1')).status()).toBe(202);
+  await work(request,owner,6);
+  const balance=async()=>{
+   const values=await get<{data:Array<{variantId:string;quantity:number}>}>(
+    request,'/inventory?storeId='+owner.storeId);
+   return values.data.find(x=>x.variantId===mapping.data.localVariantId)?.quantity;
+  };
+  expect(await balance()).toBe(8);
+
+  // A genuine physical return of one unit, on a cancelled order.
+  await mockControl(request,owner,'order',{...order,status:'cancelled'});
+  expect((await webhook(request,c.data.id,c.data.webhookSecret,
+   'order.updated',701,'gross-edit-2')).status()).toBe(202);
+  await work(request,owner,6);
+  await post(request,'/integrations/woocommerce/orders/701/lines/801/restock',
+   {quantity:1},owner,200);
+  await work(request,owner,6);
+  expect(await balance()).toBe(9);
+
+  // Woo reopens this order and sells one additional unit under the same line ID.
+  const expanded={...order,total:'354.00',
+   line_items:[{...order.line_items[0],quantity:3}]};
+  await mockControl(request,owner,'order',expanded);
+  expect((await webhook(request,c.data.id,c.data.webhookSecret,
+   'order.updated',701,'gross-edit-3')).status()).toBe(202);
+  await work(request,owner,6);
+  expect(await balance()).toBe(8);
+  let line=await get<{data:Array<{appliedQuantity:number;grossAppliedQuantity:number;
+   restockApprovedQuantity:number}>}>(request,'/integrations/woocommerce/orders/701');
+  expect(line.data).toHaveLength(1);
+  expect(line.data[0]).toMatchObject({
+   appliedQuantity:2,grossAppliedQuantity:3,restockApprovedQuantity:1
+  });
+
+  // Cancellation cannot return the NEW unit using the old single-unit approval.
+  await mockControl(request,owner,'order',{...expanded,status:'cancelled'});
+  expect((await webhook(request,c.data.id,c.data.webhookSecret,
+   'order.updated',701,'gross-edit-4')).status()).toBe(202);
+  await work(request,owner,6);
+  expect(await balance()).toBe(8);
+  await post(request,'/integrations/woocommerce/orders/701/lines/801/restock',
+   {quantity:2},owner,200);
+  await work(request,owner,6);
+  expect(await balance()).toBe(9);
+  expect((await webhook(request,c.data.id,c.data.webhookSecret,
+   'order.updated',701,'gross-edit-5')).status()).toBe(202);
+  await work(request,owner,6);
+  expect(await balance()).toBe(9);
+  line=await get(request,'/integrations/woocommerce/orders/701');
+  expect(line.data[0]).toMatchObject({
+   appliedQuantity:1,grossAppliedQuantity:3,restockApprovedQuantity:2
+  });
+ });
+
 });
