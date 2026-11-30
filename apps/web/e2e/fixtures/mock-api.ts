@@ -9,12 +9,12 @@ export const CSRF = 'csrf-test-token';
 type Variant = { id: string; productId: string; name: string; sku: string; barcode: string; priceMinor: number; currency: string; taxRateBps: number; trackStock: boolean };
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
-export type MockOptions = { user?: { id: string; email: string; password: string; name: string }; status501?: boolean; hasOrg?: boolean };
+export type MockOptions = { user?: { id: string; email: string; password: string; name: string }; status501?: boolean; hasOrg?: boolean; /** Registered business with no store yet (what real sign-up produces before onboarding). */ orgOnly?: boolean };
 export function createMockApi(opts: MockOptions = {}) {
   const user = opts.user ?? { id: u(900), email: 'owner@example.test', password: 'correct horse battery', name: 'Olive Owner' };
   const s = {
     loggedIn: false,
-    org: opts.hasOrg ? { id: u(1), name: 'Mock Shop', currency: 'USD', locale: 'en-US', defaultTaxRateBps: 1000 } : null as null | Record<string, unknown>,
+    org: opts.hasOrg || opts.orgOnly ? { id: u(1), name: 'Mock Shop', currency: 'USD', locale: 'en-US', defaultTaxRateBps: 1000 } : null as null | Record<string, unknown>,
     stores: opts.hasOrg ? [{ id: u(10), name: 'Main', active: true }] : [] as { id: string; name: string; active: boolean; address?: string }[],
     registers: opts.hasOrg ? [{ id: u(20), storeId: u(10), name: 'Till 1', active: true }] : [] as { id: string; storeId: string; name: string; active: boolean }[],
     products: [] as { id: string; name: string; categoryId: null; active: boolean; variants: Variant[] }[],
@@ -54,6 +54,7 @@ export function createMockApi(opts: MockOptions = {}) {
     if (method !== 'GET' && req.headers()['x-csrf-token'] !== CSRF) return err(route, 403, 'CSRF', 'Missing CSRF token');
 
     if (path === '/auth/me') return json(route, 200, me());
+    if (path === '/organization' && method === 'GET') return json(route, 200, { data: s.org ?? { id: u(1), name: 'Mock Shop', currency: 'USD', locale: 'en-US' } });
     if (path === '/organization' && method === 'PATCH') { s.org = { id: u(1), name: 'Mock Shop', currency: 'USD', locale: 'en-US', ...(s.org ?? {}), ...body }; return json(route, 200, { data: s.org }); }
     if (path === '/stores' && method === 'GET') return json(route, 200, { data: s.stores, page: { cursor: null } });
     if (path === '/stores' && method === 'POST') { const st = { id: u(10), active: true, ...body }; s.stores.push(st); return json(route, 201, { data: st }); }
@@ -65,9 +66,15 @@ export function createMockApi(opts: MockOptions = {}) {
       const all = s.products; const half = Math.ceil(all.length / 2);
       return json(route, 200, cursor ? { data: all.slice(half), page: { cursor: null } } : { data: all.slice(0, half), page: { cursor: all.length > 1 ? 'page2' : null } });
     }
-    if (path === '/catalog/imports' && method === 'POST') {
-      if (body?.commit) { addProduct('Imported tote', 'TOTE-1', '4006381333948', 1299); addProduct('Imported pen', 'PEN-1', '4006381333955', 250); return json(route, 200, { data: { created: 2 } }); }
-      return json(route, 200, { data: { importId: u(700), rows: [{ row: 2, name: 'Imported tote', sku: 'TOTE-1', status: 'valid', messages: [] }, { row: 3, name: 'Imported pen', sku: 'PEN-1', status: 'valid', messages: [] }], validCount: 2, errorCount: 0 } });
+    if (path === '/variants' && method === 'GET') { // the real Worker serves variants separately from products
+      const all = s.products.flatMap((p) => p.variants).filter((v) => (!url.searchParams.get('barcode') || v.barcode === url.searchParams.get('barcode')) && (!url.searchParams.get('sku') || v.sku === url.searchParams.get('sku')) && (!url.searchParams.get('productId') || v.productId === url.searchParams.get('productId')));
+      const cursor = url.searchParams.get('cursor'); const half = Math.ceil(all.length / 2);
+      return json(route, 200, cursor ? { data: all.slice(half), page: { cursor: null } } : { data: all.slice(0, half), page: { cursor: all.length > 1 ? 'vpage2' : null } });
+    }
+    if (path === '/catalog/imports' && method === 'POST') { // real contract: client parses CSV, server validates rows
+      if (body?.dryRun) return json(route, 200, { data: { valid: true, count: body.rows.length, errors: [] } });
+      const created = body.rows.map((r: { name: string; sku: string; barcode?: string; priceMinor: number }) => { addProduct(r.name, r.sku, r.barcode ?? '', r.priceMinor); return { productId: s.products[s.products.length - 1]!.id }; });
+      return json(route, 200, { data: { valid: true, created } });
     }
     if (path === '/inventory') return json(route, 200, { data: [...s.stock].map(([variantId, onHand]) => ({ variantId, storeId: u(10), onHand, lowStockThreshold: 3 })), page: { cursor: null } });
     if (path === '/customers') return json(route, 200, { data: [], page: { cursor: null } });
@@ -76,11 +83,15 @@ export function createMockApi(opts: MockOptions = {}) {
       s.sessions.push(sess); return json(route, 201, { data: sess });
     }
     if (path === '/register-sessions/active') { const a = s.sessions.find((x) => x.registerId === url.searchParams.get('registerId') && !x.closedAt); return a ? json(route, 200, { data: a }) : err(route, 404, 'NOT_FOUND', 'No active session'); }
-    if (/^\/register-sessions\/[^/]+\/close$/.test(path)) {
-      const sess = s.sessions.find((x) => path.includes(x.id))!; sess.closedAt = new Date().toISOString();
+    if (/^\/register-sessions\/[^/]+\/close$/.test(path)) { // real contract: { closingCashMinor, notes }; totals come from /summary
+      const sess = s.sessions.find((x) => path.includes(x.id))!; sess.closedAt = new Date().toISOString(); sess.closingCashMinor = body.closingCashMinor;
+      return json(route, 200, { data: { id: sess.id, closedAt: Math.floor(Date.now() / 1000), closingCashMinor: body.closingCashMinor } });
+    }
+    if (/^\/register-sessions\/[^/]+\/summary$/.test(path)) {
+      const sess = s.sessions.find((x) => path.includes(x.id))!;
       const total = s.orders.reduce((a, o) => a + (o.totalMinor as number), 0);
-      Object.assign(sess, { expectedCashMinor: sess.openingCashMinor + total, countedCashMinor: body.countedCashMinor, varianceMinor: body.countedCashMinor - (sess.openingCashMinor + total), summary: { orderCount: s.orders.length, totalMinor: total, byTender: [{ method: 'cash', amountMinor: total }] } });
-      return json(route, 200, { data: sess });
+      const expected = sess.openingCashMinor + total;
+      return json(route, 200, { data: { session: { openingCashMinor: sess.openingCashMinor }, expectedCashMinor: expected, cashDifferenceMinor: (sess.closingCashMinor as number) - expected, payments: [{ method: 'cash', transactions: s.orders.length, amountMinor: total }] } });
     }
     if (path === '/checkout' && method === 'POST') {
       s.checkoutCalls += 1;
@@ -88,7 +99,7 @@ export function createMockApi(opts: MockOptions = {}) {
       if (!key || key !== body.idempotencyKey) return err(route, 400, 'IDEMPOTENCY_KEY_REQUIRED', 'Idempotency-Key header must match the body');
       const hash = JSON.stringify([body.lines, body.tender, body.registerSessionId]);
       const prior = s.idem.get(key);
-      const respond = (order: Record<string, unknown>) => (s.dropNextCheckoutResponse ? ((s.dropNextCheckoutResponse = false), route.abort('connectionreset')) : json(route, 200, { data: receiptOf(order) }));
+      const respond = (order: Record<string, unknown>) => (s.dropNextCheckoutResponse ? ((s.dropNextCheckoutResponse = false), route.abort('connectionreset')) : json(route, 200, { data: saleReceiptOf(order) }));
       if (prior) { if (prior.hash !== hash) return err(route, 409, 'DUPLICATE_IDEMPOTENCY_CONFLICT', 'Key reused with a different request'); return respond(s.orders.find((o) => o.id === prior.orderId)!); }
       const sess = s.sessions.find((x) => x.id === body.registerSessionId);
       if (!sess || sess.closedAt) return err(route, 409, 'SESSION_CLOSED', 'Session is closed');
@@ -114,6 +125,8 @@ export function createMockApi(opts: MockOptions = {}) {
     if (path === '/reports/summary') return json(route, 200, { data: { currency: 'USD', grossSalesMinor: s.orders.reduce((a, o) => a + (o.totalMinor as number), 0), netSalesMinor: 0, orderCount: s.orders.length, averageOrderMinor: 0, refundsMinor: 0, taxMinor: 0, byTender: [], byDay: [] } });
     return err(route, 404, 'NOT_FOUND', `Unmocked ${method} ${path}`);
   }
+  // The real Worker answers POST /checkout with a compact SaleReceipt; the client then fetches /orders/:id/receipt.
+  const saleReceiptOf = (o: Record<string, any>) => ({ id: o.id, status: 'completed', currency: o.currency, subtotalMinor: o.subtotalMinor, discountMinor: o.discountMinor, taxMinor: o.taxMinor, totalMinor: o.totalMinor, changeMinor: o.payments[0].changeMinor, storeId: o.storeId, paymentMethod: o.payments[0].method, paymentVerification: 'cashier_attested', createdAt: Math.floor(Date.now() / 1000) });
   const receiptOf = (order: Record<string, unknown>) => ({ order, store: { name: 'Main' }, organization: { name: 'Mock Shop' }, printedAt: new Date().toISOString() });
 
   return { state: s, install: async (page: Page) => { await page.route('**/api/v1/**', handle); }, addProduct };
