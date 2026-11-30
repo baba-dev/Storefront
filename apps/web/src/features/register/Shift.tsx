@@ -101,6 +101,12 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
             <li><span>Orders</span><strong>{report.summary?.orderCount ?? 0}</strong></li>
             <li><span>Total sales</span><strong className="mono">{fmt(report.summary?.totalMinor ?? 0)}</strong></li>
             {(report.summary?.byTender ?? []).map((t) => <li key={t.method}><span>{tenderLabel[t.method]}</span><span className="mono">{fmt(t.amountMinor)}</span></li>)}
+            {report.summary?.cashInMinor !== undefined ? <>
+              <li><span>Cash added to drawer</span><strong>{fmt(report.summary.cashInMinor)}</strong></li>
+              <li><span>Cash removed from drawer</span><strong>{fmt(report.summary.cashOutMinor??0)}</strong></li>
+              <li><span>Cash refunds</span><strong>{fmt(report.summary.cashRefundMinor??0)}</strong></li>
+              <li><span>Drawer movements</span><strong>{report.summary.cashMovementCount??0}</strong></li>
+            </> : null}
           </ul>
           <Button variant="secondary" onClick={() => window.print()}>Print shift report</Button>
         </div>
