@@ -14,7 +14,8 @@ export type PendingDrawerMovement = {
   idempotencyKey:string; amountMinor:number; reason:string; sessionId:string
 };
 export type PendingDrawerClose = {
-  idempotencyKey:string; countedCashMinor:number; notes?:string; sessionId:string
+  idempotencyKey:string; countedCashMinor:number; notes?:string; sessionId:string;
+  registerId?:string
 };
 
 const prefix='storefront:pending-drawer:v1:';
@@ -55,4 +56,23 @@ export function stageDrawerPending<T extends {idempotencyKey:string;sessionId:st
 
 export function clearDrawerPending(intent:DrawerIntent,scope:DrawerScope):void {
  try{localStorage.removeItem(keyFor(intent,scope));}catch{ /* retry remains safe if stale */ }
+}
+
+/** Used after reload when the server already closed the shift and its old
+ * CloseShift modal cannot be mounted. Only matching user/org/register keys.
+ */
+export function findUnconfirmedClose(
+ accountId:string,organizationId:string,registerId:string
+):PendingDrawerClose|null {
+ try{
+  for(let i=0;i<localStorage.length;i++){
+   const key=localStorage.key(i);
+   if(!key||!key.startsWith(prefix+'close:'))continue;
+   const value=JSON.parse(localStorage.getItem(key)??'null') as PendingDrawerClose|null;
+   if(!value||value.registerId!==registerId||!value.sessionId)continue;
+   if(key===keyFor('close',{accountId,organizationId,sessionId:value.sessionId}))
+    return value;
+  }
+ }catch{/* storage unavailable; server ledger remains authoritative */}
+ return null;
 }
