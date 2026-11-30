@@ -125,7 +125,7 @@ export const liveApi: Api = {
   listAllProducts: async (params) => {
     const [products, variants] = await Promise.all([
       allPages<ServerProduct | Product>('/api/v1/products',{search:params?.search,categoryId:params?.categoryId}),
-      many<ServerVariant>('/api/v1/variants'),
+      allPages<ServerVariant>('/api/v1/variants',{}),
     ]);
     const byProduct = new Map<string,Variant[]>();
     for(const raw of variants){const v=normalizeVariant(raw);byProduct.set(v.productId,[...(byProduct.get(v.productId)??[]),v]);}
@@ -160,14 +160,14 @@ export const liveApi: Api = {
       productId:body.productId,name:body.name,sku:body.sku,barcode:body.barcode,
       priceMinor:body.priceMinor,costMinor:0,taxRateBps:body.taxRateBps??0,trackStock:body.trackStock,
     }});
-    const all=await many<ServerVariant>('/api/v1/variants?productId='+encodeURIComponent(body.productId));
+    const all=await allPages<ServerVariant>('/api/v1/variants',{productId:body.productId});
     const match=all.find(v=>v.id===result.id);
     if(!match) throw new StorefrontApiError('RELOAD_REQUIRED','Variant created. Refresh the catalog to see it.',409);
     return normalizeVariant(match);
   },
   updateVariant: async (id,body) => {
     await one('/api/v1/variants/'+id,{method:'PATCH',json:body});
-    const all=await many<ServerVariant>('/api/v1/variants');
+    const all=await allPages<ServerVariant>('/api/v1/variants',{});
     const match=all.find(v=>v.id===id);
     if(!match) throw new StorefrontApiError('RELOAD_REQUIRED','Variant updated. Refresh the catalog to see it.',409);
     return normalizeVariant(match);
