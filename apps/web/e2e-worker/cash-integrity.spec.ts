@@ -66,7 +66,7 @@ test.describe('PR-H register cash integrity — real Worker + D1',()=>{
   const moneyReplay=await post<Receipt>(request,path(shift),move,m,200,move.idempotencyKey);
   expect(moneyReplay.data.amountMinor).toBe(1200);
   const sum=await get<Summary>(request,'/register-sessions/'+shift+'/summary');
-  expect(sum.data).toMatchObject({expectedCashMinor:11200,cashDifferenceMinor:0});
+  expect(sum.data).toMatchObject({expectedCashMinor:11200,cashDifferenceMinor:0,closeAuditCount:1});
  });
 
  test('competing cash movement and shift close create a consistent immutable snapshot',async({request})=>{
@@ -92,6 +92,8 @@ test.describe('PR-H register cash integrity — real Worker + D1',()=>{
   const retry=await post<{data:{id:string;closedAt:number;closingCashMinor:number}}>(
    request,'/register-sessions/'+shift+'/close',closing,m,200,closeKey);
   expect(retry.data.closingCashMinor).toBe(10000);
+  const reviewed=await get<{data:{closeAuditCount:number}}>(request,'/register-sessions/'+shift+'/summary');
+  expect(reviewed.data.closeAuditCount).toBe(1);
  });
 
 
