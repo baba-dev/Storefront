@@ -329,4 +329,52 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
   });
  });
 
+ test('Woo stock unmanaged variations are never silently enabled or overwritten',async({request})=>{
+  const owner=await registerMerchant(request,'Woo Remote Stock Ownership');
+  await mockControl(request,owner,'reset');
+  await mockControl(request,owner,'variation',{id:401,price:'118.00',
+   sku:'COTTON-BLUE',manage_stock:false});
+  const conn=await post<{data:{id:string}}>(request,'/integrations/woocommerce/connect',{
+   url:'https://shop.example.com',consumerKey:'ck_test_1234567890',
+   consumerSecret:'cs_test_1234567890',fulfillmentStoreId:owner.storeId
+  },owner,201);
+  await post(request,'/integrations/woocommerce/sync',{page:1},owner,202);
+  await work(request,owner,6);
+  const items=await get<{data:Array<{id:string;remoteVariationId:number;remoteStockMode:string}>}>(
+   request,'/integrations/woocommerce/mappings');
+  const unmanaged=items.data.find(x=>x.remoteVariationId===401);
+  expect(unmanaged?.remoteStockMode).toBe('unmanaged');
+  const approval=await post<{data:{localVariantId:string}}>(
+   request,'/integrations/woocommerce/mappings/'+unmanaged!.id+'/approve',{},owner,200);
+  await post(request,'/inventory/adjustments',{
+   storeId:owner.storeId,variantId:approval.data.localVariantId,
+   delta:8,reason:'Local stock for unmanaged Woo item'
+  },owner,201);
+  await post(request,'/integrations/woocommerce/resume',{},owner,200);
+  await work(request,owner,6);
+  let remote=await mockControl(request,owner,'state');
+  expect(remote.stocks['401'],'Unmanaged Woo stock must not be touched').toBe(5);
+  await post(request,'/inventory/adjustments',{
+   storeId:owner.storeId,variantId:approval.data.localVariantId,
+   delta:1,reason:'Local receipt while Woo unmanaged'
+  },owner,201);
+  await work(request,owner,6);
+  remote=await mockControl(request,owner,'state');
+  expect(remote.stocks['401'],'Unmanaged Woo stock must not be touched').toBe(5);
+
+  // Merchant changes the Woo variation to variation-managed and explicitly
+  // initiates stock sync; only then may the absolute quantity be published.
+  await mockControl(request,owner,'variation',{id:401,price:'118.00',
+   sku:'COTTON-BLUE',manage_stock:true});
+  await post(request,'/integrations/woocommerce/sync',{page:1},owner,202);
+  await work(request,owner,6);
+  const remapped=await get<{data:Array<{id:string;remoteStockMode:string}>}>(
+   request,'/integrations/woocommerce/mappings');
+  expect(remapped.data.find(x=>x.id===unmanaged!.id)?.remoteStockMode).toBe('variation');
+  await post(request,'/integrations/woocommerce/push-stock',{limit:25},owner,202);
+  await work(request,owner,6);
+  remote=await mockControl(request,owner,'state');
+  expect(remote.stocks['401']).toBe(9);
+ });
+
 });
