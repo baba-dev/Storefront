@@ -76,9 +76,14 @@ export async function retryPendingSale(
   if(body.idempotencyKey!==leased.idempotencyKey||
    typeof body.registerSessionId!=='string')throw Error('IMMUTABLE_REQUEST_MISMATCH');
   const receipt=await api.checkout(body);
-  await finishPendingSale(leased.key,token,{
-   status:'confirmed',orderId:receipt.order.id,orderNumber:receipt.order.number
-  });
+  // Once the server returned a confirmed receipt, a LOCAL IndexedDB failure
+  // cannot turn that real payment into a rejected/cancelled transaction.
+  // The original journal remains and is safely idempotent on a later retry.
+  try{
+   await finishPendingSale(leased.key,token,{
+    status:'confirmed',orderId:receipt.order.id,orderNumber:receipt.order.number
+   });
+  }catch{/* Checkout is server-confirmed; preserve the original journal for retry. */}
   return {key:leased.key,outcome:'confirmed',receipt};
  }catch(error){
   const friendly=describeError(error);
