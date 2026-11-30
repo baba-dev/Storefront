@@ -334,6 +334,15 @@ export type Woo2Diagnostics={
 export type Woo2DeadLetter={
  id:string;sourceKind:string;sourceId:string;errorCode:string;attempts:number;createdAt:number;
 };
+export type Woo2Job={
+ id:string;kind:string;targetId:string|null;state:string;attempts:number;
+ nextAttemptAt:number;leaseUntil:number|null;lastError:string|null;
+ createdAt:number;updatedAt:number;
+};
+export type Woo2SyncRun={
+ id:string;kind:string;cursor:string|null;scanned:number;updated:number;
+ conflicts:number;startedAt:number;completedAt:number|null;errorCode:string|null;
+};
 export type Woo2OnlineOrder={
  id:string;externalOrderId:string;status:string;stockState:string;totalMinor:number;
  currency:string;createdAt:number
@@ -351,6 +360,10 @@ export const woo2Api={
  lines:(remoteId:string)=>many<Woo2OrderLine>(wooPath+'/orders/'+encodeURIComponent(remoteId)),
  diagnostics:()=>one<Woo2Diagnostics>(wooPath+'/diagnostics'),
  deadLetters:()=>many<Woo2DeadLetter>(wooPath+'/dead-letters'),
+ jobs:()=>many<Woo2Job>(wooPath+'/jobs'),
+ syncRuns:()=>many<Woo2SyncRun>(wooPath+'/sync-runs'),
+ remap:(mappingId:string,localVariantId:string,reason:string)=>one(wooPath+'/mappings/'+mappingId+'/remap',
+  {method:'POST',json:{localVariantId,reason}}),
  approve:(mappingId:string,body:{localVariantId?:string;fulfillmentStoreId?:string})=>
   one<{id:string;state:string}>(wooPath+'/mappings/'+mappingId+'/approve',{method:'POST',json:body}),
  resolve:(id:string,resolution:string)=>one(wooPath+'/conflicts/'+id+'/resolve',{method:'POST',json:{resolution}}),
@@ -361,6 +374,7 @@ export const woo2Api={
  syncOrders:()=>one(wooPath+'/sync-orders',{method:'POST',json:{page:1}}),
  pushStock:()=>one(wooPath+'/push-stock',{method:'POST',json:{limit:50}}),
  redrive:(id:string)=>one(wooPath+'/dead-letters/'+id+'/redrive',{method:'POST',json:{}}),
+ retryJob:(id:string)=>one(wooPath+'/jobs/'+id+'/retry',{method:'POST',json:{}}),
  restock:(orderId:string,lineId:string,quantity:number)=>one(
   wooPath+'/orders/'+encodeURIComponent(orderId)+'/lines/'+encodeURIComponent(lineId)+'/restock',
   {method:'POST',json:{quantity}})

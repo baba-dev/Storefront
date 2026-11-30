@@ -2,7 +2,7 @@ import {useEffect,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {AlertTriangle,Check,Clock,Package,RefreshCw,ShieldCheck} from 'lucide-react';
 import {Banner,Button,DataGrid,Dialog,Field,Input,Panel,Select,StatusBadge,Textarea,useToast} from '@storefront/ui';
-import {woo2Api,type Woo2Mapping,type Woo2Conflict,type Woo2DeadLetter,type Woo2OnlineOrder} from '../../api/live';
+import {woo2Api,type Woo2Mapping,type Woo2Conflict,type Woo2DeadLetter,type Woo2OnlineOrder,type Woo2Job,type Woo2SyncRun} from '../../api/live';
 import type {WooStatus} from '../../api';
 import {useSession} from '../../state/session';
 import {describeError} from '../../lib/errors';
@@ -26,6 +26,9 @@ export function Woo2Workspace({status}:{status:WooStatus}){
  const [mappingChoices,setMappingChoices]=useState<Record<string,string>>({});
  const [busy,setBusy]=useState(false);
  const [resolveConflict,setResolveConflict]=useState<Woo2Conflict|null>(null);
+ const [remap,setRemap]=useState<Woo2Mapping|null>(null);
+ const [remapChoice,setRemapChoice]=useState('');
+ const [remapReason,setRemapReason]=useState('');
  const [resolution,setResolution]=useState('');
  const [retry,setRetry]=useState<Woo2DeadLetter|null>(null);
  const [selectedOrder,setSelectedOrder]=useState<string|null>(null);
@@ -35,6 +38,8 @@ export function Woo2Workspace({status}:{status:WooStatus}){
  const conflicts=useQuery({queryKey:['woo2','conflicts'],queryFn:woo2Api.conflicts,enabled});
  const diagnostics=useQuery({queryKey:['woo2','diagnostics'],queryFn:woo2Api.diagnostics,enabled,refetchInterval:30000});
  const dead=useQuery({queryKey:['woo2','dead'],queryFn:woo2Api.deadLetters,enabled});
+ const jobs=useQuery({queryKey:['woo2','jobs'],queryFn:woo2Api.jobs,enabled});
+ const syncRuns=useQuery({queryKey:['woo2','sync-runs'],queryFn:woo2Api.syncRuns,enabled});
  const orders=useQuery({queryKey:['woo2','orders'],queryFn:woo2Api.orders,enabled});
  const lines=useQuery({queryKey:['woo2','order-lines',selectedOrder],queryFn:()=>woo2Api.lines(selectedOrder!),
   enabled:enabled&&selectedOrder!==null});
@@ -125,7 +130,9 @@ export function Woo2Workspace({status}:{status:WooStatus}){
          <option value="">Create new variant</option>
          {variants.map(v=><option key={v.id} value={v.id}>{v.label}</option>)}
         </Select>},
-       {key:'action',header:'Review',align:'right',render:m=>m.state==='approved'?null:
+       {key:'action',header:'Review',align:'right',render:m=>m.state==='approved'?
+        <Button size="sm" variant="secondary" disabled={busy||status.syncState==='active'}
+         onClick={()=>{setRemap(m);setRemapChoice(m.localVariantId??'');setRemapReason('');}}>Remap</Button>:
         <Button size="sm" disabled={busy||status.syncState==='active'||m.state==='archived'||m.remotePriceMinor===null}
          onClick={()=>perform('Variation mapping approved',()=>woo2Api.approve(m.id,{
           localVariantId:mappingChoices[m.id]||m.localVariantId||undefined
@@ -170,6 +177,32 @@ export function Woo2Workspace({status}:{status:WooStatus}){
      </div>)}
     </div>
    </Panel>
+   <Panel title="Pending and retrying jobs" description="Every job remains in D1 until it completes or is reviewed as a dead letter." flush>
+    <DataGrid<Woo2Job> caption="WooCommerce job status" rows={jobs.data??[]}
+     loading={jobs.isPending} rowKey={j=>j.id} emptyTitle="No scheduled jobs"
+     columns={[
+      {key:'kind',header:'Operation',render:j=><><strong>{j.kind}</strong>
+       <span className="cell-sub">{j.targetId??'All records'}</span></>},
+      {key:'state',header:'Status',render:j=><StatusBadge tone={tone(j.state)}>{j.state}</StatusBadge>},
+      {key:'attempts',header:'Attempts',render:j=>j.attempts},
+      {key:'error',header:'Last error',render:j=>j.lastError??'—'},
+      {key:'action',header:'Recovery',align:'right',render:j=>j.state==='retry'?
+       <Button size="sm" variant="secondary" disabled={busy||status.syncState!=='active'}
+        onClick={()=>perform('Retry requested',()=>woo2Api.retryJob(j.id))}>Retry now</Button>:null}
+     ]}/>
+   </Panel>
+   <Panel title="Reconciliation history" description="Recorded product and order discovery batches, including source paging." flush>
+    <DataGrid<Woo2SyncRun> caption="WooCommerce synchronization history"
+     rows={syncRuns.data??[]} loading={syncRuns.isPending} rowKey={r=>r.id}
+     emptyTitle="No reconciliation runs recorded"
+     columns={[
+      {key:'kind',header:'Run',render:r=>r.kind},
+      {key:'cursor',header:'Page',render:r=>r.cursor??'—'},
+      {key:'scanned',header:'Scanned',render:r=>r.scanned},
+      {key:'updated',header:'Queued',render:r=>r.updated},
+      {key:'at',header:'When',render:r=>stamp(r.startedAt)}
+     ]}/>
+   </Panel>
    <Panel title="Dead-letter recovery" description="Failures remain durable after Queue retention expires. Review the reason before redriving." flush>
     <DataGrid<Woo2DeadLetter> caption="Dead letter events" rows={dead.data??[]}
      loading={dead.isPending} rowKey={d=>d.id} emptyTitle="No dead-letter jobs"
@@ -182,6 +215,33 @@ export function Woo2Workspace({status}:{status:WooStatus}){
      ]}/>
    </Panel>
 
+   <Dialog open={remap!==null} onClose={()=>setRemap(null)}
+    title="Review variation remapping" footer={<>
+     <Button variant="secondary" onClick={()=>setRemap(null)}>Cancel</Button>
+     <Button disabled={busy||!remapChoice||remapReason.trim().length<3}
+      onClick={()=>{
+       if(!remap)return;const id=remap.id;
+       perform('Variation safely remapped',()=>woo2Api.remap(id,remapChoice,remapReason.trim()));
+       setRemap(null);
+      }}>Confirm remap</Button>
+    </>}>
+    <div className="stack">
+     <Banner tone="warn" title="Protect previous sales and stock">
+      Remapping is blocked when this variation has any recorded physical stock effects.
+      Pause synchronization before changing approved product identity.
+     </Banner>
+     <Field label="Target local variant" required>
+      <Select value={remapChoice} onChange={e=>setRemapChoice(e.target.value)}>
+       <option value="">Select a variant</option>
+       {variants.map(v=><option key={v.id} value={v.id}>{v.label}</option>)}
+      </Select>
+     </Field>
+     <Field label="Reason for remapping" required>
+      <Textarea value={remapReason} onChange={e=>setRemapReason(e.target.value)}
+       placeholder="Why is this variation linked to the new product?" />
+     </Field>
+    </div>
+   </Dialog>
    <Dialog open={resolveConflict!==null} onClose={()=>setResolveConflict(null)}
     title="Resolve WooCommerce conflict" footer={<>
      <Button variant="secondary" onClick={()=>setResolveConflict(null)}>Cancel</Button>
