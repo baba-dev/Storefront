@@ -50,7 +50,7 @@ catalog.get('/products',async c=>{
  return c.json({data:results.slice(0,limit),page:{cursor:results.length>limit?String(results[limit-1]?.id):null}});
 });
 catalog.post('/products',async c=>{
- const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),productInputSchema.extend({categoryId:id.nullish(),variantName:z.string().max(180).optional(),barcode:z.string().max(80).optional()}));
+ const p=requirePermission(c,'catalog:price'),body=parseBody(await jsonBody(c),productInputSchema.extend({categoryId:id.nullish(),variantName:z.string().max(180).optional(),barcode:z.string().max(80).optional()}));
  const org=await c.env.DB.prepare('SELECT currency FROM organizations WHERE id=?').bind(p.organizationId).first<{currency:string}>();
  if(body.currency!==org?.currency)fail('CURRENCY_MISMATCH','Product currency must match organization currency.',422);
  if(body.categoryId){
@@ -76,7 +76,7 @@ catalog.get('/products/:id',async c=>{
  const p=requirePermission(c,'catalog:read');const item=await c.env.DB.prepare('SELECT id,name,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
  if(!item)fail('NOT_FOUND','Product not found.',404);
  const variants=await c.env.DB.prepare('SELECT id,name,sku,barcode,price_minor AS priceMinor,cost_minor AS costMinor,tax_rate_bps AS taxRateBps,tax_mode AS taxMode,currency,track_stock AS trackStock FROM variants WHERE product_id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).all();
- return c.json(asData({...item,variants:variants.results}));
+ return c.json(asData({...item,variants:p.role==='cashier'?variants.results.map(({costMinor,...row})=>row):variants.results}));
 });
 catalog.patch('/products/:id',async c=>{
  const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),productPatch);
@@ -104,10 +104,10 @@ catalog.get('/variants',async c=>{
  AND (?='' OR v.sku=? OR v.barcode=?) AND v.id>? ORDER BY v.id LIMIT ?`)
  .bind(p.organizationId,productId,productId,search,search,search,cursor,limit+1).all();
  const data=rows.results as Record<string,unknown>[];
- return c.json({data:data.slice(0,limit),page:{cursor:data.length>limit?String(data[limit-1]?.id):null}});
+ return c.json({data:p.role==='cashier'?data.slice(0,limit).map(({costMinor,...row})=>row):data.slice(0,limit),page:{cursor:data.length>limit?String(data[limit-1]?.id):null}});
 });
 catalog.post('/variants',async c=>{
- const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),variantInput);
+ const p=requirePermission(c,'catalog:price'),body=parseBody(await jsonBody(c),variantInput);
  await belongsToProduct(c,body.productId);
  const org=await c.env.DB.prepare('SELECT currency FROM organizations WHERE id=?').bind(p.organizationId).first<{currency:string}>();
  const variantId=apiId();
@@ -117,6 +117,8 @@ catalog.post('/variants',async c=>{
 });
 catalog.patch('/variants/:id',async c=>{
  const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),variantPatch);
+ if(body.priceMinor!==undefined||body.costMinor!==undefined||body.taxRateBps!==undefined||body.taxMode!==undefined)
+  requirePermission(c,'catalog:price');
  const row=await c.env.DB.prepare('SELECT * FROM variants WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<Record<string,unknown>>();
  if(!row)fail('NOT_FOUND','Variant not found.',404);
  try{await c.env.DB.prepare('UPDATE variants SET name=?,sku=?,barcode=?,price_minor=?,cost_minor=?,track_stock=?,tax_rate_bps=?,tax_mode=? WHERE id=? AND organization_id=?')
@@ -234,7 +236,7 @@ catalog.post('/inventory/transfers/:id/receive',async c=>{
  * A batch either commits entirely or rolls back.
  */
 catalog.post('/catalog/imports',async c=>{
- const p=requirePermission(c,'catalog:write');
+ const p=requirePermission(c,'catalog:price');
  const schema=z.object({dryRun:z.boolean().default(true),storeId:id.optional(),
   rows:z.array(z.object({
    name:z.string().trim().min(1).max(180),
