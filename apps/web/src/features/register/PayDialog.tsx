@@ -6,7 +6,7 @@ import type { CheckoutBody, Receipt, TenderMethod } from '../../api';
 import { effectiveLineDiscounts, estimateTotals, cartItemCount, type CartState } from '../../state/cart';
 import { retryPendingSale, submitCheckout, type SaleSummary } from '../../state/sales-queue';
 import { offlineDB, type Scope } from '../../lib/offline-db';
-import { isOnline } from '../../state/connectivity';
+import { isOnline, useConnectivity } from '../../state/connectivity';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
 import { minorDigits, roundCash } from '../../lib/money';
@@ -15,13 +15,13 @@ import { newId } from '../../lib/format';
 import type { FriendlyError } from '../../lib/errors';
 import { ReceiptActions } from './Receipt';
 
-type Phase = 'entry' | 'submitting' | 'receipt' | 'unconfirmed' | 'provisional';
+type Phase = 'entry' | 'submitting' | 'receipt' | 'unconfirmed' | 'provisional' | 'conflict';
 const METHODS: { id: TenderMethod; label: string; icon: typeof Banknote; note: string }[] = [
   { id: 'cash', label: 'Cash', icon: Banknote, note: 'Cash received by the cashier' },
   { id: 'external_card', label: 'Card', icon: CreditCard, note: 'Charged on a separate card terminal' },
   { id: 'manual_upi', label: 'UPI', icon: QrCode, note: 'Customer paid by UPI; confirmed by you' },
 ];
-export const provisionalEnabledFor = (mode: 'live' | 'demo') => mode === 'demo' || import.meta.env.VITE_PROVISIONAL_QUEUE === 'true';
+export const provisionalEnabledFor = (mode: 'live' | 'demo') => mode === 'live' || mode === 'demo';
 
 /** Suggest "round up" cash amounts in minor units. */
 export function cashSuggestions(totalMinor: number, currency: string, locale: string): number[] {
@@ -36,7 +36,8 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
   open: boolean; onClose: () => void; cart: CartState; scope: Required<Scope>; sessionId: string;
   onFinished: () => void; onSessionClosed: () => void; onStockConflict: (details: unknown) => void;
 }) {
-  const { api, mode } = useSession();
+  const { api, mode, accountId, organizationId, offlineSession } = useSession();
+  const online = useConnectivity(s=>s.browserOnline&&s.serviceReachable);
   const { fmt, currency, locale } = useMoney();
   const qc = useQueryClient();
   const estimate = useMemo(() => estimateTotals(cart), [cart]);
@@ -44,6 +45,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
   const [tenderMinor, setTenderMinor] = useState(0);
   const [digits, setDigits] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const [provisionalAck, setProvisionalAck] = useState(false);
   const [phase, setPhase] = useState<Phase>('entry');
   const [key, setKey] = useState(newId);
   const [error, setError] = useState<FriendlyError | null>(null);
@@ -51,17 +53,18 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const unit = 10 ** minorDigits(currency, locale);
 
-  useEffect(() => { if (open) { setPhase('entry'); setMethod('cash'); setTenderMinor(estimate.totalMinor); setDigits(''); setConfirmed(false); setError(null); setReceipt(null); setKey(newId()); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { setPhase('entry'); setMethod('cash'); setTenderMinor(estimate.totalMinor); setDigits(''); setConfirmed(false); setProvisionalAck(false); setError(null); setReceipt(null); setKey(newId()); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const total = estimate.totalMinor;
   const tender = method === 'cash' ? tenderMinor : total;
   const change = method === 'cash' ? Math.max(0, tenderMinor - total) : 0;
-  const canCharge = cart.lines.length > 0 && (method === 'cash' ? tenderMinor >= total : confirmed);
+  const canCharge = cart.lines.length > 0 && (!online ? (method === 'cash' && provisionalAck && tenderMinor >= total) : (method === 'cash' ? tenderMinor >= total : confirmed));
   const busy = phase === 'submitting';
 
   const finish = () => { onFinished(); onClose(); };
 
   const charge = async () => {
+    if(!canCharge)return;
     setPhase('submitting'); setError(null);
     const discounts = effectiveLineDiscounts(cart);
     const body: CheckoutBody = {
@@ -70,7 +73,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
       tender: { method, amountMinor: tender, ...(method !== 'cash' ? {attestedByCashier:confirmed} : {}) }, ...(cart.customer ? { customerId: cart.customer.id } : {}),
     };
     const summary: SaleSummary = { estimatedTotalMinor: total, currency, itemCount: cartItemCount(cart.lines), lines: cart.lines.map((l) => ({ name: l.name, quantity: l.quantity })), method, createdLabel: new Date().toISOString() };
-    const res = await submitCheckout({ api, scope, body, summary, online: isOnline(), provisionalEnabled: provisionalEnabledFor(mode) });
+    const res = await submitCheckout({ api, scope, body, summary, online: isOnline(), provisionalEnabled: provisionalEnabledFor(mode) && provisionalAck });
     if (res.kind === 'confirmed') {
       setReceipt(res.receipt); setPhase('receipt');
       void qc.invalidateQueries({ queryKey: ['inventory'] }); void qc.invalidateQueries({ queryKey: ['orders'] }); void qc.invalidateQueries({ queryKey: ['report'] });
@@ -89,12 +92,16 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     const rec = await offlineDB.pendingSales.get(pendingKey);
     if (!rec) { setPhase('entry'); return; }
     setPhase('submitting');
-    const res = await retryPendingSale(api, rec);
+    if(!isOnline()||offlineSession)return;
+    const current=await api.me().catch(()=>null);
+    if(!current||current.user.id!==accountId||current.organization?.id!==organizationId)return;
+    const res = await retryPendingSale(api, rec, scope, true);
     if (res.outcome === 'confirmed') { setReceipt(res.receipt); setPhase('receipt'); void qc.invalidateQueries({ queryKey: ['inventory'] }); void qc.invalidateQueries({ queryKey: ['orders'] }); }
-    else { setError(res.error); setPhase(res.outcome === 'conflict' ? 'entry' : 'unconfirmed'); if (res.outcome === 'conflict') setKey(newId()); }
+    else if(res.outcome==='busy'){setPhase('unconfirmed');}
+    else { setError(res.error); setPhase(res.outcome === 'conflict' ? 'conflict' : 'unconfirmed'); }
   };
 
-  const title = phase === 'receipt' ? 'Payment recorded' : phase === 'unconfirmed' ? 'Payment not confirmed' : phase === 'provisional' ? 'Saved on this device only' : 'Take payment';
+  const title = phase === 'receipt' ? 'Payment recorded' : phase === 'unconfirmed' ? 'Payment not confirmed' : phase === 'provisional' ? 'Saved on this device only' : phase === 'conflict' ? 'Manager review required' : 'Take payment';
   const mismatch = receipt && receipt.order.totalMinor !== total;
 
   return (
@@ -104,14 +111,19 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
           <Button size="lg" loading={busy} disabled={!canCharge} onClick={charge} data-testid="charge">{busy ? 'Waiting for server…' : `Charge ${fmt(total)}`}</Button></>
       ) : phase === 'receipt' ? <Button size="lg" onClick={finish} data-autofocus>New sale</Button>
       : phase === 'provisional' ? <Button size="lg" onClick={finish} data-autofocus>Start next sale</Button>
-      : <><Button variant="secondary" onClick={() => { onFinished(); onClose(); }}>Keep as unsynced &amp; continue</Button><Button icon={<RefreshCw size={16} aria-hidden />} onClick={retry}>Retry safely</Button></>}>
+      : phase === 'conflict' ? <Button size="lg" onClick={finish}>Leave in manager review queue</Button>
+      : <><Button variant="secondary" onClick={() => { onFinished(); onClose(); }}>Keep as unsynced &amp; continue</Button>
+        <Button icon={<RefreshCw size={16} aria-hidden />} disabled={!online||offlineSession} onClick={retry}>Retry safely</Button></>}>
       {(phase === 'entry' || phase === 'submitting') && (
         <div className="stack">
           {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
           <div className="pay-amount"><span className="muted">Amount due <small>(estimate — the server confirms the final total)</small></span><strong data-testid="amount-due">{fmt(total)}</strong></div>
+          {!online ? <Banner tone="warn" title="Offline · transactions are not confirmed">
+            Cash may be accepted provisionally after you acknowledge the risk. Stock is not reserved, and the last known shift may have closed. Card and UPI cannot be accepted offline.
+          </Banner> : null}
           <div role="radiogroup" aria-label="Payment method" className="method-tabs">
             {METHODS.map((m) => (
-              <button key={m.id} type="button" role="radio" aria-checked={method === m.id} className="method" onClick={() => setMethod(m.id)} disabled={busy}><m.icon size={22} aria-hidden />{m.label}</button>
+              <button key={m.id} type="button" role="radio" aria-checked={method === m.id} className="method" onClick={() => setMethod(m.id)} disabled={busy||(!online&&m.id!=='cash')}><m.icon size={22} aria-hidden />{m.label}</button>
             ))}
           </div>
           {method === 'cash' ? (
@@ -124,6 +136,8 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
               <NumericKeypad value={digits} onChange={(d) => { setDigits(d); setTenderMinor(d ? Number(d) * unit : 0); }} />
               <div className="row-between"><span className="muted">Change due</span><strong className="mono" data-testid="change">{fmt(change)}</strong></div>
               {tenderMinor < total ? <span className="sf-error-text">Cash received is less than the amount due.</span> : null}
+              {!online?<Checkbox checked={provisionalAck} onChange={e=>setProvisionalAck(e.target.checked)}
+               label="I have received this cash and understand this is NOT a completed sale, stock reservation or final receipt. It may need refund/review after reconnection."/>:null}
             </div>
           ) : (
             <div className="stack" style={{ gap: 12 }}>
@@ -148,6 +162,9 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
           <StatusBadge tone="warn">Outcome unknown</StatusBadge>
         </div>
       ) : null}
+      {phase === 'conflict' ? <Banner tone="danger" title="Server rejected this saved sale">
+        {error?.message} The original request and payment reference are retained for manager review. Do not charge again or issue a final receipt until the cash and stock discrepancy is settled.
+      </Banner> : null}
       {phase === 'provisional' ? (
         <div className="stack">
           <Banner tone="warn" title="Provisional cash sale — not recorded by the server.">You are offline. This cash sale is saved on this device and will be sent when the connection returns. Stock is not reserved and it may be rejected if items sold out or the shift closed. Give the customer a handwritten note, not a final receipt.</Banner>
