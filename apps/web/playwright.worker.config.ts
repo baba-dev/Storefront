@@ -12,13 +12,12 @@ export default defineConfig({
   reporter: [['list'], ['html', { outputFolder: 'playwright-worker-report', open: 'never' }]],
   use: {
     ...devices['Desktop Chrome'],
-    baseURL: 'http://localhost:5173',
+    baseURL: 'http://localhost:8787',
     serviceWorkers: 'block',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  webServer: [
-    { command: 'pnpm --filter @storefront/api exec wrangler dev --local --port 8787', url: 'http://localhost:8787/api/health', reuseExistingServer: false, timeout: 120_000, cwd: '../..' },
-    { command: 'pnpm dev', url: 'http://localhost:5173', reuseExistingServer: false, timeout: 120_000 },
-  ],
+  // Wrangler serves both built SPA assets and /api/v1 on ONE origin, like production.
+  webServer: { command: 'pnpm --filter @storefront/api exec wrangler dev --local --port 8787',
+    url: 'http://localhost:8787/api/health', reuseExistingServer: false, timeout: 120_000, cwd: '../..' },
 });
