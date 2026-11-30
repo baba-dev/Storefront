@@ -141,6 +141,19 @@ export function createMockApi(opts: MockOptions = {}) {
     const rcv = path.match(/^\/inventory\/transfers\/([^/]+)\/receive$/);
     if (rcv && method === 'POST') { const t = s.transfers.find((x) => x.id === rcv[1]); if (!t) return err(route, 404, 'NOT_FOUND', 'Transfer not found.'); if (t.status !== 'sent') return err(route, 409, 'ALREADY_RECEIVED', 'Transfer has already been received.'); t.status = 'received'; t.receivedAt = Math.floor(Date.now() / 1000); return json(route, 200, { data: { id: t.id } }); }
     const cm = path.match(/^\/register-sessions\/([^/]+)\/cash-movements$/);
+    if (cm && method === 'GET') {
+      const sess=s.sessions.find(x=>x.id===cm[1]);
+      if(!sess)return err(route,404,'NOT_FOUND','Register session not found.');
+      const events=s.cashMovements.filter(x=>x.sessionId===cm[1])
+        .map((x,i)=>({...x,createdAt:Math.floor(Date.now()/1000)-i,actorId:user.id}))
+        .reverse();
+      const cursor=url.searchParams.get('cursor');
+      const at=cursor?events.findIndex(x=>cursor.endsWith(':'+x.id)):-1;
+      const start=cursor?(at<0?events.length:at+1):0;
+      const page=events.slice(start,start+30);
+      return json(route,200,{data:page,page:{cursor:start+30<events.length?
+        `${page.at(-1)?.createdAt}:${page.at(-1)?.id}`:null}});
+    }
     if (cm && method === 'POST') {
       const key = req.headers()['idempotency-key'];
       if (!key || key !== body.idempotencyKey) return err(route, 422, 'IDEMPOTENCY_REQUIRED', 'Cash movement requires matching key');
