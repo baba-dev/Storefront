@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { StorefrontApiError } from '../../lib/api';
-import { clearDrawerPending, readDrawerPending, stageDrawerPending, type PendingDrawerMovement, type PendingDrawerClose } from '../../state/cash-requests';
+import { clearDrawerPending, findUnconfirmedClose, readDrawerPending, stageDrawerPending, type PendingDrawerMovement, type PendingDrawerClose } from '../../state/cash-requests';
 import { newId } from '../../lib/format';
 import { Banknote } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -15,12 +15,33 @@ import { tenderLabel } from '../../lib/receipt-text';
 import { formatDateTime } from '../../lib/format';
 
 export function OpenShift({ registers, registerId, onPick }: { registers: Register[]; registerId: string | null; onPick: (id: string) => void }) {
-  const { api, can } = useSession();
+  const { api, can, accountId, organizationId } = useSession();
   const { fmt, currency, locale } = useMoney();
   const qc = useQueryClient();
   const [digits, setDigits] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FriendlyError | null>(null);
+  const [recovery, setRecovery] = useState<PendingDrawerClose|null>(()=>
+    registerId?findUnconfirmedClose(accountId,organizationId,registerId):null);
+  const [recoveryBusy,setRecoveryBusy]=useState(false);
+  const [recovered,setRecovered]=useState<RegisterSession|null>(null);
+  useEffect(()=>{
+    setRecovery(registerId?findUnconfirmedClose(accountId,organizationId,registerId):null);
+  },[accountId,organizationId,registerId]);
+  const recoverPreviousClose=async()=>{
+    if(!recovery)return;
+    setRecoveryBusy(true);setError(null);
+    try{
+      const report=await api.closeSession(recovery.sessionId,{
+        countedCashMinor:recovery.countedCashMinor,notes:recovery.notes,
+        idempotencyKey:recovery.idempotencyKey
+      });
+      clearDrawerPending('close',{accountId,organizationId,sessionId:recovery.sessionId});
+      setRecovery(null);setRecovered(report);
+      if(registerId)await qc.invalidateQueries({queryKey:['session',registerId]});
+    }catch(e){setError(describeError(e));}
+    finally{setRecoveryBusy(false);}
+  };
   const digitsPerMajor = minorDigits(currency, locale);
   // Keypad enters whole currency units; "exact" decimals can be typed in Settings/Shift screens if needed.
   const openingMinor = digitsToMinor(digits) * 10 ** digitsPerMajor;
@@ -38,11 +59,17 @@ export function OpenShift({ registers, registerId, onPick }: { registers: Regist
     <div className="page" style={{ maxWidth: 560 }}>
       <div><div className="eyebrow">Start your day</div><h1>Open a shift</h1><p>Count the cash in the drawer and enter the opening float.</p></div>
       {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
+      {recovery ? <div className="sf-panel stack" style={{padding:20}}>
+        <Banner tone="warn" title="Unconfirmed previous shift close">This register may already have closed. The original close reference was recovered from this browser. Confirm that previous close before opening a new shift or recording new cash movements.</Banner>
+        <p className="muted">Previously counted {fmt(recovery.countedCashMinor)} · original reference {recovery.idempotencyKey.slice(0,8)}</p>
+        <Button disabled={recoveryBusy} loading={recoveryBusy} onClick={recoverPreviousClose}>Recover original close</Button>
+      </div>:null}
+      {recovered ? <Banner tone="success" title="Previous shift close confirmed">Expected {fmt(recovered.expectedCashMinor??0)} · counted {fmt(recovered.countedCashMinor??0)} · variance {fmt(recovered.varianceMinor??0)}. You can now start a new shift.</Banner>:null}
       <div className="sf-panel stack" style={{ padding: 24 }}>
         <Field label="Register"><Select value={registerId ?? ''} onChange={(e) => onPick(e.target.value)}><option value="" disabled>Choose a register</option>{registers.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></Field>
         <div className="pay-amount"><span className="muted">Opening cash</span><strong data-testid="opening-cash">{fmt(openingMinor)}</strong></div>
         <NumericKeypad value={digits} onChange={setDigits} />
-        <Button size="lg" icon={<Banknote size={20} aria-hidden />} loading={busy} disabled={!registerId} onClick={open}>Open shift</Button>
+        <Button size="lg" icon={<Banknote size={20} aria-hidden />} loading={busy} disabled={!registerId||Boolean(recovery)||recoveryBusy} onClick={open}>Open shift</Button>
       </div>
     </div>
   );
@@ -62,14 +89,18 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
   useEffect(()=>{
     const saved=readDrawerPending<PendingDrawerClose>('close',{accountId,organizationId,sessionId:session.id});
     setPendingClose(saved);setUnknownClose(Boolean(saved));
-  },[accountId,organizationId,session.id]);
+    if(saved){
+      setCounted(String(saved.countedCashMinor / 10**minorDigits(currency,locale)));
+      setNotes(saved.notes??'');
+    }
+  },[accountId,organizationId,session.id,currency,locale]);
   const minor = parseMajor(counted, currency, locale);
 
   const submit = async () => {
     if (!pendingClose && minor === null) return;
     // Unknown outcomes always retry the ORIGINAL close key and body, not a new
     // count. D1 either returns the closed snapshot or rejects a competing close.
-    const body=pendingClose??{countedCashMinor:minor!,notes:notes.trim()||undefined,idempotencyKey:newId(),sessionId:session.id};
+    const body=pendingClose??{countedCashMinor:minor!,notes:notes.trim()||undefined,idempotencyKey:newId(),sessionId:session.id,registerId:session.registerId};
     try{stageDrawerPending('close',scope,body);}
     catch{
       setError(describeError(new StorefrontApiError('DRAWER_JOURNAL_UNAVAILABLE',
@@ -139,7 +170,12 @@ export function CashMovementDialog({ open, sessionId, onClose }: { open: boolean
   useEffect(()=>{
     const saved=readDrawerPending<PendingDrawerMovement>('movement',{accountId,organizationId,sessionId});
     setPending(saved);setUnknown(Boolean(saved));
-  },[accountId,organizationId,sessionId]);
+    if(saved){
+      setDir(saved.amountMinor<0?'out':'in');
+      setAmount(String(Math.abs(saved.amountMinor) / 10**minorDigits(currency,locale)));
+      setReason(saved.reason);
+    }
+  },[accountId,organizationId,sessionId,currency,locale]);
   const minor = parseMajor(amount, currency, locale);
   const valid = minor !== null && minor > 0 && reason.trim().length >= 3;
 
