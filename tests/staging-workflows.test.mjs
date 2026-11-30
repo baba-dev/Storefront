@@ -1,0 +1,37 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=p=>readFileSync('.github/workflows/'+p,'utf8');
+test('ordinary staging code deploy cannot run remote migrations or alternate branches',()=>{
+ const d=read('deploy-staging.yml');
+ assert.match(d,/branches:\s*\[main\]/);
+ assert.doesNotMatch(d,/wrangler d1 migrations apply/);
+ assert.match(d,/d1-ops\.mjs check/);
+ assert.match(d,/refs\/heads\/main/);
+});
+test('schema mutations are separate, manually approved, backed up and verified',()=>{
+ const m=read('staging-d1-migrate.yml');
+ assert.match(m,/workflow_dispatch:/);
+ assert.doesNotMatch(m,/on:\s*\n\s*push:/);
+ for(const phrase of ['staging-db-change','APPLY_STAGING_D1_AFTER_BACKUP',
+  'D1_CHANGE_CONTROL_ENABLED','expected_main_sha','d1 export',
+  'd1-restore-drill.py','r2 object put','r2 object get','cmp ',
+  'wrangler d1 migrations apply','d1-ops.mjs check']){
+  assert.ok(m.includes(phrase),'Missing mandatory migration gate '+phrase);
+ }
+});
+test('daily backup stores only private R2 copy; never artifact-upload raw merchant SQL',()=>{
+ const b=read('deploy-d1-backup.yml');
+ assert.match(b,/r2 object put/);
+ assert.match(b,/r2 object get/);
+ assert.match(b,/d1-restore-drill.py/);
+ assert.doesNotMatch(b,/d1-staging-export/);
+ assert.match(b,/backup-evidence\.json/);
+});
+test('financial probes are opt-in on main and only use dedicated tenant secrets',()=>{
+ const a=read('staging-acceptance.yml');
+ assert.match(a,/staging-synthetic/);
+ assert.match(a,/STAGING_FINANCIAL_PROBES_ENABLED/);
+ assert.match(a,/EXPLICIT_SYNTHETIC_STAGING_CASH_ONLY/);
+ assert.match(a,/refs\/heads\/main/);
+});
