@@ -215,7 +215,7 @@ export const liveApi: Api = {
     const line=body.lines[0]!;
     const created=await one<{id:string}>('/api/v1/inventory/transfers',{
       method:'POST',json:{fromStoreId:body.fromStoreId,toStoreId:body.toStoreId,
-        variantId:line.variantId,quantity:line.quantity},idempotencyKey:key});
+        variantId:line.variantId,quantity:line.quantity,idempotencyKey:key},idempotencyKey:key});
     const rows=await many<ArrayTransfer>('/api/v1/inventory/transfers');
     const record=rows.find(t=>t.id===created.id);
     if(!record)throw new StorefrontApiError('RELOAD_REQUIRED','Transfer created. Refresh transfers to view it.',409);
