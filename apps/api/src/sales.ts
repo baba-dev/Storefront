@@ -1,12 +1,24 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { calculateLine, quoteSale, type SaleVariant } from '@storefront/domain';
+import { calculateLine, quoteSale, allocateRefundLine, type SaleVariant } from '@storefront/domain';
 import { checkoutRequestSchema } from '@storefront/contracts';
 import type { AppEnv, ApiContext } from './types';
 import { asData,apiId,now,fail,jsonBody,pageLimit,parseBody,principal,requirePermission,sqlError } from './types';
 import { sha256 } from './security';
 
 const sales=new Hono<AppEnv>();
+// Evaluated within the D1 UPDATE, not from a potentially stale pre-close API read.
+const expectedCashSql=`(SELECT rs.opening_cash_minor
+ + COALESCE((SELECT SUM(pay.amount_minor) FROM order_payments pay JOIN orders o ON o.id=pay.order_id
+  WHERE o.organization_id=rs.organization_id AND o.register_session_id=rs.id
+   AND o.status IN ('completed','partially_returned','returned') AND pay.method='cash'),0)
+ + COALESCE((SELECT SUM(cm.amount_minor) FROM cash_movements cm
+  WHERE cm.organization_id=rs.organization_id AND cm.register_session_id=rs.id),0)
+ - COALESCE((SELECT SUM(rf.amount_minor) FROM refunds rf JOIN orders o ON o.id=rf.order_id
+  WHERE rf.organization_id=rs.organization_id AND rf.method='cash'
+   AND (rf.cash_session_id=rs.id OR (rf.cash_session_id IS NULL AND o.register_session_id=rs.id))),0)
+ FROM register_sessions rs WHERE rs.id=register_sessions.id)`;
+
 const id=z.string().uuid();
 const minor=z.number().int().nonnegative().safe();
 const activeSession=async(c:ApiContext,sessionId:string)=>{
@@ -41,28 +53,29 @@ sales.get('/register-sessions/active',async c=>{
 });
 sales.get('/register-sessions/:id/summary',async c=>{
  const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
- const session=await c.env.DB.prepare('SELECT id,opening_cash_minor AS openingCashMinor,closed_at AS closedAt,closing_cash_minor AS closingCashMinor FROM register_sessions WHERE id=? AND organization_id=?').bind(sessionId,p.organizationId).first();
+ const session=await c.env.DB.prepare('SELECT id,opening_cash_minor AS openingCashMinor,closed_at AS closedAt,closing_cash_minor AS closingCashMinor,expected_cash_at_close_minor AS expectedCashAtCloseMinor,cash_variance_at_close_minor AS cashVarianceAtCloseMinor FROM register_sessions WHERE id=? AND organization_id=?').bind(sessionId,p.organizationId).first();
  if(!session)fail('NOT_FOUND','Register session not found.',404);
  const byMethod=await c.env.DB.prepare(`SELECT pay.method,COUNT(*) AS transactions,COALESCE(SUM(pay.amount_minor),0) AS amountMinor
  FROM order_payments pay JOIN orders o ON o.id=pay.order_id
- WHERE o.organization_id=? AND o.register_session_id=? AND o.status='completed'
+ WHERE o.organization_id=? AND o.register_session_id=? AND o.status IN ('completed','partially_returned','returned')
  GROUP BY pay.method`).bind(p.organizationId,sessionId).all();
  const cash=byMethod.results.find(x=>x.method==='cash');
  const movements=await c.env.DB.prepare('SELECT COALESCE(SUM(amount_minor),0) AS amountMinor FROM cash_movements WHERE organization_id=? AND register_session_id=?').bind(p.organizationId,sessionId).first<{amountMinor:number}>();
- const refunds=await c.env.DB.prepare(`SELECT COALESCE(SUM(rf.amount_minor),0) AS amountMinor FROM refunds rf JOIN orders o ON o.id=rf.order_id WHERE rf.organization_id=? AND o.register_session_id=? AND rf.method='cash'`).bind(p.organizationId,sessionId).first<{amountMinor:number}>();
+ const refunds=await c.env.DB.prepare(`SELECT COALESCE(SUM(rf.amount_minor),0) AS amountMinor FROM refunds rf JOIN orders o ON o.id=rf.order_id WHERE rf.organization_id=? AND (rf.cash_session_id=? OR (rf.cash_session_id IS NULL AND o.register_session_id=?)) AND rf.method='cash'`).bind(p.organizationId,sessionId,sessionId).first<{amountMinor:number}>();
  const expected=Number(session.openingCashMinor)+Number(cash?.amountMinor??0)+Number(movements?.amountMinor??0)-Number(refunds?.amountMinor??0);
- return c.json(asData({session,payments:byMethod.results,expectedCashMinor:expected,cashDifferenceMinor:session.closingCashMinor===null?null:Number(session.closingCashMinor)-expected}));
+ const snapped=session.closedAt!==null && session.expectedCashAtCloseMinor!==null;
+ return c.json(asData({session,payments:byMethod.results,expectedCashMinor:snapped?Number(session.expectedCashAtCloseMinor):expected,cashDifferenceMinor:snapped?Number(session.cashVarianceAtCloseMinor):session.closingCashMinor===null?null:Number(session.closingCashMinor)-expected}));
 });
 sales.post('/register-sessions/:id/cash-movements',async c=>{
  const p=requirePermission(c,'register:close'),session=await activeSession(c,c.req.param('id'));
  const body=parseBody(await jsonBody(c),z.object({amountMinor:z.number().int().safe().refine(x=>x!==0),reason:z.string().trim().min(3).max(180)}));
  const rowId=apiId();
- await c.env.DB.batch([
+ try{await c.env.DB.batch([
   c.env.DB.prepare('INSERT INTO cash_movements(id,organization_id,register_session_id,actor_id,amount_minor,reason,created_at) VALUES(?,?,?,?,?,?,?)')
   .bind(rowId,p.organizationId,session.id,p.userId,body.amountMinor,body.reason,now()),
   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
   .bind(apiId(),p.organizationId,p.userId,'cash.movement',session.id,JSON.stringify(body),now())
- ]);
+ ]);}catch(err){sqlError(err);}
  return c.json(asData({id:rowId,...body}),201);
 });
 sales.post('/register-sessions/:id/close',async c=>{
@@ -71,8 +84,11 @@ sales.post('/register-sessions/:id/close',async c=>{
  const timestamp=now();
  try{
   const results=await c.env.DB.batch([
-   c.env.DB.prepare('UPDATE register_sessions SET closed_at=?,closing_cash_minor=? WHERE id=? AND organization_id=? AND closed_at IS NULL')
-   .bind(timestamp,body.closingCashMinor,session.id,p.organizationId),
+   c.env.DB.prepare(`UPDATE register_sessions
+    SET closed_at=?,closing_cash_minor=?,expected_cash_at_close_minor=${expectedCashSql},
+    cash_variance_at_close_minor=?-${expectedCashSql}
+    WHERE id=? AND organization_id=? AND closed_at IS NULL`)
+   .bind(timestamp,body.closingCashMinor,body.closingCashMinor,session.id,p.organizationId),
    c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
    .bind(apiId(),p.organizationId,p.userId,'register.closed',session.id,JSON.stringify(body),timestamp)
   ]);
@@ -170,8 +186,9 @@ async function loadOrder(c:ApiContext,orderId:string){
  total_minor AS totalMinor,created_at AS createdAt FROM orders WHERE id=? AND organization_id=?`).bind(orderId,p.organizationId).first<{id:string;storeId:string;registerSessionId:string|null;cashierId:string;customerId:string|null;status:string;currency:string;subtotalMinor:number;discountMinor:number;taxMinor:number;totalMinor:number;createdAt:number}>();
  if(!order)fail('NOT_FOUND','Order not found.',404);
  const items=await c.env.DB.prepare(`SELECT id,variant_id AS variantId,name_snapshot AS name,
- sku_snapshot AS sku,quantity,unit_price_minor AS unitPriceMinor,discount_minor AS discountMinor,
- tax_minor AS taxMinor,total_minor AS totalMinor FROM order_items WHERE order_id=?`).bind(orderId).all();
+ sku_snapshot AS sku,oi.quantity,unit_price_minor AS unitPriceMinor,discount_minor AS discountMinor,
+ tax_minor AS taxMinor,total_minor AS totalMinor,COALESCE(rq.quantity,0) AS returnedQuantity FROM order_items oi
+ LEFT JOIN returned_quantities rq ON rq.order_item_id=oi.id WHERE oi.order_id=?`).bind(orderId).all();
  const payments=await c.env.DB.prepare('SELECT id,method,amount_minor AS amountMinor,status FROM order_payments WHERE order_id=?').bind(orderId).all();
  return {...order,items:items.results,payments:payments.results};
 }
@@ -246,7 +263,7 @@ sales.get('/reports/products',async c=>{
  const rows=await c.env.DB.prepare(`SELECT oi.variant_id AS variantId,oi.name_snapshot AS name,
  SUM(oi.quantity) AS unitsSold,SUM(oi.total_minor) AS grossSalesMinor
  FROM order_items oi JOIN orders o ON o.id=oi.order_id
- WHERE o.organization_id=? AND o.status='completed' AND o.created_at>=? AND o.created_at<?
+ WHERE o.organization_id=? AND o.status IN ('completed','partially_returned','returned') AND o.created_at>=? AND o.created_at<?
  GROUP BY oi.variant_id,oi.name_snapshot ORDER BY grossSalesMinor DESC LIMIT 100`).bind(p.organizationId,from,to).all();
  return c.json(asData(rows.results));
 });
