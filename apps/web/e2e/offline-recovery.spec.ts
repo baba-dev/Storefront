@@ -70,6 +70,13 @@ test.describe('offline + unknown-outcome recovery (demo sandbox)', () => {
         await retry.click({timeout:1500}).catch(()=>undefined); // auto-replay race
     }
     await expect(history).toBeVisible({timeout:25000});
+    // If manual review was opened before auto-replay completed, close its
+    // overlay before navigating to the independently verified order list.
+    const recoveryDialog=page.getByRole('dialog',{name:'Offline payment recovery'});
+    if(await recoveryDialog.isVisible()){
+      await page.keyboard.press('Escape');
+      await expect(recoveryDialog).toBeHidden();
+    }
     await page.getByRole('link', { name: 'Sales & orders' }).click();
     await expect(page.getByRole('link', { name: /DEMO-\d+/ })).toHaveCount(1);
   });
