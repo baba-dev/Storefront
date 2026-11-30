@@ -74,21 +74,22 @@ export function SignIn() {
 export function SignUp() {
   const { signUp, status } = useSession();
   const navigate = useNavigate();
-  const [f, setF] = useState({ name: '', email: '', password: '', organizationName: '' });
+  const [f, setF] = useState({ name: '', email: '', password: '', organizationName: '', currency: 'INR' });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF((s) => ({ ...s, [k]: e.target.value }));
   const form = useForm(async () => { await signUp({ ...f, email: f.email.trim() }); navigate('/setup', { replace: true }); });
   if (status === 'ready') return <Navigate to="/" replace />;
   const fe = form.error?.fieldErrors ?? {};
-  const weak = f.password.length > 0 && f.password.length < 10;
+  const weak = f.password.length > 0 && f.password.length < 12;
   return (
     <AuthLayout title="Create your store" subtitle="Start in minutes. You can add your first products after signing up.">
       <form className="stack" onSubmit={form.onSubmit} noValidate>
-        {form.error && !Object.keys(fe).length ? <Banner tone="danger" title={form.error.title}>{form.error.message}</Banner> : null}
+        {form.error && !Object.keys(fe).length ? <Banner tone={form.error.code === 'VERIFICATION_REQUIRED' ? 'success' : 'danger'} title={form.error.code === 'VERIFICATION_REQUIRED' ? 'Check your email' : form.error.title}>{form.error.message}</Banner> : null}
         <Field label="Business name" error={fe.organizationName} required><Input value={f.organizationName} onChange={set('organizationName')} autoComplete="organization" /></Field>
         <Field label="Your name" error={fe.name} required><Input value={f.name} onChange={set('name')} autoComplete="name" /></Field>
-        <Field label="Work email" error={fe.email} hint="We'll send a verification link. Verification is optional to get started." required><Input type="email" value={f.email} onChange={set('email')} autoComplete="email" /></Field>
-        <Field label="Password" error={fe.password ?? (weak ? 'Use at least 10 characters.' : undefined)} hint="At least 10 characters." required><Input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" /></Field>
-        <Button type="submit" loading={form.busy} block disabled={!f.organizationName || !f.name || !f.email || f.password.length < 10}>Create account</Button>
+        <Field label="Work email" error={fe.email} hint="In production, email verification is required before signing in." required><Input type="email" value={f.email} onChange={set('email')} autoComplete="email" /></Field>
+        <Field label="Currency" hint="Fixed for this business after registration."><select className="sf-input" value={f.currency} onChange={(e) => setF((current) => ({...current,currency:e.target.value}))}>{['INR','USD','OMR','EUR','GBP','AED','SGD','AUD','CAD','JPY'].map((c)=><option key={c} value={c}>{c}</option>)}</select></Field>
+        <Field label="Password" error={fe.password ?? (weak ? 'Use at least 12 characters.' : undefined)} hint="At least 12 characters." required><Input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" /></Field>
+        <Button type="submit" loading={form.busy} block disabled={!f.organizationName || !f.name || !f.email || f.password.length < 12}>Create account</Button>
         <p className="auth-links"><span>Already have an account? <Link className="link" to="/signin">Sign in</Link></span></p>
       </form>
     </AuthLayout>

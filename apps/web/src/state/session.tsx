@@ -17,7 +17,7 @@ type SessionValue = {
   can: (p: Permission) => boolean;
   workspace: Workspace; setStore: (id: string) => void; setRegister: (id: string | null) => void;
   signIn: (body: { email: string; password: string }) => Promise<void>;
-  signUp: (body: { name: string; email: string; password: string; organizationName: string }) => Promise<void>;
+  signUp: (body: { name: string; email: string; password: string; organizationName: string; currency?: string }) => Promise<void>;
   enterDemo: () => Promise<void>;
   signOut: (opts?: { discardUnsynced?: boolean }) => Promise<{ blocked: number }>;
   refresh: () => Promise<void>;
