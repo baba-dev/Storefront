@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {CloudOff,RefreshCw,Undo2,ShieldCheck,History} from 'lucide-react';
 import {Banner,Button,Dialog,Field,Select,StatusBadge,Textarea,useToast} from '@storefront/ui';
 import {listPendingSales,listSaleHistory,matchesSaleScope,resolvePendingConflict,
@@ -43,6 +43,9 @@ export function UnsyncedSales({catalog,scope,onReceipt}:{
  const [resolution,setResolution]=useState<OfflineRecoveryReview['resolution']>('cash_refunded');
  const [note,setNote]=useState(''),[relatedOrder,setRelatedOrder]=useState('');
  const [historyOpen,setHistoryOpen]=useState(false);
+ // Automatic reconciliation may complete while the recovery sheet is open.
+ // Never leave an empty recovery backdrop blocking a newly confirmed receipt.
+ useEffect(()=>{if(rows.length===0)setOpen(false);},[rows.length]);
  if(rows.length===0&&history.length===0)return null;
  const conflicts=rows.filter(r=>r.status==='conflict').length;
  const verify=async()=>{
@@ -58,7 +61,11 @@ export function UnsyncedSales({catalog,scope,onReceipt}:{
   try{
    if(!await verify()){toast.show('Sign in and reconnect to this business before replaying saved payments.','danger');return;}
    const res=await retryPendingSale(api,rec,scope,true);
-   if(res.outcome==='confirmed'){toast.show('Server confirmed this saved payment.');onReceipt(res.receipt);}
+   if(res.outcome==='confirmed'){
+    toast.show('Server confirmed this saved payment.');
+    setOpen(false); // never stack a receipt dialog beneath the recovery dialog
+    onReceipt(res.receipt);
+   }
    else if(res.outcome==='busy')toast.show('Another tab is checking this payment.');
    else toast.show(res.error.message,'danger');
   }catch(e){toast.show(describeError(e).message,'danger');}
