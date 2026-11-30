@@ -14,7 +14,7 @@ test('schema mutations are separate, manually approved, backed up and verified',
  assert.match(m,/workflow_dispatch:/);
  assert.doesNotMatch(m,/on:\s*\n\s*push:/);
  for(const phrase of ['staging-db-change','APPLY_STAGING_D1_AFTER_BACKUP',
-  'D1_CHANGE_CONTROL_ENABLED','expected_main_sha','STAGING_TRAFFIC_PAUSED','staging-quiescence.mjs','d1 export',
+  'D1_CHANGE_CONTROL_ENABLED','expected_main_sha','STAGING_TRAFFIC_PAUSED','staging-quiescence.mjs','git ls-remote origin refs/heads/main','d1 export',
   'd1-restore-drill.py','r2 object put','r2 object get','cmp ',
   'wrangler d1 migrations apply','d1-ops.mjs check']){
   assert.ok(m.includes(phrase),'Missing mandatory migration gate '+phrase);
@@ -34,4 +34,14 @@ test('financial probes are opt-in on main and only use dedicated tenant secrets'
  assert.match(a,/STAGING_FINANCIAL_PROBES_ENABLED/);
  assert.match(a,/EXPLICIT_SYNTHETIC_STAGING_CASH_ONLY/);
  assert.match(a,/refs\/heads\/main/);
+});
+
+test('backups cannot auto-export active merchant D1 or leak counts',()=>{
+ const b=read('deploy-d1-backup.yml');
+ assert.match(b,/STAGING_D1_EXPORT_WINDOW_ACK/);
+ assert.match(b,/staging-quiescence\.mjs/);
+ assert.match(read('staging-d1-migrate.yml'),/history-final\.json/);
+ const acceptance=read('staging-acceptance.yml');
+ assert.match(acceptance,/group: staging-d1-and-deploy/);
+ assert.match(acceptance,/git ls-remote origin refs\/heads\/main/);
 });

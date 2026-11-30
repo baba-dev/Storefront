@@ -14,6 +14,8 @@ Create and configure these distinct GitHub **Environments**, with required revie
 
 Also set repository variable `STAGING_D1_MONITOR_ENABLED=enabled` **only after** the D1 aggregate query has been reviewed and budgeted; the health-only monitor runs without it.
 
+Cloudflare's D1 SQL export **blocks other database requests while it runs**. The optional scheduled export job is disabled until the staging environment/repository variable `STAGING_D1_EXPORT_WINDOW_ACK=enabled` is deliberately set for an operator-controlled low-traffic window, and refuses to run if any register session is open. A zero-open-shifts check is not a full write lock; also enforce a Cloudflare Access/WAF maintenance rule and pause background writers. D1 Time Travel provides automatic point-in-time recovery within the plan retention window, but it does not replace independent backups.
+
 Create a **private, unexposed R2 bucket** exclusively for D1 backups. Deny public access, require least privilege, choose retention/lifecycle and backup export security policy, and keep Cloudflare secrets out of logs. This workflow no longer uploads raw SQL as a short-lived Actions artifact. Restore evidence and hashes alone may be attached to workflow runs.
 
 ## I1: migration deployment safety
@@ -24,7 +26,7 @@ Create a **private, unexposed R2 bucket** exclusively for D1 backups. Deny publi
 4. Enforce staging maintenance in Cloudflare Access/WAF or equivalent, stop all synthetic probes and cashier writes, and close all register sessions. Invoke **Staging D1 migration (manual, backup and restore gated)** from exactly `main`, provide the full current SHA, `APPLY_STAGING_D1_AFTER_BACKUP` and the separate **`STAGING_TRAFFIC_PAUSED`** attestation. Its environment variable `D1_CHANGE_CONTROL_ENABLED` must be `enabled`. The workflow also queries D1 and rejects any open register session.
 5. The workflow first checks that no register sessions remain open, then reads remote `d1_migrations` history, verifies it is an exact prefix of checked-in files, and hashes every pending SQL file. Unexpected or rewritten migration history fails. Then it exports the live staging D1 database.
 6. The exported SQL is **restored into a disposable local SQLite** database and checked for all required financial tables, `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, and unchanged core financial row counts after applying pending migrations on the copy.
-7. Before any remote schema write, the SQL export is uploaded to a private R2 object, downloaded into a different local file, and byte-compared. A missing bucket, wrong permissions, failed import or checksum mismatch blocks the remote migration.
+7. A second remote quiescence check and current-main-SHA check run just before schema mutation. Before any remote schema write, the SQL export is uploaded to a private R2 object, downloaded into a different local file, and byte-compared. A missing bucket, wrong permissions, failed import or checksum mismatch blocks the remote migration.
 8. Only after all checks does Wrangler apply pending migrations to the remote **staging** D1 database. The workflow re-reads `d1_migrations` and verifies there are no missing migrations.
 9. Remove the staging maintenance/Access block only after migrations are verified, rerun `Deploy staging` from the same main SHA and verify health + API compatibility. Preserve restore evidence and the R2 backup object ID in the change record.
 
@@ -44,7 +46,7 @@ This local SQLite restore **does not prove a full D1 Time Travel restore** or an
 
 **Read-only load probe:** the monitor performs 12 requests with concurrency 3 and p95 threshold 5000 ms. The manual acceptance workflow runs 30 requests with concurrency 4. Requests are GET-only and capped; this is a low-risk latency baseline, **not** a full peak-hour checkout load test. Workers Paid/D1 capacity, concurrency and a realistic paid-plan load test are still a production release requirement.
 
-**Manual synthetic money acceptance:** Run `Staging acceptance` in `financial` mode with the exact current main SHA, the literal `EXPLICIT_SYNTHETIC_STAGING_CASH_ONLY`, and approval through `staging-synthetic`. The script logs into a pre-existing email-verified test-only organization and verifies the ID matches the configured dedicated org. It then issues one fake-stock cash sale, original-reference retries, one modest cash-in, one cash refund, exactly-once shift close, server reconciliation, close-audit count and itemized movement ledger. Transactions are append-only and **persist in the test tenant**. Failed runs may leave an open shift; reconcile manually before rerunning. Never register real payment cards or use real merchant accounts. The test is never scheduled.
+**Manual synthetic money acceptance:** Run `Staging acceptance` in `financial` mode with the exact current main SHA, the literal `EXPLICIT_SYNTHETIC_STAGING_CASH_ONLY`, and approval through `staging-synthetic`. The script logs into a pre-existing email-verified test-only organization, validates the configured ID and checks both the organization and store names begin `STAGING SYNTHETIC ` and the currency is INR before its first commerce write. It then issues one fake-stock cash sale, original-reference retries, one modest cash-in, one cash refund, exactly-once shift close, server reconciliation, close-audit count and itemized movement ledger. Transactions are append-only and **persist in the test tenant**. Failed runs may leave an open shift; reconcile manually before rerunning. Never register real payment cards or use real merchant accounts. The test is never scheduled.
 
 ## Exit criteria and unresolved release gates
 
@@ -52,7 +54,7 @@ This local SQLite restore **does not prove a full D1 Time Travel restore** or an
 - No automatic remote schema mutation remains in the ordinary deploy workflow.
 - Backup workflow demonstrably restores a populated export in a disposable database, and remote R2 read-back SHA matches the exported bytes.
 - All manual environments, protected reviewers, credentials, dedicated staging tenant and alert ownership are configured **outside** Git.
-- A manually approved remote migration drill, a disposable remote D1 restore drill, and authorized synthetic money acceptance pass against staging.
+- A manually approved remote migration drill, a disposable remote D1 restore drill, and authorized synthetic money acceptance pass against staging. All maintenance workflows recheck current `main` SHA and prohibit active shifts; operator must enforce staging traffic quiescence independently.
 - Measure p95/p99 checkout latency and Worker CPU/D1 write budgets under real register concurrency and realistic quotas (prefer Workers Paid). Observe 24h+ of staging monitoring, including a forced alert.
 - Production payments, paid subscriptions and arbitrary WooCommerce egress remain separately gated; cash/card/UPI attestation is not payment-provider verification.
 

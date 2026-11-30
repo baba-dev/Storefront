@@ -71,7 +71,11 @@ jobs:
             --command 'SELECT name FROM d1_migrations ORDER BY id' > "$RUNNER_TEMP/staging-migrations.json"
           node tests/d1-ops.mjs check "$RUNNER_TEMP/staging-migrations.json"
       - name: Deploy staging Worker and assets (no D1 mutations)
-        run: pnpm --filter @storefront/api exec wrangler deploy --config wrangler.staging.jsonc
+        run: |
+          set -euo pipefail
+          CURRENT_MAIN="$(git ls-remote origin refs/heads/main | cut -f1)"
+          test "$CURRENT_MAIN" = "$GITHUB_SHA"
+          pnpm --filter @storefront/api exec wrangler deploy --config wrangler.staging.jsonc
       - name: Sync Worker secrets
         env:
           SESSION_PEPPER: ${{ secrets.SESSION_PEPPER }}

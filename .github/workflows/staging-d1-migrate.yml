@@ -46,6 +46,8 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = 'refs/heads/main'
           test "$EXPECTED" = "$GITHUB_SHA"
+          CURRENT_MAIN="$(git ls-remote origin refs/heads/main | cut -f1)"
+          test "$CURRENT_MAIN" = "$GITHUB_SHA"
           test "$CONFIRM" = 'APPLY_STAGING_D1_AFTER_BACKUP'
           test "$QUIESCENT" = 'STAGING_TRAFFIC_PAUSED'
           test "$CHANGE_ENABLED" = 'enabled'
@@ -102,6 +104,21 @@ jobs:
           cmp "$RUNNER_TEMP/staging-before.sql" "$RUNNER_TEMP/staging-readback.sql"
           echo "Verified private R2 backup object: $OBJECT" >> "$GITHUB_STEP_SUMMARY"
           sha256sum "$RUNNER_TEMP/staging-before.sql" | cut -d' ' -f1 >> "$GITHUB_STEP_SUMMARY"
+      - name: Final fresh-main and quiescence recheck immediately before the remote write
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          CURRENT_MAIN="$(git ls-remote origin refs/heads/main | cut -f1)"
+          test "$CURRENT_MAIN" = "$GITHUB_SHA"
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command 'SELECT COUNT(*) AS openSessions FROM register_sessions WHERE closed_at IS NULL' > "$RUNNER_TEMP/active-registers-final.json"
+          node tests/staging-quiescence.mjs "$RUNNER_TEMP/active-registers-final.json"
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command 'SELECT name FROM d1_migrations ORDER BY id' > "$RUNNER_TEMP/history-final.json"
+          node tests/d1-ops.mjs check "$RUNNER_TEMP/history-final.json" --allow-pending
       - name: Apply reviewed migrations to remote staging D1
         shell: bash
         run: |

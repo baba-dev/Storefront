@@ -47,6 +47,11 @@ async function main(){
  const login=await api('POST','/api/v1/auth/login',{email,passwordKey});
  assert.equal(login.organizationId,orgId,'Probe user must belong to dedicated staging-only organization');
  csrf=login.csrfToken;assert.ok(cookie&&csrf,'Authenticated staging session required');
+ const organization=await api('GET','/api/v1/organization');
+ assert.equal(organization.id,orgId,'Wrong organization identifier');
+ assert.equal(organization.currency,'INR','Synthetic prices assume INR minor units');
+ assert.ok(typeof organization.name==='string'&&organization.name.startsWith('STAGING SYNTHETIC '),
+  'Not a dedicated STAGING SYNTHETIC test organization; no financial writes permitted');
  const registers=await api('GET','/api/v1/registers');
  assert.ok(Array.isArray(registers)&&registers.some(r=>r.id===registerId),
   'Dedicated synthetic register missing');
@@ -58,7 +63,8 @@ async function main(){
  const stores=await api('GET','/api/v1/stores');
  const testRegister=registers.find(x=>x.id===registerId);
  const storeId=testRegister.storeId;
- assert.ok(stores.some(s=>s.id===storeId),'Probe register store must belong to the probe tenant');
+ assert.ok(stores.some(s=>s.id===storeId&&s.name.startsWith('STAGING SYNTHETIC ')),
+  'Probe register must belong to a marked STAGING SYNTHETIC store');
  await api('POST','/api/v1/inventory/adjustments',{
   storeId,variantId:variant.variantId,delta:1,reason:'Staging synthetic test stock'
  },201);
