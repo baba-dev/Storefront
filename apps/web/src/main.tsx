@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AnnouncerProvider, ToastProvider } from '@storefront/ui';
 import '@storefront/ui/styles.css';
 import './app.css';
+import './polish.css';
 import { App } from './App';
 import { SessionProvider } from './state/session';
 import { StorefrontApiError } from './lib/api';
