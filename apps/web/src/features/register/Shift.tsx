@@ -164,6 +164,8 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
       {report ? (
         <div className="stack" data-testid="shift-report">
           <Banner tone={report.varianceMinor ? 'warn' : 'success'} title={report.varianceMinor ? `Cash variance ${fmt(report.varianceMinor)}` : 'Cash balanced'}>Expected {fmt(report.expectedCashMinor ?? 0)} · counted {fmt(report.countedCashMinor ?? 0)}. The server calculated these figures.</Banner>
+          {report.summary?.closeAuditCount!==undefined && report.summary.closeAuditCount!==1 ?
+            <Banner tone="warn" title="Shift audit needs investigation">Expected one server close-audit event but found {report.summary.closeAuditCount}. Do not treat this shift as fully reconciled until a manager reviews the audit records.</Banner> : null}
           <ul className="list">
             <li><span>Orders</span><strong>{report.summary?.orderCount ?? 0}</strong></li>
             <li><span>Total sales</span><strong className="mono">{fmt(report.summary?.totalMinor ?? 0)}</strong></li>
