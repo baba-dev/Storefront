@@ -70,8 +70,15 @@ test.describe('cash in / out', () => {
     api.state.dropNextCloseResponse=true;
     await page.getByRole('button', { name: 'Close shift' }).click();
     await expect(page.getByText('Shift-close outcome unknown')).toBeVisible();
-    await page.getByRole('button', { name: 'Retry original close' }).click();
-    await expect(page.getByTestId('shift-report')).toContainText('Cash balanced');
+    // The server already closed this shift, so after refresh there is no
+    // active shift dialog. OpenShift must offer recovery by the same key.
+    await page.reload();
+    await expect(page.getByRole('button',{name:'Open shift'})).toBeVisible();
+    await page.getByLabel('Register').selectOption({index:1});
+    await expect(page.getByText('Unconfirmed previous shift close')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Open shift'})).toBeDisabled();
+    await page.getByRole('button', { name: 'Recover original close' }).click();
+    await expect(page.getByText('Previous shift close confirmed')).toBeVisible();
     const closeRequests=api.state.requests.filter(x=>x.path.endsWith('/close')&&x.method==='POST');
     expect(closeRequests).toHaveLength(2);
     expect(new Set(closeRequests.map(x=>x.headers['idempotency-key'])).size).toBe(1);
