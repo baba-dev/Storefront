@@ -57,11 +57,19 @@ test.describe('offline + unknown-outcome recovery (demo sandbox)', () => {
     await page.reload(); // simulated outage resets on restart; original idempotency key is retained
     // A pending unknown outcome may still be under its persisted backoff.
     // Explicit cashier retry bypasses the delay without changing the key.
-    // After reload the demo API is healthy and the queue may already be
-    // auto-replayed. Do not click a pending-sale button that can disappear
-    // between detection and click; assert the stable confirmed outcome.
-    await expect(page.getByRole('button',{name:/Recovered sales history/}))
-      .toBeVisible({timeout:25000});
+    // A restart may auto-replay immediately or preserve a persisted backoff.
+    // If still pending, cashier retry uses the SAME idempotency key; in the
+    // auto-confirmed case the queue disappears before it can be clicked.
+    const history=page.getByRole('button',{name:/Recovered sales history/});
+    const pending=page.getByRole('button',{name:/Review recovery queue/});
+    await expect(history.or(pending)).toBeVisible({timeout:12000});
+    if(await pending.count()){
+      await pending.click({timeout:1500}).catch(()=>undefined); // auto-replay race
+      const retry=page.getByRole('button',{name:'Retry original request'});
+      if(await retry.isVisible().catch(()=>false))
+        await retry.click({timeout:1500}).catch(()=>undefined); // auto-replay race
+    }
+    await expect(history).toBeVisible({timeout:25000});
     await page.getByRole('link', { name: 'Sales & orders' }).click();
     await expect(page.getByRole('link', { name: /DEMO-\d+/ })).toHaveCount(1);
   });
