@@ -1,0 +1,105 @@
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import { now, fail, type ApiContext, type ApiMiddleware, type Principal } from './types';
+
+const utf8=new TextEncoder();
+const base64=(bytes:Uint8Array):string => btoa(String.fromCharCode(...bytes));
+const unbase64=(value:string):Uint8Array=> Uint8Array.from(atob(value),ch=>ch.charCodeAt(0));
+const random=(bytes=32):Uint8Array=>crypto.getRandomValues(new Uint8Array(bytes));
+export const randomToken=():string=>base64(random(32)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+export async function sha256(value:string):Promise<string> {
+ const digest=await crypto.subtle.digest('SHA-256',utf8.encode(value));
+ return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+export async function passwordHash(password:string):Promise<string> {
+ if(password.length<12||password.length>256) return fail('WEAK_PASSWORD','Password must be 12–256 characters.',422);
+ const salt=random(16);const iters=210000;
+ const material=await crypto.subtle.importKey('raw',utf8.encode(password),'PBKDF2',false,['deriveBits']);
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt: new Uint8Array(salt),iterations:iters},material,256);
+ return 'pbkdf2$'+iters+'$'+base64(salt)+'$'+base64(new Uint8Array(bits));
+}
+function equalConstantTime(a:Uint8Array,b:Uint8Array):boolean{
+ let mismatch=a.length^b.length;
+ for(let i=0;i<Math.max(a.length,b.length);i++) mismatch |= (a[i]??0)^(b[i]??0);
+ return mismatch===0;
+}
+export async function passwordVerify(password:string,stored:string):Promise<boolean> {
+ const [algorithm,iterationsText,saltText,digestText]=stored.split('$');
+ if(algorithm!=='pbkdf2'||!iterationsText||!saltText||!digestText) return false;
+ const iterations=Number(iterationsText);
+ if(!Number.isInteger(iterations)||iterations<100000||iterations>1000000) return false;
+ const salt=unbase64(saltText), expected=unbase64(digestText);
+ const material=await crypto.subtle.importKey('raw',utf8.encode(password),'PBKDF2',false,['deriveBits']);
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new Uint8Array(salt),iterations},material,expected.length*8);
+ return equalConstantTime(new Uint8Array(bits),expected);
+}
+export function pepper(c:ApiContext):string{
+ const key=c.env.SESSION_PEPPER;
+ if(!key||key.length<32)return fail('SERVICE_NOT_CONFIGURED','Session encryption secret is not configured.',503);
+ return key;
+}
+export function originAllowed(c:ApiContext):boolean {
+ const origin=c.req.header('origin');
+ const requestUrl=new URL(c.req.url);
+ if(origin){
+  if(origin===requestUrl.origin)return true;
+  if(c.env.APP_ENV==='development'){
+   const accepted=['http://localhost:5173','http://127.0.0.1:5173'];
+   const workerLocal=['localhost','127.0.0.1'];
+   if(workerLocal.includes(requestUrl.hostname) && accepted.includes(origin))return true;
+  }
+  return false;
+ }
+ // Non-browser automation must still present an explicit CSRF token on authenticated mutations.
+ return true;
+}
+export function requireOrigin(c:ApiContext):void {
+ if(!originAllowed(c))return fail('BAD_ORIGIN','Cross-origin state change blocked.',403);
+}
+export type SessionCreated={token:string;csrfToken:string;id:string};
+export async function issueSession(c:ApiContext,userId:string,organizationId:string):Promise<SessionCreated>{
+ const token=randomToken(),csrfToken=randomToken(),id=crypto.randomUUID();
+ await c.env.DB.prepare('INSERT INTO auth_sessions(id,token_hash,user_id,organization_id,csrf_token,created_at,expires_at) VALUES(?,?,?,?,?,?,?)')
+ .bind(id,await sha256(pepper(c)+':'+token),userId,organizationId,csrfToken,now(),now()+7*86400).run();
+ return {token,csrfToken,id};
+}
+export function applySessionCookie(c:ApiContext,token:string):void {
+ setCookie(c,'storefront_session',token,{
+  httpOnly:true,secure:new URL(c.req.url).protocol==='https:',sameSite:'Lax',path:'/',maxAge:7*86400
+ });
+}
+export function clearSessionCookie(c:ApiContext):void { deleteCookie(c,'storefront_session',{path:'/'}); }
+export async function sessionContext(c:ApiContext):Promise<Principal|null>{
+ const token=getCookie(c,'storefront_session');
+ if(!token)return null;
+ const tokenHash=await sha256(pepper(c)+':'+token);
+ type Row={user_id:string;email:string;organization_id:string;role:string;id:string;csrf_token:string};
+ const row=await c.env.DB.prepare(`SELECT s.id,s.user_id,s.organization_id,s.csrf_token,u.email,m.role
+ FROM auth_sessions s JOIN users u ON u.id=s.user_id
+ JOIN memberships m ON m.user_id=s.user_id AND m.organization_id=s.organization_id
+ WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? LIMIT 1`)
+ .bind(tokenHash,now()).first<Row>();
+ if(!row||!['owner','manager','cashier','inventory'].includes(row.role))return null;
+ return {sessionId:row.id,userId:row.user_id,email:row.email,organizationId:row.organization_id,role:row.role as Principal['role'],csrfToken:row.csrf_token};
+}
+export const authenticated:ApiMiddleware=async(c,next)=>{
+ const principal=await sessionContext(c);
+ if(!principal)return c.json({error:{code:'UNAUTHENTICATED',message:'Please sign in to continue.',details:[]}},401);
+ const method=c.req.method;
+ if(!['GET','HEAD','OPTIONS'].includes(method)){
+  requireOrigin(c);
+  if(c.req.header('X-CSRF-Token')!==principal.csrfToken)
+   return c.json({error:{code:'CSRF_REQUIRED',message:'Invalid or missing CSRF token.',details:[]}},403);
+ }
+ c.set('principal',principal);
+ await next();
+};
+export async function throttle(c:ApiContext,scope:string,identifier:string,max=10):Promise<void> {
+ const key=await sha256(pepper(c)+':rate:'+scope+':'+identifier);
+ const current=now(),window=900;
+ await c.env.DB.prepare(`INSERT INTO auth_attempts(key,attempts,window_start) VALUES(?,1,?)
+ ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN auth_attempts.window_start<? THEN 1 ELSE auth_attempts.attempts+1 END,
+ window_start=CASE WHEN auth_attempts.window_start<? THEN excluded.window_start ELSE auth_attempts.window_start END`)
+ .bind(key,current,current-window,current-window).run();
+ const row=await c.env.DB.prepare('SELECT attempts FROM auth_attempts WHERE key=?').bind(key).first<{attempts:number}>();
+ if((row?.attempts??0)>max)return fail('RATE_LIMITED','Too many attempts; retry later.',429);
+}

@@ -17,5 +17,5 @@
       "migrations_dir": "migrations"
     }
   ],
-  "vars": { "APP_ENV": "development" }
+  "vars": { "APP_ENV": "production" }
 }
