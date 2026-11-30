@@ -102,9 +102,11 @@ test('offline cash is provisional and recovers into one confirmed real D1 order'
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
  await page.reload();
  await expect(page.getByRole('button',{name:/Review recovery queue/})).toBeVisible();
+ // No artificial "online" event here: the browser may consider itself
+ // online while the service was briefly unreachable. Public health probing
+ // must restore reachability and let the scoped replay confirm the order.
  await page.unroute('**/api/v1/checkout');
- await page.getByRole('button',{name:/Review recovery queue/}).click();
- await page.getByRole('button',{name:'Retry original request'}).click();
+ await page.getByRole('button',{name:'Close dialog'}).click();
  await expect(page.getByText(/Recovered sales history/)).toBeVisible({timeout:35000});
  const orders=await get<{data:Array<{id:string}>}>(page.request,'/orders?storeId='+m.storeId);
  expect(orders.data).toHaveLength(1);
