@@ -67,6 +67,7 @@ auth.post('/auth/verification/resend',async c=>{
 auth.post('/auth/verify-email',async c=>{
  requireOrigin(c);
  const body=parseBody(await jsonBody(c),z.object({email,token:z.string().min(30).max(256)}));
+ await throttle(c,'verify',body.email+':'+(c.req.header('cf-connecting-ip')??'unknown'),8);
  const userId=await consumeToken(c,body.email,'verify',body.token);
  await c.env.DB.prepare('UPDATE users SET email_verified_at=? WHERE id=?').bind(now(),userId).run();
  return c.json(asData({verified:true}));
