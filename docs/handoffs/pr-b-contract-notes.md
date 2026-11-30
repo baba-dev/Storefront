@@ -28,3 +28,10 @@ response schemas. Everything below goes **beyond** the written contract and need
 ## Edits outside PR-B paths
 - Root `package.json` `test` script now runs domain + ui + web tests (previously domain only).
 - `.github/workflows/ci.yml`: added a Playwright E2E job.
+
+
+## Update: now supported by the Worker and wired in the UI
+Password reset/verify/resend (`/reset-password`, `/verify-email` pages), `GET /billing/plan` (Settings → Plan), `GET /inventory/transfers` (single-item transfers),
+`POST /register-sessions/:id/cash-movements` (pay-in/out; no idempotency key, so the UI never auto-retries an unknown outcome),
+WooCommerce `sync`, `sync-orders`, `push-stock`, `orders` (+ optional `fulfillmentStoreId` at connect).
+No longer gaps: password recovery, transfers list, cash pay-in/out, subscription view (read-only).

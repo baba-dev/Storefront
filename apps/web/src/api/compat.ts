@@ -110,12 +110,12 @@ export function normalizeMember(raw:TeamMember|{id:string;email:string;role:Team
   return {...raw,name:raw.email.split('@')[0]??raw.email,status:'active',storeIds:[]};
 }
 export function normalizeWoo(raw:WooStatus | {
-  id:string;status:string;siteUrl:string;lastSyncAt:number|null;pendingWebhookEvents:number;
+  id:string;status:string;siteUrl:string;lastSyncAt:number|null;pendingWebhookEvents:number;fulfillmentStoreId?:string|null;
   fieldOwnership?:{catalog:'woocommerce';physicalStock:'storefront'};
 } | null): WooStatus {
   if(!raw)return {connected:false};
   if('connected' in raw)return raw;
-  return {connected:raw.status==='connected',siteUrl:raw.siteUrl,lastSyncAt:raw.lastSyncAt?iso(raw.lastSyncAt):null,
+  return {connected:raw.status==='connected',siteUrl:raw.siteUrl,fulfillmentStoreId:raw.fulfillmentStoreId??null,lastSyncAt:raw.lastSyncAt?iso(raw.lastSyncAt):null,
     pendingOutbox:raw.pendingWebhookEvents,fieldOwnership:raw.fieldOwnership?{catalog:raw.fieldOwnership.catalog,stock:raw.fieldOwnership.physicalStock}:undefined};
 }
 export function normalizeWooEvent(raw:WooEvent|{id:string;eventType:string;createdAt:number;processedAt:number|null;failure:string|null}):WooEvent {

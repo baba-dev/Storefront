@@ -10,14 +10,14 @@ type Variant = { id: string; productId: string; name: string; sku: string; barco
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 export const GOOD_TOKEN = 'g'.repeat(40);
-export type MockOptions = { unverified?: boolean; plan?: { stores: number; registers: number; products: number };
+export type MockOptions = { twoStores?: boolean; wooRejectFirst?: boolean; unverified?: boolean; plan?: { stores: number; registers: number; products: number };
   user?: { id: string; email: string; password: string; name: string }; status501?: boolean; hasOrg?: boolean; /** Registered business with no store yet (what real sign-up produces before onboarding). */ orgOnly?: boolean };
 export function createMockApi(opts: MockOptions = {}) {
   const user = opts.user ?? { id: u(900), email: 'owner@example.test', password: 'correct horse battery', name: 'Olive Owner' };
   const s = {
     loggedIn: false,
     org: opts.hasOrg || opts.orgOnly ? { id: u(1), name: 'Mock Shop', currency: 'USD', locale: 'en-US', defaultTaxRateBps: 1000 } : null as null | Record<string, unknown>,
-    stores: opts.hasOrg ? [{ id: u(10), name: 'Main', active: true }] : [] as { id: string; name: string; active: boolean; address?: string }[],
+    stores: opts.hasOrg ? [{ id: u(10), name: 'Main', active: true }, ...(opts.twoStores ? [{ id: u(11), name: 'Annex', active: true }] : [])] : [] as { id: string; name: string; active: boolean; address?: string }[],
     registers: opts.hasOrg ? [{ id: u(20), storeId: u(10), name: 'Till 1', active: true }] : [] as { id: string; storeId: string; name: string; active: boolean }[],
     products: [] as { id: string; name: string; categoryId: null; active: boolean; variants: Variant[] }[],
     sessions: [] as { id: string; registerId: string; storeId: string; openedAt: string; closedAt?: string; openingCashMinor: number; [k: string]: unknown }[],
@@ -25,6 +25,8 @@ export function createMockApi(opts: MockOptions = {}) {
     idem: new Map<string, { hash: string; orderId: string }>(),
     stock: new Map<string, number>(),
     requests: [] as { method: string; path: string; headers: Record<string, string>; body: unknown }[],
+    transfers: [] as Record<string, any>[], cashMovements: [] as { sessionId: string; amountMinor: number; reason: string }[],
+    woo: { connected: false, rejectedOnce: !!opts.wooRejectFirst, fulfillmentStoreId: null as string | null, lastSyncAt: null as number | null, orders: [] as Record<string, any>[] },
     checkoutCalls: 0, dropNextCheckoutResponse: false, seq: 100,
   };
   if (opts.hasOrg) addProduct('Mock mug', 'MUG-1', '4006381333931', 1000);
@@ -83,6 +85,34 @@ export function createMockApi(opts: MockOptions = {}) {
       const created = body.rows.map((r: { name: string; sku: string; barcode?: string; priceMinor: number }) => { addProduct(r.name, r.sku, r.barcode ?? '', r.priceMinor); return { productId: s.products[s.products.length - 1]!.id }; });
       return json(route, 200, { data: { valid: true, created } });
     }
+    if (path === '/inventory/transfers' && method === 'GET') return json(route, 200, { data: s.transfers });
+    if (path === '/inventory/transfers' && method === 'POST') {
+      const key = req.headers()['idempotency-key'];
+      if (!key || key !== body.idempotencyKey) return err(route, 422, 'IDEMPOTENCY_REQUIRED', 'Transfer requires matching Idempotency-Key header and body.');
+      if ((s.stock.get(body.variantId) ?? 0) < body.quantity) return err(route, 409, 'INSUFFICIENT_STOCK', 'Not enough stock at the source store.');
+      const prior = s.transfers.find((t) => t.key === key); if (prior) return json(route, 201, { data: { id: prior.id } });
+      const t = { id: u(3000 + s.transfers.length), key, fromStoreId: body.fromStoreId, toStoreId: body.toStoreId, variantId: body.variantId, quantity: body.quantity, status: 'sent', createdAt: Math.floor(Date.now() / 1000), receivedAt: null };
+      s.stock.set(body.variantId, (s.stock.get(body.variantId) ?? 0) - body.quantity); s.transfers.unshift(t);
+      return json(route, 201, { data: { id: t.id } });
+    }
+    const rcv = path.match(/^\/inventory\/transfers\/([^/]+)\/receive$/);
+    if (rcv && method === 'POST') { const t = s.transfers.find((x) => x.id === rcv[1]); if (!t) return err(route, 404, 'NOT_FOUND', 'Transfer not found.'); if (t.status !== 'sent') return err(route, 409, 'ALREADY_RECEIVED', 'Transfer has already been received.'); t.status = 'received'; t.receivedAt = Math.floor(Date.now() / 1000); return json(route, 200, { data: { id: t.id } }); }
+    const cm = path.match(/^\/register-sessions\/([^/]+)\/cash-movements$/);
+    if (cm && method === 'POST') {
+      const sess = s.sessions.find((x) => x.id === cm[1]); if (!sess || sess.closedAt) return err(route, 409, 'SESSION_CLOSED', 'Session is closed');
+      if (!body.amountMinor || String(body.reason ?? '').trim().length < 3) return err(route, 422, 'VALIDATION_ERROR', 'Invalid cash movement');
+      s.cashMovements.push({ sessionId: sess.id, amountMinor: body.amountMinor, reason: body.reason }); return json(route, 201, { data: { id: u(4000 + s.cashMovements.length), amountMinor: body.amountMinor, reason: body.reason } });
+    }
+    if (path === '/integrations/woocommerce/status') return s.woo.connected ? json(route, 200, { data: { id: u(5000), status: 'connected', siteUrl: 'https://shop.example.test', createdAt: 1, pendingWebhookEvents: 0, lastSyncAt: s.woo.lastSyncAt, fieldOwnership: { catalog: 'woocommerce', physicalStock: 'storefront' }, fulfillmentStoreId: s.woo.fulfillmentStoreId } }) : err(route, 404, 'NOT_FOUND', 'No WooCommerce connection');
+    if (path === '/integrations/woocommerce/connect' && method === 'POST') {
+      if (s.woo.rejectedOnce) { s.woo.rejectedOnce = false; return err(route, 422, 'WOO_REJECTED', 'WooCommerce did not accept the API credentials.'); }
+      s.woo.connected = true; s.woo.fulfillmentStoreId = body.fulfillmentStoreId ?? null; return json(route, 201, { data: { id: u(5000), status: 'connected', siteUrl: body.url, createdAt: 1, pendingWebhookEvents: 0, lastSyncAt: null, fieldOwnership: { catalog: 'woocommerce', physicalStock: 'storefront' }, fulfillmentStoreId: s.woo.fulfillmentStoreId } });
+    }
+    if (path === '/integrations/woocommerce/sync' && method === 'POST') { s.woo.lastSyncAt = Math.floor(Date.now() / 1000); return json(route, 200, { data: { created: 2, updated: 1, skipped: 0, page: body.page, nextPage: body.page === 1 ? 2 : null, warnings: [], stockPolicy: 'Physical store stock is managed only in Storefront; WooCommerce quantities are not written to physical stock.' } }); }
+    if (path === '/integrations/woocommerce/sync-orders' && method === 'POST') { s.woo.orders.unshift({ id: u(6000 + s.woo.orders.length), externalOrderId: String(900 + s.woo.orders.length), fulfillmentStoreId: s.woo.fulfillmentStoreId, status: 'processing', currency: 'USD', totalMinor: 4500, stockState: s.woo.fulfillmentStoreId ? 'reserved' : 'not_mapped', createdAt: Math.floor(Date.now() / 1000), updatedAt: 1 }); return json(route, 200, { data: { page: 1, nextPage: null, imported: 1, existing: 0, conflicts: 0, unmapped: 0, warnings: [] } }); }
+    if (path === '/integrations/woocommerce/orders') return json(route, 200, { data: s.woo.orders });
+    if (path === '/integrations/woocommerce/events') return json(route, 200, { data: [] });
+    if (path === '/integrations/woocommerce/push-stock' && method === 'POST') return s.woo.fulfillmentStoreId ? json(route, 200, { data: { attempted: 4, pushed: 3, failed: ['77'], sourceOfTruth: 'storefront' } }) : err(route, 422, 'FULFILLMENT_STORE_REQUIRED', 'Configure a physical inventory location before stock synchronization.');
     if (path === '/inventory') return json(route, 200, { data: [...s.stock].map(([variantId, onHand]) => ({ variantId, storeId: u(10), onHand, lowStockThreshold: 3 })), page: { cursor: null } });
     if (path === '/customers') return json(route, 200, { data: [], page: { cursor: null } });
     if (path === '/register-sessions/open') {
@@ -97,7 +127,7 @@ export function createMockApi(opts: MockOptions = {}) {
     if (/^\/register-sessions\/[^/]+\/summary$/.test(path)) {
       const sess = s.sessions.find((x) => path.includes(x.id))!;
       const total = s.orders.reduce((a, o) => a + (o.totalMinor as number), 0);
-      const expected = sess.openingCashMinor + total;
+      const expected = sess.openingCashMinor + total + s.cashMovements.filter((m) => m.sessionId === sess.id).reduce((a, m) => a + m.amountMinor, 0);
       return json(route, 200, { data: { session: { openingCashMinor: sess.openingCashMinor }, expectedCashMinor: expected, cashDifferenceMinor: (sess.closingCashMinor as number) - expected, payments: [{ method: 'cash', transactions: s.orders.length, amountMinor: total }] } });
     }
     if (path === '/checkout' && method === 'POST') {

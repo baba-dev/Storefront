@@ -8,15 +8,15 @@ import { calculateCart, can, type StorefrontRole } from '@storefront/domain';
 import { StorefrontApiError } from '../../lib/api';
 import type {
   Api, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
-  RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TenderMethod, Transfer, Variant, WooEvent, WooStatus,
+  RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TenderMethod, Transfer, Variant, WooEvent, WooStatus, CashMovement, WooOnlineOrder,
 } from '../types';
 import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
 
 type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
   inventory: InventoryItem[]; movements: InventoryMovement[]; sessions: RegisterSession[]; orders: Order[]; customers: Customer[];
-  idem: Record<string, { hash: string; orderId: string }>; seq: number; role: StorefrontRole; woo: { connected: boolean; siteUrl?: string; lastSyncAt?: string | null };
-  imports: Record<string, { csv: string }>; transfers?: Transfer[];
+  idem: Record<string, { hash: string; orderId: string }>; seq: number; role: StorefrontRole; woo: { connected: boolean; siteUrl?: string; lastSyncAt?: string | null; fulfillmentStoreId?: string | null };
+  imports: Record<string, { csv: string }>; transfers?: Transfer[]; cashMovements?: Record<string, number>; wooOrders?: WooOnlineOrder[];
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -212,7 +212,7 @@ export const demoApi: Api = {
     const orders = db.orders.filter((o) => o.registerSessionId === s.id);
     const cashIn = orders.flatMap((o) => o.payments).filter((p) => p.method === 'cash').reduce((a, p) => a + p.amountMinor - (p.changeMinor ?? 0), 0);
     const byTender = (['cash', 'external_card', 'manual_upi'] as TenderMethod[]).map((method) => ({ method, amountMinor: orders.flatMap((o) => o.payments).filter((p) => p.method === method).reduce((a, p) => a + p.amountMinor - (p.changeMinor ?? 0), 0) }));
-    s.closedAt = new Date().toISOString(); s.countedCashMinor = body.countedCashMinor; s.expectedCashMinor = s.openingCashMinor + cashIn; s.varianceMinor = body.countedCashMinor - s.expectedCashMinor;
+    s.closedAt = new Date().toISOString(); s.countedCashMinor = body.countedCashMinor; s.expectedCashMinor = s.openingCashMinor + cashIn + (db.cashMovements?.[s.id] ?? 0); s.varianceMinor = body.countedCashMinor - s.expectedCashMinor;
     s.summary = { orderCount: orders.length, totalMinor: orders.reduce((a, o) => a + o.totalMinor, 0), byTender };
     return s;
   }, 'register:close'),
@@ -305,8 +305,24 @@ export const demoApi: Api = {
   createCustomer: (body) => run(() => { if (!body.name.trim()) fail(422, 'VALIDATION_ERROR', 'Name is required', [{ path: ['name'], message: 'Name is required' }]); const c: Customer = { id: uid(), createdAt: new Date().toISOString(), ...body }; db.customers.unshift(c); return c; }),
   updateCustomer: (idv, body) => run(() => { const c = db.customers.find((x) => x.id === idv) ?? fail(404, 'NOT_FOUND', 'Customer not found'); Object.assign(c, body); return c; }),
   wooStatus: () => run((): WooStatus => ({ ...db.woo, pendingOutbox: 0, lastError: null, fieldOwnership: db.woo.connected ? { price: 'storefront', stock: 'storefront', catalog: 'storefront' } : undefined }), 'integrations:manage'),
-  wooConnect: (body) => run((): WooStatus => { if (!/^https:\/\//.test(body.siteUrl)) fail(422, 'VALIDATION_ERROR', 'Site URL must start with https://', [{ path: ['siteUrl'], message: 'Use an https:// URL' }]); db.woo = { connected: true, siteUrl: body.siteUrl, lastSyncAt: null }; return { ...db.woo }; }, 'integrations:manage'),
-  wooSync: () => run(() => { if (!db.woo.connected) fail(409, 'NOT_CONNECTED', 'Connect a store first'); db.woo.lastSyncAt = new Date().toISOString(); }, 'integrations:manage'),
+  wooConnect: (body) => run((): WooStatus => { if (!/^https:\/\//.test(body.siteUrl)) fail(422, 'VALIDATION_ERROR', 'Site URL must start with https://', [{ path: ['siteUrl'], message: 'Use an https:// URL' }]); db.woo = { connected: true, siteUrl: body.siteUrl, lastSyncAt: null, fulfillmentStoreId: body.fulfillmentStoreId ?? null }; return { ...db.woo }; }, 'integrations:manage'),
+  wooSync: () => run(() => { if (!db.woo.connected) fail(409, 'NOT_CONNECTED', 'Connect a store first'); db.woo.lastSyncAt = new Date().toISOString(); return { created: 3, updated: 1, skipped: 0, page: 1, nextPage: null, warnings: ['Demo data — no real WooCommerce store was contacted.'], stockPolicy: 'Physical store stock is managed only in Storefront.' }; }, 'integrations:manage'),
+  wooSyncOrders: () => run(() => {
+    if (!db.woo.connected) fail(409, 'NOT_CONNECTED', 'Connect a store first');
+    db.wooOrders ??= [];
+    const n = db.wooOrders.length + 1;
+    db.wooOrders.unshift({ id: uid(), externalOrderId: String(5000 + n), fulfillmentStoreId: db.woo.fulfillmentStoreId ?? null, status: 'processing', currency: db.org.currency, totalMinor: 129900, stockState: db.woo.fulfillmentStoreId ? 'reserved' : 'not_mapped', createdAt: new Date().toISOString() });
+    return { page: 1, nextPage: null, imported: 1, existing: n - 1, conflicts: 0, unmapped: db.woo.fulfillmentStoreId ? 0 : 1, warnings: ['Demo order — not from a real WooCommerce store.'] };
+  }, 'integrations:manage'),
+  wooPushStock: () => run(() => { if (!db.woo.connected) fail(409, 'NOT_CONNECTED', 'Connect a store first'); if (!db.woo.fulfillmentStoreId) fail(422, 'FULFILLMENT_STORE_REQUIRED', 'Configure a physical inventory location before stock synchronization.'); return { attempted: 3, pushed: 3, failed: [], sourceOfTruth: 'storefront' }; }, 'integrations:manage'),
+  wooOrders: () => run(() => db.wooOrders ?? [], 'integrations:manage'),
+  listTransfers: () => run(() => db.transfers ?? [], 'inventory:read'),
+  addCashMovement: (sessionId, body) => run((): CashMovement => {
+    const s = db.sessions.find((x) => x.id === sessionId && !x.closedAt) ?? fail(409, 'SESSION_CLOSED', 'No open register session');
+    if (body.amountMinor === 0 || body.reason.trim().length < 3) fail(422, 'VALIDATION_ERROR', 'Enter a non-zero amount and a reason.', [{ path: ['reason'], message: 'Reason is required' }]);
+    db.cashMovements ??= {}; db.cashMovements[s.id] = (db.cashMovements[s.id] ?? 0) + body.amountMinor;
+    return { id: uid(), amountMinor: body.amountMinor, reason: body.reason.trim() };
+  }, 'register:close'),
   wooEvents: () => run((): WooEvent[] => (db.woo.lastSyncAt ? [{ id: uid(), type: 'demo.sync', status: 'ok', at: db.woo.lastSyncAt, message: 'Demo sync (no real WooCommerce store)', attempts: 1 }] : []), 'integrations:manage'),
 };
 export const demoRegistersList = () => db.registers;

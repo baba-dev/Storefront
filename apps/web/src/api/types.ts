@@ -90,7 +90,7 @@ export type ReportSummary = {
 };
 export type ProductReportRow = { variantId: Id; name: string; sku: string; quantity: number; revenueMinor: Money };
 export type WooStatus = {
-  connected: boolean; siteUrl?: string; lastSyncAt?: string | null; lastError?: string | null; pendingOutbox?: number;
+  connected: boolean; fulfillmentStoreId?: Id | null; siteUrl?: string; lastSyncAt?: string | null; lastError?: string | null; pendingOutbox?: number;
   /** Assumed: server reports who owns each synced field. */
   fieldOwnership?: { price?: 'storefront' | 'woocommerce'; stock?: 'storefront' | 'woocommerce'; catalog?: 'storefront' | 'woocommerce' };
 };
@@ -100,7 +100,12 @@ export type ImportPreview = {
   validCount: number; errorCount: number;
 };
 
-export type Transfer = { id: Id; fromStoreId: Id; toStoreId: Id; status: 'in_transit' | 'received'; lines: { variantId: Id; quantity: number }[]; createdAt: string };
+export type Transfer = { id: Id; fromStoreId: Id; toStoreId: Id; status: 'in_transit' | 'received'; lines: { variantId: Id; quantity: number }[]; createdAt: string; receivedAt?: string | null };
+export type CashMovement = { id: Id; amountMinor: Money; reason: string };
+export type WooProductSync = { created: number; updated: number; skipped: number; page: number; nextPage: number | null; warnings: string[]; stockPolicy?: string };
+export type WooOrderSync = { page: number; nextPage: number | null; imported: number; existing: number; conflicts: number; unmapped: number; warnings: string[] };
+export type WooPushResult = { attempted: number; pushed: number; failed: string[]; sourceOfTruth: string };
+export type WooOnlineOrder = { id: Id; externalOrderId: string; fulfillmentStoreId: Id | null; status: string; currency: string; totalMinor: Money; stockState: string; createdAt: string };
 
 export type PlanSummary = { plan: 'free' | 'pro' | 'business'; limits: { stores: number; registers: number; products: number }; usage: { stores: number; registers: number; products: number }; providerConnected: boolean };
 
@@ -147,6 +152,8 @@ export interface Api {
   adjustInventory(body: { storeId: Id; variantId: Id; delta: number; reason: string; note?: string }, idempotencyKey: Id): Promise<InventoryItem>;
   createTransfer(body: { fromStoreId: Id; toStoreId: Id; lines: { variantId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<Transfer>;
   receiveTransfer(id: Id): Promise<Transfer>;
+  listTransfers(): Promise<Transfer[]>;
+  addCashMovement(sessionId: Id, body: { amountMinor: Money; reason: string }): Promise<CashMovement>;
   openSession(body: { registerId: Id; openingCashMinor: Money }): Promise<RegisterSession>;
   activeSession(registerId: Id): Promise<RegisterSession | null>;
   closeSession(id: Id, body: { countedCashMinor: Money; notes?: string }): Promise<RegisterSession>;
@@ -162,7 +169,10 @@ export interface Api {
   createCustomer(body: { name: string; email?: string; phone?: string }): Promise<Customer>;
   updateCustomer(id: Id, body: Partial<Pick<Customer, 'name' | 'email' | 'phone' | 'notes'>>): Promise<Customer>;
   wooStatus(): Promise<WooStatus>;
-  wooConnect(body: { siteUrl: string; consumerKey: string; consumerSecret: string }): Promise<WooStatus>;
-  wooSync(): Promise<void>;
+  wooConnect(body: { siteUrl: string; consumerKey: string; consumerSecret: string; fulfillmentStoreId?: Id }): Promise<WooStatus>;
+  wooSync(page?: number): Promise<WooProductSync>;
+  wooSyncOrders(page?: number): Promise<WooOrderSync>;
+  wooPushStock(limit?: number): Promise<WooPushResult>;
+  wooOrders(): Promise<WooOnlineOrder[]>;
   wooEvents(): Promise<WooEvent[]>;
 }
