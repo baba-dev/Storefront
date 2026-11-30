@@ -102,9 +102,10 @@ test('foreign tenant IDs cannot be read or mutated across business resources',as
   expect(changed.status()).toBe(404);
   const inventory=await outsider.get('/api/v1/inventory?storeId='+owner.storeId);
   expect(inventory.status()).toBe(404);
+  const transferKey=crypto.randomUUID();
   const transfer=await outsider.post('/api/v1/inventory/transfers',{
-   data:{fromStoreId:owner.storeId,toStoreId:other.storeId,variantId:product.data.variantId,quantity:1},
-   headers:{'x-csrf-token':other.csrfToken}
+   data:{idempotencyKey:transferKey,fromStoreId:owner.storeId,toStoreId:other.storeId,variantId:product.data.variantId,quantity:1},
+   headers:{'x-csrf-token':other.csrfToken,'idempotency-key':transferKey}
   });
   expect(transfer.status()).toBe(404);
   const select=await outsider.post('/api/v1/auth/select-organization',{
