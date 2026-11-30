@@ -143,8 +143,13 @@ test.describe('live mode against the real client (API mocked at the network edge
     // sign-out is blocked while a sale is unconfirmed
     await page.getByRole('button', { name: 'Account menu' }).click();
     await page.getByRole('menuitem', { name: 'Sign out' }).click();
-    await expect(page.getByRole('dialog', { name: 'Unsynced sales on this device' })).toBeVisible();
-    await page.getByRole('button', { name: 'Discard and sign out' }).click();
+    await expect(page.getByRole('dialog', { name: 'Recover payments before signing out' })).toBeVisible();
+    await page.getByRole('button', { name: 'Return to point of sale' }).click();
+    await expect(page).toHaveURL(/\/pos/);
+    // Session expiration may force a new user to sign in, but cannot erase the
+    // original account's unresolved payment journal on this shared device.
+    a.state.loggedIn = false;
+    await page.reload();
     await expect(page).toHaveURL(/\/signin/);
     // a different user on the same device
     const b = createMockApi({ hasOrg: true, user: { id: '00000000-0000-4000-8000-000000000999', email: 'second@example.test', password: 'another long passphrase', name: 'Sam Second' } });
@@ -158,6 +163,7 @@ test.describe('live mode against the real client (API mocked at the network edge
     await expect(page.getByTestId('cart-line')).toHaveCount(0);
     await expect(page.getByText(/not confirmed by the server/)).toHaveCount(0);
     const rows = await page.evaluate(async () => new Promise<number>((res) => { const r = indexedDB.open('storefront-offline'); r.onsuccess = () => { const db = r.result; const t = db.transaction(['drafts', 'pendingSales']); let n = 0; for (const name of ['drafts', 'pendingSales']) { t.objectStore(name).getAll().onsuccess = (e) => { n += ((e.target as IDBRequest).result as { accountId: string }[]).filter((x) => x.accountId === '00000000-0000-4000-8000-000000000900').length; }; } t.oncomplete = () => res(n); }; }));
-    expect(rows).toBe(0);
+    // Retained for the ORIGINAL owner, never displayed to the second user.
+    expect(rows).toBeGreaterThan(0);
   });
 });

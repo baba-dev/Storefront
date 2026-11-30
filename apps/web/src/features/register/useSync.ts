@@ -10,24 +10,30 @@ import { useQueryClient } from '@tanstack/react-query';
 export function useGlobalSync() {
  const {api,accountId,organizationId,workspace,status,offlineSession,mode}=useSession();
  const toast=useToast(),qc=useQueryClient();
+ const browserOnline=useConnectivity(s=>s.browserOnline);
  const online=useConnectivity(s=>s.browserOnline&&s.serviceReachable);
  const running=useRef(false);
  const scope:Required<Scope>|null=workspace.storeId&&workspace.registerId?{
   accountId,organizationId,storeId:workspace.storeId,registerId:workspace.registerId
  }:null;
  useEffect(()=>{
-  if(status!=='ready'||offlineSession||mode!=='live'||!scope)return;
+  if(status!=='ready'||offlineSession||!scope)return;
   let cancelled=false;
   const run=async()=>{
-   if(running.current||!isOnline())return;
+   if(running.current||!(mode==='demo'?browserOnline:isOnline()))return;
    running.current=true;
    try {
     const rows=await listPendingSales(scope.accountId,scope.organizationId,scope.storeId,scope.registerId);
     if(rows.length===0||cancelled)return;
-    // Revalidate cookies and the selected tenant before any money-writing replay.
-    const verified=await api.me();
-    if(cancelled||verified.user.id!==scope.accountId||
-     verified.organization?.id!==scope.organizationId)return;
+    if(mode==='live'){
+     // Revalidate cookies and tenant before any REAL money-writing replay.
+     const verified=await api.me();
+     if(cancelled||verified.user.id!==scope.accountId||
+      verified.organization?.id!==scope.organizationId)return;
+    }else if(mode==='demo'){
+     // Demo queue is an isolated local simulation; never treat it as a real sale.
+     if(scope.accountId!=='demo')return;
+    }else return;
     const results=await syncAllPending(api,scope);
     if(cancelled)return;
     const completed=results.filter(r=>r.outcome==='confirmed').length;
@@ -51,5 +57,5 @@ export function useGlobalSync() {
   return()=>{cancelled=true;window.clearInterval(timer);};
   // The selected register is a mandatory scope boundary.
  },[api,scope?.accountId,scope?.organizationId,scope?.storeId,scope?.registerId,
-  status,offlineSession,mode,online,toast,qc]);
+  status,offlineSession,mode,browserOnline,online,toast,qc]);
 }
