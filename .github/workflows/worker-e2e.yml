@@ -11,7 +11,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   worker-e2e:
+    name: Worker E2E (${{ matrix.suite }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [merchant, contracts, recovery]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -28,13 +33,13 @@ jobs:
         run: printf 'APP_ENV=development\nSESSION_PEPPER=ci-only-not-a-production-secret-1234567890abcdef\n' > apps/api/.dev.vars
       - run: pnpm --filter @storefront/web exec playwright install --with-deps chromium
       - name: Browser to Worker to D1
-        run: pnpm --filter @storefront/web exec playwright test --config playwright.worker.config.ts
+        run: pnpm --filter @storefront/web exec playwright test --config playwright.worker.config.ts e2e-worker/${{ matrix.suite }}.spec.ts
         env:
           CI: 'true'
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: worker-e2e-diagnostics
+          name: worker-e2e-${{ matrix.suite }}-diagnostics
           path: |
             apps/web/test-results/
             apps/web/playwright-worker-report/
