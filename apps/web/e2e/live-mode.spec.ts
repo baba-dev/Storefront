@@ -112,6 +112,36 @@ test.describe('live mode against the real client (API mocked at the network edge
     expect(api.state.stock.get('00000000-0000-4000-8000-000000000600')).toBe(19);
   });
 
+  test('a committed checkout with a failed receipt GET stays unconfirmed, then recovers by original key', async ({ page }) => {
+    const api = createMockApi({ hasOrg: true }); await api.install(page);
+    await page.goto('/signin');
+    await page.getByLabel('Email').fill('owner@example.test');
+    await page.getByLabel('Password').fill('correct horse battery');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.goto('/pos');
+    await page.getByLabel('Register').selectOption({ index: 1 });
+    await page.getByRole('button', { name: 'Open shift' }).click();
+    await page.getByRole('button', { name: /Mock mug/ }).click();
+    let failReceiptOnce = true;
+    await page.route('**/api/v1/orders/*/receipt', async (route) => {
+      if (failReceiptOnce) {
+        failReceiptOnce = false;
+        await route.fulfill({ status: 503, contentType: 'application/json',
+          body: JSON.stringify({error:{code:'RECEIPT_TEMPORARILY_UNAVAILABLE',message:'Receipt not ready'}}) });
+      } else await route.fallback();
+    });
+    await page.getByTestId('pay').click();
+    await page.getByTestId('charge').click();
+    await expect(page.getByRole('heading', { name: 'Payment not confirmed' })).toBeVisible();
+    expect(api.state.orders).toHaveLength(1); // the server DID record the sale
+    await page.getByRole('button', { name: 'Retry safely' }).click();
+    await expect(page.getByRole('heading', { name: 'Payment recorded' })).toBeVisible();
+    const keys = api.state.requests.filter((r) => r.path === '/checkout').map((r) => r.headers['idempotency-key']);
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(1);
+    expect(api.state.orders).toHaveLength(1);
+  });
+
   test('session expiry mid-use returns to sign-in without losing the cart', async ({ page }) => {
     const api = createMockApi({ hasOrg: true }); await api.install(page);
     await page.goto('/signin');
