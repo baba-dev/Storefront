@@ -21,7 +21,10 @@ const METHODS: { id: TenderMethod; label: string; icon: typeof Banknote; note: s
   { id: 'external_card', label: 'Card', icon: CreditCard, note: 'Charged on a separate card terminal' },
   { id: 'manual_upi', label: 'UPI', icon: QrCode, note: 'Customer paid by UPI; confirmed by you' },
 ];
-export const provisionalEnabledFor = (mode: 'live' | 'demo') => mode === 'live' || mode === 'demo';
+// Offline provisional payments are a separately approved pilot capability.
+// Shipping recovery code must never enable taking real cash while disconnected.
+export const provisionalEnabledFor = (mode: 'live' | 'demo') => mode === 'demo' ||
+  (mode === 'live' && import.meta.env.VITE_PROVISIONAL_QUEUE === 'true');
 
 /** Suggest "round up" cash amounts in minor units. */
 export function cashSuggestions(totalMinor: number, currency: string, locale: string): number[] {
@@ -61,7 +64,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
   const total = estimate.totalMinor;
   const tender = method === 'cash' ? tenderMinor : total;
   const change = method === 'cash' ? Math.max(0, tenderMinor - total) : 0;
-  const canCharge = cart.lines.length > 0 && (!online ? (method === 'cash' && provisionalAck && tenderMinor >= total) : (method === 'cash' ? tenderMinor >= total : confirmed));
+  const canCharge = cart.lines.length > 0 && (!online ? (provisionalEnabledFor(mode) && method === 'cash' && provisionalAck && tenderMinor >= total) : (method === 'cash' ? tenderMinor >= total : confirmed));
   const busy = phase === 'submitting';
 
   const finish = () => { onFinished(); onClose(); };
@@ -137,7 +140,9 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
           {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
           <div className="pay-amount"><span className="muted">Amount due <small>(estimate — the server confirms the final total)</small></span><strong data-testid="amount-due">{fmt(total)}</strong></div>
           {!online ? <Banner tone="warn" title="Offline · transactions are not confirmed">
-            Cash may be accepted provisionally after you acknowledge the risk. Stock is not reserved, and the last known shift may have closed. Card and UPI cannot be accepted offline.
+            {provisionalEnabledFor(mode)
+              ? 'Cash may be accepted provisionally after you acknowledge the risk. Stock is not reserved, and the last known shift may have closed. Card and UPI cannot be accepted offline.'
+              : 'Offline checkout is disabled for this merchant. Reconnect before accepting payment. No final receipt or stock reservation is possible while disconnected.'}
           </Banner> : null}
           <div role="radiogroup" aria-label="Payment method" className="method-tabs">
             {METHODS.map((m) => (
@@ -154,7 +159,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
               <NumericKeypad value={digits} onChange={(d) => { setDigits(d); setTenderMinor(d ? Number(d) * unit : 0); }} />
               <div className="row-between"><span className="muted">Change due</span><strong className="mono" data-testid="change">{fmt(change)}</strong></div>
               {tenderMinor < total ? <span className="sf-error-text">Cash received is less than the amount due.</span> : null}
-              {!online?<Checkbox checked={provisionalAck} onChange={e=>setProvisionalAck(e.target.checked)}
+              {!online&&provisionalEnabledFor(mode)?<Checkbox checked={provisionalAck} onChange={e=>setProvisionalAck(e.target.checked)}
                label="I have received this cash and understand this is NOT a completed sale, stock reservation or final receipt. It may need refund/review after reconnection."/>:null}
             </div>
           ) : (
