@@ -23,6 +23,10 @@ const retryError=()=>describeError(new StorefrontApiError('OFFLINE_REPLAY_BUSY',
  'Another tab is already checking this payment. Review the recovery queue before taking payment again.',409));
 const scopeError=()=>describeError(new StorefrontApiError('OFFLINE_SCOPE_MISMATCH',
  'This sale belongs to another account, business, store, or register. It cannot be replayed here.',403));
+const leaseError=()=>describeError(new StorefrontApiError('OFFLINE_LEASE_UNAVAILABLE',
+ 'The saved payment could not be locked for safe replay. No request was sent. Do not start another charge; retry once device storage recovers.',503));
+const journalError=()=>describeError(new StorefrontApiError('OFFLINE_JOURNAL_UPDATE_FAILED',
+ 'The payment request may have reached the server, but the recovery journal could not be updated. Do not charge again; retry the original reference after device storage recovers.',503));
 
 export function retryDelayMs(attempts:number,key:string):number{
  const exp=Math.min(6,Math.max(0,attempts-1));
@@ -68,7 +72,9 @@ export async function retryPendingSale(
  api:Api,record:PendingSaleRecord,scope:Required<Scope>,force=false
 ):Promise<RetryResult>{
  if(!matchesSaleScope(record,scope))return {key:record.key,outcome:'blocked',error:scopeError()};
- const leased=await claimPendingSale(record.key,scope,force);
+ let leased:PendingSaleRecord|null;
+ try { leased=await claimPendingSale(record.key,scope,force); }
+ catch { return {key:record.key,outcome:'still_pending',error:leaseError()}; }
  if(!leased)return {key:record.key,outcome:'busy'};
  const token=leased.leaseToken!;
  try{
@@ -90,21 +96,26 @@ export async function retryPendingSale(
   if(isOutcomeUnknown(error)||(error instanceof StorefrontApiError&&error.status===429)){
    const retryAfter=error instanceof StorefrontApiError&&error.status===429?
     120000:retryDelayMs(leased.attempts,leased.idempotencyKey);
-   await finishPendingSale(leased.key,token,{status:leased.originStatus??'unconfirmed',
-    errorCode:friendly.code,errorMessage:friendly.message,nextRetryAt:Date.now()+retryAfter});
-   return {key:leased.key,outcome:'still_pending',error:friendly};
+   const stored=await finishPendingSale(leased.key,token,{status:leased.originStatus??'unconfirmed',
+    errorCode:friendly.code,errorMessage:friendly.message,nextRetryAt:Date.now()+retryAfter})
+    .catch(()=>false);
+   return {key:leased.key,outcome:'still_pending',error:stored?friendly:journalError()};
   }
   if(friendly.kind==='auth'){
-   await finishPendingSale(leased.key,token,{status:leased.originStatus??'unconfirmed',
-    errorCode:friendly.code,errorMessage:friendly.message,nextRetryAt:Date.now()+60000});
-   return {key:leased.key,outcome:'still_pending',error:friendly};
+   const stored=await finishPendingSale(leased.key,token,{status:leased.originStatus??'unconfirmed',
+    errorCode:friendly.code,errorMessage:friendly.message,nextRetryAt:Date.now()+60000})
+    .catch(()=>false);
+   return {key:leased.key,outcome:'still_pending',error:stored?friendly:journalError()};
   }
   const failure=error instanceof Error&&error.message==='IMMUTABLE_REQUEST_MISMATCH'?
     describeError(new StorefrontApiError('IMMUTABLE_REQUEST_MISMATCH',
      'The saved sale is corrupted. Manager review is required; it cannot be replayed.',409)):friendly;
-  await finishPendingSale(leased.key,token,{status:'conflict',errorCode:failure.code,
-   errorMessage:failure.message});
-  return {key:leased.key,outcome:'conflict',error:failure};
+  const stored=await finishPendingSale(leased.key,token,{status:'conflict',errorCode:failure.code,
+   errorMessage:failure.message}).catch(()=>false);
+  // If storage could not retain the rejection, never claim a resolved
+  // manager-review state that is missing from the local journal.
+  return stored?{key:leased.key,outcome:'conflict',error:failure}:
+   {key:leased.key,outcome:'still_pending',error:journalError()};
  }
 }
 
