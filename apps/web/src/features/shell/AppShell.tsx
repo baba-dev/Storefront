@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
   BarChart3, Boxes, Check, ChevronDown, Command, LayoutDashboard, LogOut, Menu, Monitor, Moon, Package, PlugZap, ScanBarcode, Search,
-  Settings2, ShoppingBag, Store, Sun, Users, Wifi, WifiOff,
+  Settings2, ShoppingBag, Store, Sun, Truck, Users, Wifi, WifiOff,
 } from 'lucide-react';
 import { Banner, Button, ConfirmDialog, Dialog, Dropdown, IconButton, SearchInput, useAnnounce, useToast, type MenuEntry } from '@storefront/ui';
 import { useSession } from '../../state/session';
@@ -26,6 +26,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
   { title: 'Manage', items: [
     { key: 'products', to: '/products', label: 'Products', icon: Package },
     { key: 'inventory', to: '/inventory', label: 'Inventory', icon: Boxes },
+    { key: 'purchasing', to: '/purchasing', label: 'Purchasing', icon: Truck },
     { key: 'customers', to: '/customers', label: 'Customers', icon: Users },
     { key: 'reports', to: '/reports', label: 'Reports', icon: BarChart3 },
   ] },
@@ -195,7 +196,7 @@ export function AppShell() {
               <Dropdown triggerClassName="sf-icon-btn" trigger={<><span className="avatar" aria-hidden="true">{initials || '?'}</span><span className="sf-sr-only">Account menu</span></>} entries={userEntries} />
             </div>
           </header>
-          {offlineSession ? <div style={{ padding: '12px 24px 0' }}><Banner tone="warn" title="Offline — using your last signed-in session.">Your sign-in will be verified when the connection returns. Cash sales are kept on this device as provisional until the server accepts them.</Banner></div> : null}
+          {offlineSession ? <div style={{ padding: '12px 24px 0' }}><Banner tone="warn" title="Offline — using your last signed-in session.">Your sign-in will be verified when the connection returns. Checkout requires reconnection unless this merchant's offline-cash pilot is explicitly enabled. Any saved payment attempts stay unconfirmed until the server verifies them.</Banner></div> : null}
           {me && !me.user.emailVerified && mode === 'live' ? <div style={{ padding: '12px 24px 0' }}><VerifyBanner email={me.user.email} /></div> : null}
           <main id="main" ref={mainRef} tabIndex={-1} style={{ outline: 'none' }}>
             <Outlet />
@@ -204,9 +205,9 @@ export function AppShell() {
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={flat} />
       <UpdatePrompt />
-      <ConfirmDialog open={signOutBlocked > 0} tone="danger" title="Unsynced sales on this device"
-        message={`${signOutBlocked} sale${signOutBlocked === 1 ? ' has' : 's have'} not been confirmed by the server. Signing out now would delete ${signOutBlocked === 1 ? 'it' : 'them'} permanently. Reconnect and sync first, or discard them if they were already handled.`}
-        confirmLabel="Discard and sign out" onCancel={() => setSignOutBlocked(0)} onConfirm={() => { setSignOutBlocked(0); void doSignOut(true); }} />
+      <ConfirmDialog open={signOutBlocked > 0} tone="danger" title="Recover payments before signing out"
+        message={`${signOutBlocked} sale${signOutBlocked === 1 ? ' has' : 's have'} not been confirmed by the server. They must be confirmed or manager-reviewed before logout. They cannot be deleted by signing out. Reconnect and open the recovery queue.`}
+        confirmLabel="Return to point of sale" onCancel={() => setSignOutBlocked(0)} onConfirm={() => { setSignOutBlocked(0); navigate('/pos'); }} />
     </>
   );
 }

@@ -59,6 +59,12 @@ describe('describeError', () => {
     expect(e(503).kind).toBe('unavailable');
     expect(e(501).kind).toBe('unavailable');
   });
+  it('explains missing media storage instead of a generic outage', () => {
+    const f = describeError(new StorefrontApiError('STORAGE_UNAVAILABLE', 'Media storage has not been configured.', 503));
+    expect(f.title).toBe("Photo storage isn't available");
+    expect(f.message).toContain('photo uploads');
+    expect(f.retryable).toBe(false);
+  });
   it('names plan limits clearly and points to Settings → Plan', () => {
     const f = e(403, 'FORBIDDEN');
     expect(f.title).toBe('Not permitted');

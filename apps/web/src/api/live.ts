@@ -1,7 +1,7 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import type {
   Api, Category, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
-  ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus, PlanSummary, CashMovement,
+  ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, type AuthSession as ServerSession, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
 import { parseCatalogCsv, type CatalogRow } from './catalog-import';
@@ -233,6 +233,31 @@ export const liveApi: Api = {
     return asTransfer(record);
   },
   listTransfers: async () => (await many<ArrayTransfer & {receivedAt?:number|null}>('/api/v1/inventory/transfers')).map(asTransfer),
+  uploadProductImage: async (productId,file) => {
+    if(!['image/png','image/jpeg','image/webp'].includes(file.type)) throw new StorefrontApiError('INVALID_MEDIA_TYPE','Use a PNG, JPEG or WebP image.',422);
+    if(file.size>2*1024*1024) throw new StorefrontApiError('FILE_TOO_LARGE','Maximum image size is 2 MB.',422);
+    let response:Response;
+    try{ response=await fetch('/api/v1/media',{method:'POST',credentials:'same-origin',headers:{Accept:'application/json','Content-Type':file.type,...(csrfToken?{'X-CSRF-Token':csrfToken}:{})},body:file}); }
+    catch{ throw new StorefrontApiError('NETWORK_UNAVAILABLE','Unable to reach Storefront. Your connection may be offline.',0); }
+    const payload=await response.json().catch(()=>null) as {data?:{id:string};error?:{code?:string;message?:string;details?:unknown}}|null;
+    if(!response.ok||!payload?.data?.id){
+      if(response.status===401) onUnauthorized?.();
+      throw new StorefrontApiError(payload?.error?.code??'HTTP_'+response.status,payload?.error?.message??'Upload failed ('+response.status+')',response.status,payload?.error?.details);
+    }
+    await one('/api/v1/products/'+productId,{method:'PATCH',json:{imageAssetId:payload.data.id}});
+    return normalizeProduct(await one<Product>('/api/v1/products/'+productId));
+  },
+  removeProductImage: async (productId) => {
+    await one('/api/v1/products/'+productId,{method:'PATCH',json:{imageAssetId:null}});
+    return normalizeProduct(await one<Product>('/api/v1/products/'+productId));
+  },
+  listSuppliers: async () => (await many<Supplier & {createdAt?:number|string}>('/api/v1/suppliers')).map((x)=>({...x,createdAt:x.createdAt===undefined?undefined:iso(x.createdAt)})),
+  createSupplier: (body) => one<Supplier>('/api/v1/suppliers',{method:'POST',json:body}),
+  updateSupplier: (id,body) => one<Supplier>('/api/v1/suppliers/'+id,{method:'PATCH',json:body}),
+  listPurchaseOrders: async () => (await many<PurchaseOrderSummary & {createdAt:number|string}>('/api/v1/purchase-orders')).map((x)=>({...x,createdAt:iso(x.createdAt)})),
+  getPurchaseOrder: async (id) => { const d=await one<PurchaseOrderDetail & {createdAt:number|string}>('/api/v1/purchase-orders/'+id); return {...d,createdAt:iso(d.createdAt)}; },
+  createPurchaseOrder: async (body) => { const d=await one<PurchaseOrderDetail>('/api/v1/purchase-orders',{method:'POST',json:body}); return {...d,createdAt:new Date().toISOString(),items:d.items.map((i)=>({...i,receivedQuantity:0}))}; },
+  receivePurchaseOrder: async (id,body,idempotencyKey) => { await call('/api/v1/purchase-orders/'+id+'/receive',{method:'POST',json:{idempotencyKey,items:body.items},idempotencyKey}); },
   addCashMovement: (sessionId,body) => one<CashMovement>('/api/v1/register-sessions/'+sessionId+'/cash-movements',{method:'POST',json:body}),
   openSession: async (body) => {
     const opened=await one<RegisterSession>('/api/v1/register-sessions/open',{method:'POST',json:body});
@@ -267,15 +292,26 @@ export const liveApi: Api = {
   },
   checkout: async (body:CheckoutBody) => {
     checkoutRequestSchema.parse(body);
+    // A hung request is UNKNOWN, never proof of rejection. The journal was
+    // written before this network call and retries retain its idempotency key.
     const result=await one<ServerReceipt>('/api/v1/checkout',{
-      method:'POST',json:body,idempotencyKey:body.idempotencyKey});
+      method:'POST',json:body,idempotencyKey:body.idempotencyKey,
+      signal:AbortSignal.timeout(25000)});
     if(!result?.id||result.status!=='completed')throw new StorefrontApiError(
       'UNCONFIRMED_CHECKOUT','Checkout was not confirmed by the commerce server.',503);
-    const detailed=await one<Receipt>('/api/v1/orders/'+result.id+'/receipt');
-    const receipt=normalizeReceipt(detailed);
-    const cash=receipt.order.payments.find(p=>p.method==='cash');
-    if(cash && result.paymentMethod==='cash')cash.changeMinor=result.changeMinor;
-    return receipt;
+    // The POST has now COMMITTED. A receipt GET or decoding failure must NOT
+    // turn a real completed payment into a definitive rejected/failed sale.
+    try {
+      const detailed=await one<Receipt>('/api/v1/orders/'+result.id+'/receipt',
+       {signal:AbortSignal.timeout(15000)});
+      const receipt=normalizeReceipt(detailed);
+      const cash=receipt.order.payments.find(p=>p.method==='cash');
+      if(cash && result.paymentMethod==='cash')cash.changeMinor=result.changeMinor;
+      return receipt;
+    } catch {
+      throw new StorefrontApiError('CHECKOUT_RECEIPT_UNAVAILABLE',
+       'The server recorded this checkout but its receipt could not be loaded. Do not charge again; retry the saved payment reference to recover the receipt.',503);
+    }
   },
   listOrders: async (p) => {
     const all=(await allPages<Order>('/api/v1/orders',{storeId:p.storeId})).map(normalizeOrder);
@@ -394,4 +430,16 @@ export const woo2Api={
  restock:(orderId:string,lineId:string,quantity:number)=>one(
   wooPath+'/orders/'+encodeURIComponent(orderId)+'/lines/'+encodeURIComponent(lineId)+'/restock',
   {method:'POST',json:{quantity}})
+};
+
+/** Manager-reviewed offline cash recovery: audit only, never writes order or stock. */
+export type OfflineRecoveryReview={
+ idempotencyKey:string;storeId:string;registerSessionId:string;
+ resolution:'cash_refunded'|'cash_not_taken'|'handled_in_another_order';
+ note:string;orderId?:string;
+};
+export const offlineRecoveryApi={
+ review:(body:OfflineRecoveryReview)=>
+  one<{id:string;resolution:string;alreadyReviewed:boolean}>(
+   '/api/v1/offline-recovery/reviews',{method:'POST',json:body})
 };

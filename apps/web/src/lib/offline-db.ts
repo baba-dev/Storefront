@@ -24,11 +24,16 @@ export type CartDraftRecord = {
   registerId: string; dataJson: string; updatedAt: number;
   kind?: 'current' | 'held' | 'session' | 'cache' | 'me'; label?: string;
 };
-export type PendingSaleStatus = 'unconfirmed' | 'provisional' | 'syncing' | 'conflict';
+export type PendingSaleStatus = 'unconfirmed' | 'provisional' | 'syncing' | 'conflict' | 'confirmed' | 'resolved';
 export type PendingSaleRecord = {
   key: string; accountId: string; organizationId: string; storeId: string; registerId: string;
   idempotencyKey: string; bodyJson: string; /** display snapshot only */ summaryJson: string;
-  status: PendingSaleStatus; errorCode?: string; errorMessage?: string; attempts: number; createdAt: number; updatedAt: number;
+  status: PendingSaleStatus; /** The original classification survives replay/expired leases. */
+  originStatus?: 'unconfirmed' | 'provisional';
+  errorCode?: string; errorMessage?: string; attempts: number; createdAt: number; updatedAt: number;
+  leaseToken?: string; leaseExpiresAt?: number; nextRetryAt?: number;
+  confirmedOrderId?: string; confirmedOrderNumber?: string; confirmedAt?: number;
+  resolutionNote?: string; resolutionActorId?: string; resolvedAt?: number;
 };
 
 class StorefrontOfflineDB extends Dexie {
@@ -45,6 +50,12 @@ class StorefrontOfflineDB extends Dexie {
       catalog: 'key, accountId, organizationId, storeId, variantId, barcode',
       drafts: 'key, accountId, organizationId, storeId, registerId, kind',
       pendingSales: 'key, accountId, organizationId, storeId, registerId, status, createdAt',
+    });
+    // Non-destructive upgrade: preserve all existing queued sales and their keys.
+    this.version(3).stores({
+      catalog: 'key, accountId, organizationId, storeId, variantId, barcode',
+      drafts: 'key, accountId, organizationId, storeId, registerId, kind',
+      pendingSales: 'key, accountId, organizationId, storeId, registerId, idempotencyKey, status, createdAt, nextRetryAt',
     });
   }
 }
@@ -101,19 +112,109 @@ export async function listHeldCarts(scope: Scope): Promise<CartDraftRecord[]> {
 }
 export const deleteHeldCart = (key: string): Promise<void> => offlineDB.drafts.delete(key);
 
-/* ---------- unsynced sales ---------- */
-export async function putPendingSale(scope: Required<Scope>, input: { idempotencyKey: string; body: unknown; summary: unknown; status: PendingSaleStatus }): Promise<PendingSaleRecord> {
-  const now = Date.now();
-  const rec: PendingSaleRecord = {
-    key: `${base(scope)}:${input.idempotencyKey}`, accountId: scope.accountId, organizationId: scope.organizationId, storeId: scope.storeId, registerId: scope.registerId,
-    idempotencyKey: input.idempotencyKey, bodyJson: JSON.stringify(input.body), summaryJson: JSON.stringify(input.summary), status: input.status, attempts: 0, createdAt: now, updatedAt: now,
-  };
-  await offlineDB.pendingSales.put(rec);
+/* ---------- durable checkout journal ---------- */
+/** All sale payloads are immutable once written: retries must use the same body and key. */
+export async function putPendingSale(scope: Required<Scope>, input: {
+ idempotencyKey:string;body:unknown;summary:unknown;status:'unconfirmed'|'provisional'
+}):Promise<PendingSaleRecord>{
+ const timestamp=Date.now();
+ const key=`${base(scope)}:${scope.registerId}:${input.idempotencyKey}`;
+ const bodyJson=JSON.stringify(input.body),summaryJson=JSON.stringify(input.summary);
+ return offlineDB.transaction('rw',offlineDB.pendingSales,async()=>{
+  const matching=await offlineDB.pendingSales.where('idempotencyKey').equals(input.idempotencyKey).toArray();
+  for(const other of matching){
+   if(other.key!==key||other.bodyJson!==bodyJson||other.accountId!==scope.accountId||
+    other.organizationId!==scope.organizationId||other.storeId!==scope.storeId||
+    other.registerId!==scope.registerId)throw Error('OFFLINE_IDEMPOTENCY_CONFLICT');
+   return other;
+  }
+  const rec:PendingSaleRecord={key,accountId:scope.accountId,organizationId:scope.organizationId,
+   storeId:scope.storeId,registerId:scope.registerId,
+   idempotencyKey:input.idempotencyKey,bodyJson,summaryJson,
+   status:input.status,originStatus:input.status,attempts:0,createdAt:timestamp,
+   updatedAt:timestamp,nextRetryAt:0};
+  await offlineDB.pendingSales.add(rec);
   return rec;
+ });
 }
-export const updatePendingSale = (key: string, patch: Partial<PendingSaleRecord>) => offlineDB.pendingSales.update(key, { ...patch, updatedAt: Date.now() });
-export const deletePendingSale = (key: string) => offlineDB.pendingSales.delete(key);
-export const listPendingSales = (accountId: string): Promise<PendingSaleRecord[]> => offlineDB.pendingSales.where('accountId').equals(accountId).sortBy('createdAt');
+export function matchesSaleScope(record:PendingSaleRecord,scope:Required<Scope>):boolean{
+ return record.accountId===scope.accountId&&record.organizationId===scope.organizationId&&
+  record.storeId===scope.storeId&&record.registerId===scope.registerId;
+}
+export async function listPendingSales(accountId:string,organizationId?:string,
+ storeId?:string,registerId?:string):Promise<PendingSaleRecord[]>{
+ const rows=await offlineDB.pendingSales.where('accountId').equals(accountId).toArray();
+ return rows.filter(r=>r.status!=='confirmed'&&r.status!=='resolved'&&
+  (organizationId===undefined||r.organizationId===organizationId)&&
+  (storeId===undefined||r.storeId===storeId)&&
+  (registerId===undefined||r.registerId===registerId))
+  .sort((a,b)=>a.createdAt-b.createdAt);
+}
+/** Confirmed records remain in a local review log, but do not block logout. */
+export async function listSaleHistory(scope:Required<Scope>):Promise<PendingSaleRecord[]>{
+ const rows=await offlineDB.pendingSales.where('accountId').equals(scope.accountId).toArray();
+ return rows.filter(r=>matchesSaleScope(r,scope)&&
+  (r.status==='confirmed'||r.status==='resolved'))
+  .sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,50);
+}
+export async function getScopedPendingSale(key:string,scope:Required<Scope>):Promise<PendingSaleRecord|null>{
+ const rec=await offlineDB.pendingSales.get(key);
+ return rec&&matchesSaleScope(rec,scope)?rec:null;
+}
+export async function claimPendingSale(key:string,scope:Required<Scope>,force=false):
+ Promise<PendingSaleRecord|null>{
+ return offlineDB.transaction('rw',offlineDB.pendingSales,async()=>{
+  const rec=await offlineDB.pendingSales.get(key),timestamp=Date.now();
+  if(!rec||!matchesSaleScope(rec,scope)||rec.status==='conflict'||
+   rec.status==='confirmed'||rec.status==='resolved')return null;
+  if(rec.leaseToken&&(rec.leaseExpiresAt??0)>timestamp)return null;
+  if(!force&&(rec.nextRetryAt??0)>timestamp)return null;
+  const leased:PendingSaleRecord={...rec,status:'syncing',leaseToken:crypto.randomUUID(),
+   leaseExpiresAt:timestamp+90000,attempts:rec.attempts+1,updatedAt:timestamp};
+  await offlineDB.pendingSales.put(leased);
+  return leased;
+ });
+}
+export async function finishPendingSale(key:string,token:string,final:{
+ status:'confirmed'|'conflict'|'unconfirmed'|'provisional';
+ errorCode?:string;errorMessage?:string;nextRetryAt?:number;
+ orderId?:string;orderNumber?:string;
+}):Promise<boolean>{
+ return offlineDB.transaction('rw',offlineDB.pendingSales,async()=>{
+  const current=await offlineDB.pendingSales.get(key);
+  if(!current||current.leaseToken!==token)return false;
+  const timestamp=Date.now();
+  await offlineDB.pendingSales.put({...current,status:final.status,
+   leaseToken:undefined,leaseExpiresAt:undefined,
+   errorCode:final.errorCode,errorMessage:final.errorMessage,
+   nextRetryAt:final.nextRetryAt??0,
+   confirmedOrderId:final.orderId??current.confirmedOrderId,
+   confirmedOrderNumber:final.orderNumber??current.confirmedOrderNumber,
+   confirmedAt:final.status==='confirmed'?timestamp:current.confirmedAt,
+   updatedAt:timestamp});
+  return true;
+ });
+}
+export async function resolvePendingConflict(key:string,scope:Required<Scope>,
+ actorId:string,reason:string):Promise<void>{
+ if(reason.trim().length<12)throw Error('A meaningful resolution note is required.');
+ await offlineDB.transaction('rw',offlineDB.pendingSales,async()=>{
+  const rec=await offlineDB.pendingSales.get(key);
+  if(!rec||!matchesSaleScope(rec,scope)||rec.status!=='conflict')
+   throw Error('This sale is no longer an unresolved conflict in this register.');
+  await offlineDB.pendingSales.put({...rec,status:'resolved',resolutionNote:reason.trim(),
+   resolutionActorId:actorId,resolvedAt:Date.now(),updatedAt:Date.now()});
+ });
+}
+/** Never destroy a provisional or possibly committed sale using a normal UI action. */
+export async function deletePendingSale(key:string):Promise<void>{
+ const rec=await offlineDB.pendingSales.get(key);
+ if(rec&&rec.status!=='confirmed'&&rec.status!=='resolved')
+  throw Error('UNRESOLVED_SALE_CANNOT_BE_DELETED');
+ await offlineDB.pendingSales.delete(key);
+}
+export const updatePendingSale=(key:string,patch:Partial<PendingSaleRecord>)=>
+ offlineDB.pendingSales.update(key,{...patch,updatedAt:Date.now()});
 
 /* ---------- purge ---------- */
 export async function purgeOfflineAccount(accountId: string): Promise<void> {
@@ -156,5 +257,7 @@ export async function cacheLastMe(kind: 'live' | 'demo', accountId: string, orga
 }
 export async function readLastMe<T>(kind: 'live' | 'demo'): Promise<T | null> {
   const row = await offlineDB.drafts.get(`last-me:${kind}`);
-  try { return row ? (JSON.parse(row.dataJson) as T) : null; } catch { return null; }
+  // An offline identity is only usable when it was verified recently.
+  if(!row||Date.now()-row.updatedAt>12*60*60*1000||row.updatedAt>Date.now()+60000)return null;
+  try { return JSON.parse(row.dataJson) as T; } catch { return null; }
 }

@@ -35,3 +35,9 @@ Password reset/verify/resend (`/reset-password`, `/verify-email` pages), `GET /b
 `POST /register-sessions/:id/cash-movements` (pay-in/out; no idempotency key, so the UI never auto-retries an unknown outcome),
 WooCommerce operations are covered by the Woo 2.0 workspace (PR-F).
 No longer gaps: password recovery, transfers list, cash pay-in/out, subscription view (read-only), WooCommerce orders/push-stock (Woo 2.0).
+
+## Slice 3 notes (images, suppliers, purchase orders)
+- **Media storage is not bound in `apps/api/wrangler.jsonc`** (no `r2_buckets` / `MEDIA`), so `POST /media` answers `503 STORAGE_UNAVAILABLE` in local dev and any environment without the binding. The UI shows a clear "photo storage isn't available" message. To verify uploads locally, run wrangler with a temporary config that adds
+  `"r2_buckets":[{"binding":"MEDIA","bucket_name":"storefront-media-local"}]` (local R2 is simulated). Production needs a real bucket per environment (see docs/deployment.md).
+- `POST /media` takes the raw image body with `Content-Type: image/png|jpeg|webp` (<= 2 MB); the UI links it with `PATCH /products/:id { imageAssetId }`. Images are private: `GET /media/:id` needs the session cookie, so offline the UI falls back to the product artwork.
+- Purchase-order receipts are idempotent (`Idempotency-Key` + body key). The UI reuses the key when the outcome is unknown. `POST /purchase-orders` has no cancel/edit endpoint yet, so the UI only creates and receives.

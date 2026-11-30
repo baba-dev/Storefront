@@ -210,7 +210,7 @@ export function Register() {
         </div>
         {sessionQ.data?.cached ? <Banner tone="warn" title="Using your last known open shift.">We could not reach the server to verify it. It will be checked when you reconnect.</Banner> : null}
         {catalogQ.data?.fromCache ? <Banner tone="warn" title="Offline catalog.">Showing products saved {catalogQ.data.cachedAt ? formatDateTime(new Date(catalogQ.data.cachedAt).toISOString()) : 'earlier'}. Prices and stock may be out of date.</Banner> : null}
-        <UnsyncedSales catalog={catalog} onReceipt={(r) => setReceipt(r)} />
+        <UnsyncedSales catalog={catalog} scope={scope!} onReceipt={(r) => setReceipt(r)} />
         <div className="chips" role="group" aria-label="Categories">
           <button type="button" className="chip" aria-pressed={category === null} onClick={() => setCategory(null)}>All products</button>
           {(categoriesQ.data ?? []).map((c) => <button key={c.id} type="button" className="chip" aria-pressed={category === c.id} onClick={() => setCategory(c.id)}>{c.name}</button>)}

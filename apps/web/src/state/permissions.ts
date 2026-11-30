@@ -4,9 +4,9 @@ import { can, type Permission, type StorefrontRole } from '@storefront/domain';
  * UI-only gating. The server is the authority and re-checks every request;
  * hiding a route is a convenience and never a security boundary.
  */
-export type RouteKey = 'overview' | 'pos' | 'orders' | 'products' | 'inventory' | 'customers' | 'reports' | 'integrations' | 'settings';
+export type RouteKey = 'overview' | 'pos' | 'orders' | 'products' | 'inventory' | 'purchasing' | 'customers' | 'reports' | 'integrations' | 'settings';
 export const routePermission: Record<RouteKey, Permission> = {
-  overview: 'sales:read', pos: 'sales:create', orders: 'sales:read', products: 'catalog:read', inventory: 'inventory:read',
+  overview: 'sales:read', pos: 'sales:create', orders: 'sales:read', products: 'catalog:read', inventory: 'inventory:read', purchasing: 'purchasing:read',
   customers: 'sales:create', reports: 'reports:read', integrations: 'integrations:manage', settings: 'members:manage',
 };
 export const canAccess = (role: StorefrontRole | null, key: RouteKey): boolean => !!role && can(role, routePermission[key]);
