@@ -16,7 +16,7 @@ type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
   inventory: InventoryItem[]; movements: InventoryMovement[]; sessions: RegisterSession[]; orders: Order[]; customers: Customer[];
   idem: Record<string, { hash: string; orderId: string }>; seq: number; role: StorefrontRole; woo: { connected: boolean; siteUrl?: string; lastSyncAt?: string | null };
-  imports: Record<string, { csv: string }>; transfers?: Transfer[]; cashMovements?: Record<string, number>; suppliers?: Supplier[]; purchaseOrders?: PurchaseOrderDetail[]; receipts?: Record<string, string>;
+  imports: Record<string, { csv: string }>; transfers?: Transfer[]; cashMovements?: Record<string, number>; cashMovementEntries?: Record<string,CashMovement[]>; suppliers?: Supplier[]; purchaseOrders?: PurchaseOrderDetail[]; receipts?: Record<string, string>;
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -355,6 +355,14 @@ export const demoApi: Api = {
     db.receipts[key] = po.id;
   }, 'inventory:write'),
   listTransfers: () => run(() => db.transfers ?? [], 'inventory:read'),
+  listCashMovements: (sessionId,cursor) => run(() => {
+    const entries=[...(db.cashMovementEntries?.[sessionId]??[])].reverse()
+      .sort((a,b)=>(b.createdAt??0)-(a.createdAt??0)||b.id.localeCompare(a.id));
+    const idx=cursor?entries.findIndex(x=>x.id===cursor):-1;
+    const begin=cursor?idx<0?entries.length:idx+1:0;
+    const page=entries.slice(begin,begin+30);
+    return {data:page,page:{cursor:begin+30<entries.length?page.at(-1)?.id??null:null}};
+  },'register:close'),
   addCashMovement: (sessionId, body) => run((): CashMovement => {
     const key='cash:'+body.idempotencyKey;
     const normalized={sessionId,amountMinor:body.amountMinor,reason:body.reason.trim()};
@@ -373,7 +381,8 @@ export const demoApi: Api = {
     if(body.amountMinor<0&&available+body.amountMinor<0)
       fail(409,'INSUFFICIENT_DRAWER_CASH','Cannot withdraw more than the recorded drawer balance.');
     db.cashMovements[s.id] = (db.cashMovements[s.id] ?? 0) + body.amountMinor;
-    const receipt={ id: uid(), amountMinor: body.amountMinor, reason: body.reason.trim() };
+    const receipt={ id: uid(), amountMinor: body.amountMinor, reason: body.reason.trim(), createdAt:Math.floor(Date.now()/1000) };
+    db.cashMovementEntries??={};(db.cashMovementEntries[sessionId]??=[]).push(receipt);
     demoCashKeys.set(key,{hash,receipt});
     return receipt;
   }, 'register:close'),
