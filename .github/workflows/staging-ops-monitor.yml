@@ -1,0 +1,72 @@
+name: Staging operations monitor (read-only)
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: staging-observability
+  cancel-in-progress: false
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Probe staging health and bounded p95 latency
+        run: node tests/staging-health.mjs --requests 12 --concurrency 3 --p95 5000
+      - name: Deduplicated GitHub incident on probe failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TITLE='Storefront staging: health probe degraded'
+          OPEN=$(gh issue list --state open --limit 100 --json title --jq             "[.[] | select(.title == \"$TITLE\")] | length")
+          if [ "$OPEN" = 0 ]; then
+            gh issue create --title "$TITLE" --body               "Staging health or latency failed. Check the read-only staging monitor workflow and Cloudflare logs. Do not use live merchant credentials to reproduce. This issue is deliberately deduplicated."
+          fi
+  ledger:
+    if: vars.STAGING_D1_MONITOR_ENABLED == 'enabled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.29.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pnpm install --no-frozen-lockfile
+      - name: Read aggregate close-audit/drift/Woo dead-letter counts (no tenant rows)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command "$(cat tests/staging-aggregate.sql)" > "$RUNNER_TEMP/monitor.json"
+          node tests/ops-metrics.mjs "$RUNNER_TEMP/monitor.json"
+      - name: Deduplicated GitHub incident on integrity alarms
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TITLE='Storefront staging: D1 integrity or Woo dead-letter alarm'
+          OPEN=$(gh issue list --state open --limit 100 --json title --jq             "[.[] | select(.title == \"$TITLE\")] | length")
+          if [ "$OPEN" = 0 ]; then
+            gh issue create --title "$TITLE" --body               "A staging financial/audit aggregate is unhealthy. Inspect Cloudflare D1 and this monitor run. Only aggregate counts are in workflow logs; do not paste tenant rows or secrets into this public issue."
+          fi

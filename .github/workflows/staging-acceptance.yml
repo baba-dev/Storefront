@@ -1,0 +1,64 @@
+name: Staging acceptance (manual; synthetic financial is opt-in)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Read-only staging probe or dedicated synthetic financial transaction
+        required: true
+        type: choice
+        options:
+          - health
+          - financial
+      expected_main_sha:
+        description: Current exact main SHA (mandatory for financial mode)
+        required: false
+        type: string
+      approval:
+        description: For financial mode type EXPLICIT_SYNTHETIC_STAGING_CASH_ONLY
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Bounded, read-only latency and health check
+        run: node tests/staging-health.mjs --requests 30 --concurrency 4 --p95 5000
+  financial:
+    if: inputs.mode == 'financial'
+    needs: health
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: staging-synthetic
+    env:
+      STAGING_FINANCIAL_APPROVAL: ${{ inputs.approval }}
+      PROBE_ENABLED: ${{ vars.STAGING_FINANCIAL_PROBES_ENABLED }}
+      EXPECTED_SHA: ${{ inputs.expected_main_sha }}
+      STAGING_PROBE_EMAIL: ${{ secrets.STAGING_PROBE_EMAIL }}
+      STAGING_PROBE_PASSWORD_KEY: ${{ secrets.STAGING_PROBE_PASSWORD_KEY }}
+      STAGING_PROBE_ORGANIZATION_ID: ${{ vars.STAGING_PROBE_ORGANIZATION_ID }}
+      STAGING_PROBE_REGISTER_ID: ${{ vars.STAGING_PROBE_REGISTER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Guard staging-only financial writes and pinned reviewed commit
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$PROBE_ENABLED" = 'enabled'
+          test "$STAGING_FINANCIAL_APPROVAL" = 'EXPLICIT_SYNTHETIC_STAGING_CASH_ONLY'
+          test -n "$STAGING_PROBE_EMAIL"
+          test -n "$STAGING_PROBE_PASSWORD_KEY"
+          test -n "$STAGING_PROBE_ORGANIZATION_ID"
+          test -n "$STAGING_PROBE_REGISTER_ID"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Exercise synthetic cash sale/refund/close and idempotency
+        run: node tests/staging-financial.mjs
