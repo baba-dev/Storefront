@@ -4,8 +4,8 @@
 
 ## HTTP and authentication
 - API under /api/v1, JSON unless uploading binary media. Same-origin cookie session.
-- Registration: POST /auth/register {email,password,organizationName,storeName,currency?}. With APP_ENV=development returns 201 {data:{id,email,organizationId,storeId,registerId,role,csrfToken}} + HttpOnly cookie. Production returns 202 {data:{verificationRequired,email}} until verification.
-- Login POST /auth/login {email,password} returns session cookie and csrfToken. GET /auth/me returns id,email,emailVerified,role,organizationId,organizations,csrfToken. Logout POST /auth/logout.
+- Registration: POST /auth/register {email,passwordKey,organizationName,storeName,currency?}. `passwordKey` is the browser-derived 43-char base64url key (PBKDF2-SHA256, 600k iterations, salt=SHA-256('storefront-password-kdf-v1:'+lowercased email)); raw `password` is accepted only with APP_ENV=development. See docs/cpu-budget.md. With APP_ENV=development returns 201 {data:{id,email,organizationId,storeId,registerId,role,csrfToken}} + HttpOnly cookie. Production returns 202 {data:{verificationRequired,email}} until verification.
+- Login POST /auth/login {email,passwordKey} returns session cookie and csrfToken. GET /auth/me returns id,email,emailVerified,role,organizationId,organizations,csrfToken. Logout POST /auth/logout.
 - Authenticated state mutation: include X-CSRF-Token with value from /auth/me or login response. For signup/login/reset, the Worker enforces Origin policy. No JWT or cookie token in localStorage.
 - Successful responses {data:{...}} or collection {data:[...],page:{cursor:string|null}} where implemented; errors {error:{code,message,details:[]}} with real HTTP 401/403/404/409/422/429/503.
 - UUID IDs, ISO-4217 currency, **integer minor units** for money, **Unix second** timestamps from D1 (convert in frontend), integer quantities (weighted quantity support postponed).
@@ -13,7 +13,7 @@
 
 ## Operations
 
-Identity: /auth/verification/resend, /auth/verify-email, /auth/forgot-password, /auth/reset-password, /auth/invitations/accept; /auth/select-organization; /organization; /stores; /registers; /team; /team/invitations; /team/:id.
+Identity: /auth/verification/resend, /auth/verify-email, /auth/forgot-password, /auth/reset-password {email,token,newPasswordKey}, /auth/invitations/accept {email,token,passwordKey}; /auth/select-organization; /organization; /stores; /registers; /team; /team/invitations; /team/:id.
 
 Catalog: GET/POST /categories, GET/POST /products, GET/PATCH /products/:id; GET/POST /variants, PATCH /variants/:id. Product input includes name,sku?,priceMinor,currency,taxable? (default true),taxRateBps? (default 0), categoryId?, barcode?. Initial product creation always creates default variant.
 

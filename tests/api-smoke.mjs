@@ -35,6 +35,18 @@ const other=authResult(await req('POST','/auth/register',{
  email:'other-'+trace+'@storefront.test',password:'passphrase-for-tests-12345',
  organizationName:'Other Fixture '+trace,storeName:'Other Store',currency:'INR'
 },undefined,201));
+// Browser-stretched credential flow (what staging/production require): register + login with passwordKey only.
+{
+ const key='K'.repeat(43),email='key-'+trace+'@storefront.test';
+ await req('POST','/auth/register',{email,passwordKey:key,organizationName:'Key Store '+trace,storeName:'Key Store',currency:'INR'},undefined,201);
+ authResult(await req('POST','/auth/login',{email,passwordKey:key}));
+ await req('POST','/auth/login',{email,passwordKey:'L'.repeat(43)},{},401);
+ await req('POST','/auth/login',{email,passwordKey:key,password:'passphrase-for-tests-12345'},{},422);
+ await req('POST','/auth/login',{email,passwordKey:'too-short'},{},422);
+ await req('POST','/auth/login',{email},{},422);
+ // A raw-password login cannot unlock a key-based account.
+ await req('POST','/auth/login',{email,password:'passphrase-for-tests-12345'},{},401);
+}
 const who=await req('GET','/auth/me',undefined,owner);
 assert.equal(who.data.data.organizationId,owner.organizationId);
 await req('GET','/auth/me',undefined,{},401);
