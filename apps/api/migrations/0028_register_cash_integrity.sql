@@ -63,3 +63,44 @@ BEGIN
     WHERE rs.id=NEW.register_session_id AND rs.organization_id=NEW.organization_id
   ),0) < 0;
 END;
+
+-- Consolidated drawer liquidity: refunds are also physical cash removals.
+-- Without this guard, a refund racing a bank drop can overdraw the recorded
+-- drawer even though individual cash_movements have an underflow check.
+-- The existing cash_refund_register_guard still rejects closed/wrong-store
+-- sessions; this only checks liquidity for a valid open session.
+CREATE TRIGGER IF NOT EXISTS cash_refund_drawer_guard
+BEFORE INSERT ON refunds WHEN NEW.method='cash'
+BEGIN
+  SELECT RAISE(ABORT,'INSUFFICIENT_DRAWER_CASH')
+  WHERE EXISTS(
+    SELECT 1 FROM register_sessions rs
+    WHERE rs.id=NEW.cash_session_id
+      AND rs.organization_id=NEW.organization_id
+      AND rs.closed_at IS NULL
+      AND NEW.amount_minor > rs.opening_cash_minor
+        + COALESCE((SELECT SUM(pay.amount_minor) FROM order_payments pay
+          JOIN orders o ON o.id=pay.order_id
+          WHERE o.organization_id=rs.organization_id
+            AND o.register_session_id=rs.id
+            AND o.status IN ('completed','partially_returned','returned')
+            AND pay.method='cash'),0)
+        + COALESCE((SELECT SUM(cm.amount_minor) FROM cash_movements cm
+          WHERE cm.organization_id=rs.organization_id
+            AND cm.register_session_id=rs.id),0)
+        - COALESCE((SELECT SUM(rf.amount_minor) FROM refunds rf
+          JOIN orders o ON o.id=rf.order_id
+          WHERE rf.organization_id=rs.organization_id AND rf.method='cash'
+            AND (rf.cash_session_id=rs.id
+              OR (rf.cash_session_id IS NULL AND o.register_session_id=rs.id))),0)
+  );
+END;
+
+-- Register-scoped read paths must not scan the full merchant's order history.
+-- These indexes serve the cash-out/refund triggers and close reconciliation.
+CREATE INDEX IF NOT EXISTS orders_cash_session_idx
+  ON orders(organization_id,register_session_id,status,id);
+CREATE INDEX IF NOT EXISTS refunds_cash_session_idx
+  ON refunds(organization_id,cash_session_id,method);
+CREATE INDEX IF NOT EXISTS cash_movements_org_session_idx
+  ON cash_movements(organization_id,register_session_id,created_at,id);
