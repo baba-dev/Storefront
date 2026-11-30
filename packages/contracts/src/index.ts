@@ -25,6 +25,7 @@ export const checkoutRequestSchema = z.object({
   tender: z.object({
     method: z.enum(['cash','external_card','manual_upi']),
     amountMinor: z.number().int().nonnegative(),
+    attestedByCashier: z.boolean().optional(),
   }),
 });
 export type ProductInput = z.infer<typeof productInputSchema>;

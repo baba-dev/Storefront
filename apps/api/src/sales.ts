@@ -100,6 +100,8 @@ sales.post('/checkout',async c=>{
  const p=requirePermission(c,'sales:create');
  const body=parseBody(await jsonBody(c),checkoutRequestSchema);
  if(c.req.header('Idempotency-Key')!==body.idempotencyKey)fail('IDEMPOTENCY_REQUIRED','Idempotency-Key header must match request body.',422);
+ if(body.tender.method!=='cash'&&body.tender.attestedByCashier!==true)
+  fail('ATTESTATION_REQUIRED','Card and UPI require explicit cashier attestation; no gateway payment is verified.',422);
  if(body.lines.some(line=>(line.discountMinor??0)>0)&&p.role==='cashier')fail('FORBIDDEN','Cashiers require manager approval for discounts.',403);
  const hash=await sha256(JSON.stringify(body));
  const prior=await c.env.DB.prepare('SELECT request_hash AS hash,response FROM idempotency_keys WHERE organization_id=? AND key=?')
@@ -212,7 +214,7 @@ sales.post('/orders/:id/returns',async c=>{
  const schema=z.object({
   idempotencyKey:id, registerSessionId:id.optional(),
   reason:z.string().trim().min(3).max(250),
-  method:z.enum(['cash','external_card','manual_upi']),
+  method:z.enum(['cash','external_card','manual_upi']),attestedByCashier:z.boolean().optional(),
   items:z.array(z.object({orderItemId:id,quantity:z.number().int().positive(),restock:z.boolean().default(false)})).min(1).max(100)
  });
  const body=parseBody(await jsonBody(c),schema);
@@ -220,6 +222,8 @@ sales.post('/orders/:id/returns',async c=>{
   fail('IDEMPOTENCY_REQUIRED','Refund requires matching Idempotency-Key header and body.',422);
  if(body.method==='cash'&&!body.registerSessionId)
   fail('REFUND_REGISTER_REQUIRED','An open register session is required for a cash refund.',422);
+ if(body.method!=='cash'&&body.attestedByCashier!==true)
+  fail('ATTESTATION_REQUIRED','External card and UPI refunds require explicit cashier attestation.',422);
  if(new Set(body.items.map(i=>i.orderItemId)).size!==body.items.length)
   fail('DUPLICATE_RETURN_LINE','A return item cannot be repeated.',422);
  const hash=await sha256(JSON.stringify({orderId,...body}));

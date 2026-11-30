@@ -74,12 +74,12 @@ export type Customer = { id: Id; name: string; email?: string | null; phone?: st
 export type CheckoutBody = {
   registerSessionId: Id; idempotencyKey: Id;
   lines: { variantId: Id; quantity: number; discountMinor?: number }[];
-  tender: { method: TenderMethod; amountMinor: Money };
+  tender: { method: TenderMethod; amountMinor: Money; attestedByCashier?:boolean };
   /** Assumed optional extension: link a customer. UI only sends when set. */
   customerId?: Id;
 };
 export type ReturnBody = {
-  idempotencyKey: Id; registerSessionId?: Id; reason: string; restock: boolean;
+  idempotencyKey: Id; registerSessionId?: Id; attestedByCashier?:boolean; reason: string; restock: boolean;
   lines: { orderLineId: Id; quantity: number }[];
   refundTender: TenderMethod;
 };
