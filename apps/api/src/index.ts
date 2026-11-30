@@ -27,6 +27,7 @@ app.get('/api/health',async c=>{
  } catch {return c.json({status:'degraded',database:'unavailable'},503);}
 });
 app.get('/api/v1/meta',c=>c.json({data:{service:'storefront',version:'0.2.0',stage:'implementation',
+  runtimeEnvironment:c.env.APP_ENV==='staging'?'staging':c.env.APP_ENV==='development'?'development':'production',
   productionReady:false,commerceEnabled:true,integratedPaymentsEnabled:false}}));
 
 app.route('/api/v1',auth);
