@@ -27,7 +27,10 @@ export function createMockApi(opts: MockOptions = {}) {
     requests: [] as { method: string; path: string; headers: Record<string, string>; body: unknown }[],
     media: new Map<string, { contentType: string; bytes: number }>(), mediaUploads: [] as { contentType: string; size: number }[],
     suppliers: [] as Record<string, any>[], pos: [] as Record<string, any>[], receipts: new Map<string, string>(), dropNextReceiveResponse: false,
-    transfers: [] as Record<string, any>[], cashMovements: [] as { sessionId: string; amountMinor: number; reason: string }[],
+    transfers: [] as Record<string, any>[], cashMovements: [] as { id: string; sessionId: string; amountMinor: number; reason: string }[],
+    cashKeys: new Map<string, {hash:string;receipt:{id:string;amountMinor:number;reason:string}}>(),
+    closeKeys: new Map<string,{key:string;hash:string;closedAt:number;closingCashMinor:number}>(),
+    dropNextCashMovementResponse:false,dropNextCloseResponse:false,
     checkoutCalls: 0, dropNextCheckoutResponse: false, seq: 100,
   };
   if (opts.hasOrg) addProduct('Mock mug', 'MUG-1', '4006381333931', 1000);
@@ -138,9 +141,25 @@ export function createMockApi(opts: MockOptions = {}) {
     if (rcv && method === 'POST') { const t = s.transfers.find((x) => x.id === rcv[1]); if (!t) return err(route, 404, 'NOT_FOUND', 'Transfer not found.'); if (t.status !== 'sent') return err(route, 409, 'ALREADY_RECEIVED', 'Transfer has already been received.'); t.status = 'received'; t.receivedAt = Math.floor(Date.now() / 1000); return json(route, 200, { data: { id: t.id } }); }
     const cm = path.match(/^\/register-sessions\/([^/]+)\/cash-movements$/);
     if (cm && method === 'POST') {
+      const key = req.headers()['idempotency-key'];
+      if (!key || key !== body.idempotencyKey) return err(route, 422, 'IDEMPOTENCY_REQUIRED', 'Cash movement requires matching key');
+      const hash=JSON.stringify({sessionId:cm[1],amountMinor:body.amountMinor,reason:String(body.reason??'').trim()});
+      const prior=s.cashKeys.get(key);
+      if(prior){
+        if(prior.hash!==hash)return err(route,409,'DUPLICATE_IDEMPOTENCY_CONFLICT','Changed cash request');
+        return json(route,200,{data:prior.receipt});
+      }
       const sess = s.sessions.find((x) => x.id === cm[1]); if (!sess || sess.closedAt) return err(route, 409, 'SESSION_CLOSED', 'Session is closed');
-      if (!body.amountMinor || String(body.reason ?? '').trim().length < 3) return err(route, 422, 'VALIDATION_ERROR', 'Invalid cash movement');
-      s.cashMovements.push({ sessionId: sess.id, amountMinor: body.amountMinor, reason: body.reason }); return json(route, 201, { data: { id: u(4000 + s.cashMovements.length), amountMinor: body.amountMinor, reason: body.reason } });
+      if (!Number.isSafeInteger(body.amountMinor)||!body.amountMinor || String(body.reason ?? '').trim().length < 3) return err(route, 422, 'VALIDATION_ERROR', 'Invalid cash movement');
+      const paid=s.orders.filter(o=>o.registerSessionId===sess.id).reduce((a,o)=>a+(o.totalMinor as number),0);
+      const movement=s.cashMovements.filter(x=>x.sessionId===sess.id).reduce((a,x)=>a+x.amountMinor,0);
+      if(body.amountMinor<0&&sess.openingCashMinor+paid+movement+body.amountMinor<0)
+        return err(route,409,'INSUFFICIENT_DRAWER_CASH','Not enough cash in drawer');
+      const receipt={id:u(4000 + s.cashMovements.length+1),amountMinor:body.amountMinor,reason:String(body.reason).trim()};
+      s.cashMovements.push({id:receipt.id,sessionId:sess.id,amountMinor:receipt.amountMinor,reason:receipt.reason});
+      s.cashKeys.set(key,{hash,receipt});
+      if(s.dropNextCashMovementResponse){s.dropNextCashMovementResponse=false;return route.abort('connectionreset');}
+      return json(route,201,{data:receipt});
     }
     if (path === '/inventory') return json(route, 200, { data: [...s.stock].map(([variantId, onHand]) => ({ variantId, storeId: u(10), onHand, lowStockThreshold: 3 })), page: { cursor: null } });
     if (path === '/customers') return json(route, 200, { data: [], page: { cursor: null } });
@@ -149,9 +168,22 @@ export function createMockApi(opts: MockOptions = {}) {
       s.sessions.push(sess); return json(route, 201, { data: sess });
     }
     if (path === '/register-sessions/active') { const a = s.sessions.find((x) => x.registerId === url.searchParams.get('registerId') && !x.closedAt); return a ? json(route, 200, { data: a }) : err(route, 404, 'NOT_FOUND', 'No active session'); }
-    if (/^\/register-sessions\/[^/]+\/close$/.test(path)) { // real contract: { closingCashMinor, notes }; totals come from /summary
-      const sess = s.sessions.find((x) => path.includes(x.id))!; sess.closedAt = new Date().toISOString(); sess.closingCashMinor = body.closingCashMinor;
-      return json(route, 200, { data: { id: sess.id, closedAt: Math.floor(Date.now() / 1000), closingCashMinor: body.closingCashMinor } });
+    if (path.endsWith('/close') && path.startsWith('/register-sessions/')) {
+      const sess = s.sessions.find((x) => path.includes(x.id))!;
+      const key=req.headers()['idempotency-key']??null;
+      if(key!==(body.idempotencyKey??null))return err(route,422,'IDEMPOTENCY_REQUIRED','Close reference mismatch');
+      const hash=JSON.stringify({closingCashMinor:body.closingCashMinor,notes:body.notes??null});
+      const prior=s.closeKeys.get(sess.id);
+      if(sess.closedAt){
+        if(!key||!prior||prior.key!==key)return err(route,409,'SESSION_CLOSED','Session already closed');
+        if(prior.hash!==hash)return err(route,409,'DUPLICATE_IDEMPOTENCY_CONFLICT','Close body changed');
+        return json(route,200,{data:{id:sess.id,closedAt:prior.closedAt,closingCashMinor:prior.closingCashMinor}});
+      }
+      sess.closedAt=new Date().toISOString();sess.closingCashMinor=body.closingCashMinor;
+      const closedAt=Math.floor(Date.now()/1000);
+      if(key)s.closeKeys.set(sess.id,{key,hash,closedAt,closingCashMinor:body.closingCashMinor});
+      if(s.dropNextCloseResponse){s.dropNextCloseResponse=false;return route.abort('connectionreset');}
+      return json(route,200,{data:{id:sess.id,closedAt,closingCashMinor:body.closingCashMinor}});
     }
     if (/^\/register-sessions\/[^/]+\/summary$/.test(path)) {
       const sess = s.sessions.find((x) => path.includes(x.id))!;
