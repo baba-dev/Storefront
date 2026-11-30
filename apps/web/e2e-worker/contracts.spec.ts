@@ -4,7 +4,7 @@ import { checkoutPayload, createStockedVariant, get, openRegister, post, registe
 test.describe('real HTTP contract gates · local Wrangler + D1 (no network mocks)', () => {
   test('tenant boundaries, anonymous access, CSRF and customer attribution', async ({ request }) => {
     // A second APIRequestContext has its own cookie jar.
-    const outsider = await newRequest.newContext({ baseURL: 'http://localhost:5173' });
+    const outsider = await newRequest.newContext({ baseURL: 'http://localhost:8787' });
     try {
       expect((await request.get('/api/v1/orders')).status()).toBe(401);
       const owner = await registerMerchant(request, 'Tenant A');
