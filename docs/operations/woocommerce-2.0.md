@@ -6,6 +6,7 @@ The implementation is in **PR #11**, branch `feat/pr-f-woocommerce-2`. It is not
 
 - Approved WooCommerce origin and encrypted Woo REST credentials are stored in the connection.
 - Woo-owned data: product name, variant attributes, SKU, list/current price. Storefront-owned data: physical store stock balances and stock movement ledger.
+- Woo products/variations with `manage_stock=false` are treated as **unmanaged**. Storefront does **not** activate Woo stock tracking or send stock PUTs unless the Woo variation is explicitly variation-managed. Parent-managed Woo stock remains a manual conflict/review case.
 - First activation snapshots a `stock_cutover_at` timestamp. Older Woo orders (or orders without a verifiable created-at timestamp) are recorded as `not_mapped` with a review conflict, **never silently subtracted** from an already reconciled local stock baseline.
 - Each Woo variation has its own mapping and is **pending** until reviewed. Parent-managed Woo stock cannot be auto-synced to separate local variations.
 - The webhook is signed; valid deliveries enter a durable D1 inbox. The 15-minute Cron processes inbox, due jobs and absolute stock outbox. Queue hints are optional, not a persistence mechanism.
@@ -57,12 +58,13 @@ The Woo REST consumer key/secret and the egress HMAC secret are separate from th
 - Unsafe DNS/egress or remote authorization failures require quarantine/review, not unlimited retries.
 - The operator may pause a connection, inspect due jobs and last errors, retry a pending retry, redrive a reviewed dead letter, resolve a mapping conflict, and trigger a reconciliation.
 - A Woo cancellation/refund does not prove that physical goods returned. Restock must be verified and approved against the order line, and repeated reconciliation must never release the same unit twice.
+- Gross physical deductions are cumulative even after restock and later Woo line-quantity increases. Never derive a cancellation's restock target from a mutable net balance or one-time peak.
 - For suspect mapping changes, pause first. Mapping remap is rejected if any historical stock effects were recorded for that remote variation.
 - Full provider outages and missed webhooks are recovered by scheduled page scans and durable job state; do not overwrite `woo_outbox` rows manually during an incident.
 
 ## Migration and rollback
 
-Proposed additive migrations `0016-0022` introduce mappings, inbox/outbox jobs, order-line stock effects, CAS, stock balance triggers, legacy review rows and immutable peak stock. The full test suite applies them against fresh D1; `tests/woo-migration-smoke.mjs` rehearses an **existing Woo 1.x connection and an already-applied online order** in a separate disposable local D1.
+Additive migrations `0016-0026` introduce mappings, inbox/outbox jobs, order-line stock effects, CAS, stock balance triggers, legacy review rows, first-activation historical order cutover, active-connection fencing, and monotonic gross physical deductions. Gross deductions (rather than peak net allocation) prevent repeated or over-approved returns when the same Woo line is re-opened and its quantity changes. The full test suite applies them against fresh D1; `tests/woo-migration-smoke.mjs` rehearses an **existing Woo 1.x connection and an already-applied online order** in a separate disposable local D1.
 
 Before remote upgrade:
 - Export/verify a consistent production D1 snapshot and preserve encrypted Woo connection config and matching AES encryption key. Test restoration on staging.
