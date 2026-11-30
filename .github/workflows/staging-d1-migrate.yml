@@ -104,6 +104,17 @@ jobs:
           cmp "$RUNNER_TEMP/staging-before.sql" "$RUNNER_TEMP/staging-readback.sql"
           echo "Verified private R2 backup object: $OBJECT" >> "$GITHUB_STEP_SUMMARY"
           sha256sum "$RUNNER_TEMP/staging-before.sql" | cut -d' ' -f1 >> "$GITHUB_STEP_SUMMARY"
+      - name: Capture pre-change D1 Time Travel bookmark (independent recovery path)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 time-travel info storefront-staging \
+            > "$RUNNER_TEMP/d1-prechange-bookmark.txt"
+          BOOKMARK="$(grep -Eo '[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}' \
+            "$RUNNER_TEMP/d1-prechange-bookmark.txt" | head -n 1)"
+          test -n "$BOOKMARK"
+          echo "Pre-change D1 Time Travel bookmark: \`$BOOKMARK\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Final fresh-main and quiescence recheck immediately before the remote write
         shell: bash
         run: |
@@ -123,6 +134,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Last-second safety recheck belongs to the SAME step as the write.
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           pnpm --filter @storefront/api exec wrangler d1 migrations apply storefront-staging \
             --remote --config wrangler.staging.jsonc
       - name: Verify final D1 schema migration inventory

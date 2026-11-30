@@ -52,3 +52,11 @@ test('CI rehearses actual Wrangler local D1 export and SQL restore without remot
  assert.match(c,/--local --output/);
  assert.match(c,/python3 tests\/d1-restore-drill\.py/);
 });
+
+test('manual migration captures D1 Time Travel recovery bookmark before mutation',()=>{
+ const file=read('staging-d1-migrate.yml');
+ const info=file.indexOf('wrangler d1 time-travel info');
+ const apply=file.indexOf('wrangler d1 migrations apply');
+ assert.ok(info>=0&&apply>info);
+ assert.match(file,/Pre-change D1 Time Travel bookmark/);
+});
