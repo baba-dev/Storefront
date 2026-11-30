@@ -208,7 +208,7 @@ export function createMockApi(opts: MockOptions = {}) {
         cashDifferenceMinor: (sess.closingCashMinor as number) - expected, payments: [{ method: 'cash', transactions: s.orders.length, amountMinor: total }],
         cashSalesMinor:total,cashInMinor:events.filter(m=>m.amountMinor>0).reduce((a,m)=>a+m.amountMinor,0),
         cashOutMinor:-events.filter(m=>m.amountMinor<0).reduce((a,m)=>a+m.amountMinor,0),
-        cashRefundMinor:0,cashMovementCount:events.length,closeAuditCount:sess.closedAt?1:0 } });
+        cashRefundMinor:0,cashMovementCount:events.length,closeAuditCount:sess.closedAt?1:0,cashSnapshotDriftMinor:0 } });
     }
     if (path === '/checkout' && method === 'POST') {
       s.checkoutCalls += 1;
