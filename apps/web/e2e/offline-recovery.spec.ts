@@ -70,15 +70,18 @@ test.describe('offline + unknown-outcome recovery (demo sandbox)', () => {
         await retry.click({timeout:1500}).catch(()=>undefined); // auto-replay race
     }
     await expect(history).toBeVisible({timeout:25000});
-    // If manual review was opened before auto-replay completed, close its
-    // overlay before navigating to the independently verified order list.
+    // Manual recovery may show a server-confirmed receipt. It must never
+    // remain stacked on top of the recovery queue after the payment resolves.
     const recoveryDialog=page.getByRole('dialog',{name:'Offline payment recovery'});
-    if(await recoveryDialog.isVisible()){
-      // Dialog closes only when Escape originates inside its focused portal.
-      // Click the dialog's accessible close control to avoid focus races.
-      await recoveryDialog.getByRole('button',{name:'Close dialog'}).click();
+    const receiptDialog=page.getByRole('dialog',{name:'Receipt'});
+    if(await receiptDialog.isVisible().catch(()=>false)){
       await expect(recoveryDialog).toBeHidden();
+      await receiptDialog.getByRole('button',{name:'Close'}).click();
+      await expect(receiptDialog).toBeHidden();
     }
+    // Automatic recovery can finish while a queue was open; the queue must
+    // then dismiss itself rather than trapping navigation under its backdrop.
+    await expect(recoveryDialog).toBeHidden({timeout:5000});
     await page.getByRole('link', { name: 'Sales & orders' }).click();
     await expect(page.getByRole('link', { name: /DEMO-\d+/ })).toHaveCount(1);
   });
