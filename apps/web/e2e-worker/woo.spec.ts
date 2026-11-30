@@ -160,4 +160,34 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
   expect(status.data.syncState).toBe('paused');
   expect(status.data.pendingMappings).toBe(2);
  });
+ test('webhook rotation invalidates old signatures and reconnect disables earlier endpoints',async({request})=>{
+  const owner=await registerMerchant(request,'Woo Credential Rotation');
+  await mockControl(request,owner,'reset');
+  const details={url:'https://shop.example.com',consumerKey:'ck_test_1234567890',
+   consumerSecret:'cs_test_1234567890',fulfillmentStoreId:owner.storeId};
+  const first=await post<{data:{id:string;webhookSecret:string}}>(request,
+   '/integrations/woocommerce/connect',details,owner,201);
+  const old=first.data;
+  const rotated=await post<{data:{webhookEndpoint:string;webhookSecret:string}}>(
+   request,'/integrations/woocommerce/rotate-webhook-secret',{},owner,200);
+  expect(rotated.data.webhookSecret).not.toBe(old.webhookSecret);
+  expect((await webhook(request,old.id,old.webhookSecret,'product.updated',301,
+   'old-signature-after-rotation')).status()).toBe(401);
+  expect((await webhook(request,old.id,rotated.data.webhookSecret,'product.updated',301,
+   'new-signature-after-rotation')).status()).toBe(202);
+
+  const replacement=await post<{data:{id:string;syncState:string;webhookSecret:string}}>(request,
+   '/integrations/woocommerce/connect',details,owner,201);
+  expect(replacement.data.id).not.toBe(old.id);
+  expect(replacement.data.syncState).toBe('paused');
+  const obsolete=await webhook(request,old.id,rotated.data.webhookSecret,
+   'product.updated',301,'old-connection-after-reconnect');
+  expect(obsolete.status()).toBe(404);
+  const activeStatus=await get<{data:{id:string;syncState:string}}>(
+   request,'/integrations/woocommerce/status');
+  expect(activeStatus.data).toMatchObject({id:replacement.data.id,syncState:'paused'});
+  expect((await webhook(request,replacement.data.id,replacement.data.webhookSecret,
+   'product.updated',301,'new-connection')).status()).toBe(202);
+ });
+
 });
