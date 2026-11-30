@@ -265,15 +265,26 @@ export const liveApi: Api = {
   },
   checkout: async (body:CheckoutBody) => {
     checkoutRequestSchema.parse(body);
+    // A hung request is UNKNOWN, never proof of rejection. The journal was
+    // written before this network call and retries retain its idempotency key.
     const result=await one<ServerReceipt>('/api/v1/checkout',{
-      method:'POST',json:body,idempotencyKey:body.idempotencyKey});
+      method:'POST',json:body,idempotencyKey:body.idempotencyKey,
+      signal:AbortSignal.timeout(25000)});
     if(!result?.id||result.status!=='completed')throw new StorefrontApiError(
       'UNCONFIRMED_CHECKOUT','Checkout was not confirmed by the commerce server.',503);
-    const detailed=await one<Receipt>('/api/v1/orders/'+result.id+'/receipt');
-    const receipt=normalizeReceipt(detailed);
-    const cash=receipt.order.payments.find(p=>p.method==='cash');
-    if(cash && result.paymentMethod==='cash')cash.changeMinor=result.changeMinor;
-    return receipt;
+    // The POST has now COMMITTED. A receipt GET or decoding failure must NOT
+    // turn a real completed payment into a definitive rejected/failed sale.
+    try {
+      const detailed=await one<Receipt>('/api/v1/orders/'+result.id+'/receipt',
+       {signal:AbortSignal.timeout(15000)});
+      const receipt=normalizeReceipt(detailed);
+      const cash=receipt.order.payments.find(p=>p.method==='cash');
+      if(cash && result.paymentMethod==='cash')cash.changeMinor=result.changeMinor;
+      return receipt;
+    } catch {
+      throw new StorefrontApiError('CHECKOUT_RECEIPT_UNAVAILABLE',
+       'The server recorded this checkout but its receipt could not be loaded. Do not charge again; retry the saved payment reference to recover the receipt.',503);
+    }
   },
   listOrders: async (p) => {
     const all=(await allPages<Order>('/api/v1/orders',{storeId:p.storeId})).map(normalizeOrder);
