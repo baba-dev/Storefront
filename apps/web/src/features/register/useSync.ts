@@ -24,7 +24,9 @@ export function useGlobalSync() {
    running.current=true;
    try {
     const rows=await listPendingSales(scope.accountId,scope.organizationId,scope.storeId,scope.registerId);
-    if(rows.length===0||cancelled)return;
+    // Conflict-only queues cannot replay, so skip repeated auth checks.
+    if(cancelled||!rows.some(r=>r.status==='provisional'||
+     r.status==='unconfirmed'||r.status==='syncing'))return;
     if(mode==='live'){
      // Revalidate cookies and tenant before any REAL money-writing replay.
      const verified=await api.me();
@@ -53,7 +55,9 @@ export function useGlobalSync() {
    }finally{running.current=false;}
   };
   void run();
-  const timer=window.setInterval(()=>void run(),30000);
+  // Check local eligibility promptly after reconnection. The journal's
+  // persisted backoff and atomic lease still bound all checkout HTTP retries.
+  const timer=window.setInterval(()=>void run(),5000);
   return()=>{cancelled=true;window.clearInterval(timer);};
   // The selected register is a mandatory scope boundary.
  },[api,scope?.accountId,scope?.organizationId,scope?.storeId,scope?.registerId,
