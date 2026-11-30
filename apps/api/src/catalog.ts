@@ -17,6 +17,7 @@ const variantInput=z.object({
 // Patch inputs MUST not inherit .default() from create schema: otherwise a metadata
 // rename silently resets tax/stock settings and trips price-only authorization.
 const variantPatch=variantInput.omit({productId:true}).partial().extend({
+ costMinor:z.number().int().nonnegative().safe().optional(),
  taxRateBps:z.number().int().min(0).max(10000).optional(),
  taxMode:z.enum(['exclusive','inclusive']).optional(),
  trackStock:z.boolean().optional()
