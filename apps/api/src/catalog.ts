@@ -11,7 +11,7 @@ const categoryInput=z.object({name:z.string().trim().min(1).max(100)});
 const variantInput=z.object({
  productId:id, name:z.string().trim().min(1).max(180),
  sku:z.string().trim().max(80).nullish(),barcode:z.string().trim().max(80).nullish(),
- priceMinor:z.number().int().nonnegative(),costMinor:z.number().int().nonnegative().default(0),taxRateBps:z.number().int().min(0).max(10000).default(0),
+ priceMinor:z.number().int().nonnegative().safe(),costMinor:z.number().int().nonnegative().safe().default(0),taxRateBps:z.number().int().min(0).max(10000).default(0),
  taxMode:z.enum(['exclusive','inclusive']).default('exclusive'),trackStock:z.boolean().default(true)
 });
 // Patch inputs MUST not inherit .default() from create schema: otherwise a metadata
