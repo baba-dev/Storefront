@@ -14,3 +14,17 @@ CREATE TABLE IF NOT EXISTS offline_recovery_reviews (
  UNIQUE(organization_id,request_key)
 );
 CREATE INDEX IF NOT EXISTS offline_recovery_audit ON offline_recovery_reviews(organization_id,store_id,created_at);
+
+-- A single monetary decision per request key. Both checkout and recovery
+-- INSERT this fence in their respective D1.batch transactions; a concurrent
+-- transaction cannot record payment after a manager has resolved the key.
+CREATE TABLE IF NOT EXISTS checkout_key_fences (
+ organization_id TEXT NOT NULL REFERENCES organizations(id),
+ request_key TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('checkout','review')),
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(organization_id,request_key)
+);
+-- Existing completed orders must also fence subsequent manager reviews.
+INSERT OR IGNORE INTO checkout_key_fences (organization_id,request_key,kind,created_at)
+ SELECT organization_id,key,'checkout',created_at FROM idempotency_keys;
