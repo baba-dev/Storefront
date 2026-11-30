@@ -70,7 +70,7 @@ type ServerOrder = (SaleOrderSummary | SaleOrderDetail) & {
 export function normalizeOrder(raw: Order | ServerOrder): Order {
   if ('lines' in raw && Array.isArray(raw.lines)) return {...raw,createdAt:iso(raw.createdAt)};
   const o=raw as ServerOrder;
-  return { id:o.id,number:o.id,storeId:o.storeId,
+  return { id:o.id,number:o.id.slice(0,8).toUpperCase(),storeId:o.storeId,
     registerSessionId:o.registerSessionId??undefined,createdAt:iso(o.createdAt),
     status:o.status as Order['status'],currency:o.currency,subtotalMinor:o.subtotalMinor,
     discountMinor:o.discountMinor,taxMinor:o.taxMinor,totalMinor:o.totalMinor,

@@ -10,7 +10,8 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "e2e:screenshots": "SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts",
-    "preview": "vite preview --port 4173 --strictPort"
+    "preview": "vite preview --port 4173 --strictPort",
+    "e2e:real": "playwright test -c playwright.real.config.ts"
   },
   "dependencies": {
     "react": "^19.2.0",
