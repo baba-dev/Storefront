@@ -1,0 +1,125 @@
+/**
+ * Compatibility boundary between the shipped Worker API and merchant view models.
+ * The Worker is authoritative. Never synthesize a successful payment or stock mutation.
+ * These normalizers keep older isolated demo fixtures working while accepting actual v1 responses.
+ */
+import type {
+  Me, Organization, Store, Register, Product, Variant, InventoryItem,
+  InventoryMovement, Customer, Order, Receipt, ReportSummary, ProductReportRow,
+  RegisterSession, TeamMember, WooStatus, WooEvent,
+} from './types';
+import type {
+  AuthSession as ServerSession, ProductSummary as ServerProduct, Variant as ServerVariant,
+  SaleOrderDetail, SaleOrderSummary, SalesSummary, StockBalance,
+} from '@storefront/contracts';
+
+export function iso(value: unknown): string {
+  if (typeof value === 'number' && Number.isFinite(value)) return new Date(value * 1000).toISOString();
+  return typeof value === 'string' ? value : new Date(0).toISOString();
+}
+export const activeStore = (s: {id:string;name:string;timezone?:string}): Store =>
+  ({ ...s, active:true });
+export const activeRegister = (r: {id:string;name:string;storeId:string}): Register =>
+  ({ ...r, active:true });
+export function normalizeMe(raw: Me | ServerSession, org?: Organization, stores: Store[] = []): Me {
+  if ('user' in raw && raw.user) return raw as Me;
+  const s = raw as ServerSession;
+  const emailName = s.email.split('@')[0] ?? s.email;
+  return {
+    user: {id:s.id,email:s.email,name:emailName,emailVerified:!!s.emailVerified},
+    organization:org ?? null,role:s.role,stores,csrfToken:s.csrfToken,
+  };
+}
+export function normalizeVariant(raw: ServerVariant | Variant): Variant {
+  return {
+    id:raw.id,productId:raw.productId,name:raw.name,sku:raw.sku ?? '',
+    barcode:raw.barcode ?? null,priceMinor:raw.priceMinor,currency:raw.currency,
+    taxRateBps:raw.taxRateBps ?? 0,trackStock:!!raw.trackStock,
+  };
+}
+export function normalizeProduct(raw: ServerProduct | (Product & {status?:string}), variants: Variant[] = []): Product {
+  if ('variants' in raw && Array.isArray(raw.variants)) {
+    return {...raw,active: 'active' in raw ? !!raw.active : raw.status !== 'archived',
+      variants:raw.variants.map(normalizeVariant)};
+  }
+  const p=raw as ServerProduct;
+  const first=p.variantId&&p.priceMinor!==null?normalizeVariant({
+    id:p.variantId,productId:p.id,name:p.variantName ?? p.name,sku:p.sku,
+    barcode:p.barcode,priceMinor:p.priceMinor,currency:p.currency ?? 'INR',
+    taxRateBps:p.taxRateBps??0,trackStock:true,
+  }):null;
+  return {id:p.id,name:p.name,categoryId:p.categoryId,active:p.status==='active',
+    variants:variants.length?variants:first?[first]:[]};
+}
+export function normalizeInventory(raw: StockBalance | InventoryItem): InventoryItem {
+  if ('onHand' in raw) return raw;
+  return {variantId:raw.variantId,storeId:raw.storeId,onHand:raw.quantity};
+}
+export function normalizeMovement(raw: InventoryMovement | {
+  id:string;variantId:string;storeId:string;delta:number;reason:string;referenceId?:string|null;createdAt:number|string;
+}): InventoryMovement {
+  return {...raw,createdAt:iso(raw.createdAt),reference:'referenceId' in raw?raw.referenceId:raw.reference};
+}
+export function normalizeCustomer(raw: Customer & {createdAt?:number|string}): Customer {
+  return {...raw,createdAt:iso(raw.createdAt)};
+}
+type ServerOrder = (SaleOrderSummary | SaleOrderDetail) & {
+  cashierId?:string;items?:Array<{id:string;variantId:string|null;name:string;sku:string|null;quantity:number;unitPriceMinor:number;discountMinor:number;taxMinor:number;totalMinor:number}>;
+  payments?:Array<{id:string;method:'cash'|'external_card'|'manual_upi';amountMinor:number;status:string}>;
+};
+export function normalizeOrder(raw: Order | ServerOrder): Order {
+  if ('lines' in raw && Array.isArray(raw.lines)) return {...raw,createdAt:iso(raw.createdAt)};
+  const o=raw as ServerOrder;
+  return { id:o.id,number:o.id,storeId:o.storeId,
+    registerSessionId:o.registerSessionId??undefined,createdAt:iso(o.createdAt),
+    status:o.status as Order['status'],currency:o.currency,subtotalMinor:o.subtotalMinor,
+    discountMinor:o.discountMinor,taxMinor:o.taxMinor,totalMinor:o.totalMinor,
+    cashier:o.cashierId,lines:(o.items??[]).map(line=>({
+      id:line.id,variantId:line.variantId??'',name:line.name,sku:line.sku??'',
+      quantity:line.quantity,unitPriceMinor:line.unitPriceMinor,discountMinor:line.discountMinor,
+      taxMinor:line.taxMinor,totalMinor:line.totalMinor,
+    })),
+    payments:(o.payments??[]).map(pay=>({
+      id:pay.id,method:pay.method,amountMinor:pay.amountMinor,confirmedBy:'cashier' as const,
+    })),
+  };
+}
+export function normalizeReceipt(raw: Receipt | {order:Order|ServerOrder;store:{name:string};organization:{name:string};printedAt?:string}): Receipt {
+  return {...raw,order:normalizeOrder(raw.order),printedAt:raw.printedAt??new Date().toISOString()};
+}
+export function normalizeSummary(raw: ReportSummary | SalesSummary,currency:string): ReportSummary {
+  if ('byDay' in raw) return raw;
+  return {currency,orderCount:raw.orderCount,grossSalesMinor:raw.grossSalesMinor,
+    netSalesMinor:raw.netSalesMinor,refundsMinor:raw.refundedMinor,taxMinor:raw.taxMinor,
+    averageOrderMinor:raw.orderCount?Math.round(raw.grossSalesMinor/raw.orderCount):0,
+    byTender:[],byDay:[]};
+}
+export function normalizeProductReport(raw: ProductReportRow | {
+  variantId:string;name:string;unitsSold:number;grossSalesMinor:number;
+}): ProductReportRow {
+  if ('quantity' in raw) return raw;
+  return {variantId:raw.variantId,name:raw.name,sku:'',quantity:raw.unitsSold,revenueMinor:raw.grossSalesMinor};
+}
+export function normalizeSession(raw:RegisterSession & {openedAt:number|string;closedAt?:number|string|null;closingCashMinor?:number}):RegisterSession {
+  return {...raw,openedAt:iso(raw.openedAt),
+    closedAt:raw.closedAt==null?raw.closedAt:iso(raw.closedAt),
+    countedCashMinor:raw.countedCashMinor??raw.closingCashMinor};
+}
+export function normalizeMember(raw:TeamMember|{id:string;email:string;role:TeamMember['role']}):TeamMember {
+  if ('status' in raw) return raw;
+  return {...raw,name:raw.email.split('@')[0]??raw.email,status:'active',storeIds:[]};
+}
+export function normalizeWoo(raw:WooStatus | {
+  id:string;status:string;siteUrl:string;lastSyncAt:number|null;pendingWebhookEvents:number;
+  fieldOwnership?:{catalog:'woocommerce';physicalStock:'storefront'};
+} | null): WooStatus {
+  if(!raw)return {connected:false};
+  if('connected' in raw)return raw;
+  return {connected:raw.status==='connected',siteUrl:raw.siteUrl,lastSyncAt:raw.lastSyncAt?iso(raw.lastSyncAt):null,
+    pendingOutbox:raw.pendingWebhookEvents,fieldOwnership:raw.fieldOwnership?{catalog:raw.fieldOwnership.catalog,stock:raw.fieldOwnership.physicalStock}:undefined};
+}
+export function normalizeWooEvent(raw:WooEvent|{id:string;eventType:string;createdAt:number;processedAt:number|null;failure:string|null}):WooEvent {
+  if('type' in raw)return raw;
+  return {id:raw.id,type:raw.eventType,status:raw.failure?'failed':raw.processedAt?'ok':'retrying',
+    at:iso(raw.createdAt),message:raw.failure};
+}
