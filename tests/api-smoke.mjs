@@ -141,6 +141,28 @@ assert.equal(po.data.data.items[0].receivedQuantity,5);
 const stockAfterPurchase=await req('GET','/inventory?storeId='+owner.storeId,undefined,owner);
 assert.equal(stockAfterPurchase.data.data.find(row=>row.variantId===applied.data.data.created[0].variantId)?.quantity,8);
 
+// Customer attribution must be organization-scoped and preserved in committed order history.
+const localCustomer=await req('POST','/customers',{name:'Loyal Buyer '+trace},owner,201);
+const foreignCustomer=await req('POST','/customers',{name:'Another Tenant Buyer '+trace},other,201);
+const linkedShift=await req('POST','/register-sessions/open',{registerId:owner.registerId,openingCashMinor:0},owner,201);
+const linkedBase={
+ registerSessionId:linkedShift.data.data.id,
+ lines:[{variantId:applied.data.data.created[0].variantId,quantity:1}],
+ tender:{method:'cash',amountMinor:35000}
+};
+const foreignKey=crypto.randomUUID();
+const foreignSale=await req('POST','/checkout',{
+ ...linkedBase,idempotencyKey:foreignKey,customerId:foreignCustomer.data.data.id
+},owner,404,foreignKey);
+assert.equal(foreignSale.data.error.code,'CUSTOMER_NOT_FOUND');
+const linkedKey=crypto.randomUUID();
+const linkedPayload={...linkedBase,idempotencyKey:linkedKey,customerId:localCustomer.data.data.id};
+const linkedSale=await req('POST','/checkout',linkedPayload,owner,201,linkedKey);
+const linkedDetail=await req('GET','/orders/'+linkedSale.data.data.id,undefined,owner);
+assert.equal(linkedDetail.data.data.customerId,localCustomer.data.data.id);
+const linkedReplay=await req('POST','/checkout',linkedPayload,owner,200,linkedKey);
+assert.equal(linkedReplay.data.data.id,linkedSale.data.data.id);
+
 const staffEmail='cashier-'+trace+'@storefront.test';
 const invite=await req('POST','/team/invitations',{email:staffEmail,role:'cashier'},owner,201);
 assert.ok(invite.data.data.devInvitationToken,'Developer-only invite token should be returned');
