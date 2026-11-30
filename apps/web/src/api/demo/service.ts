@@ -224,7 +224,7 @@ export const demoApi: Api = {
     const movementTotal=db.cashMovements?.[s.id]??0;
     s.summary = { orderCount: orders.length, totalMinor: orders.reduce((a, o) => a + o.totalMinor, 0), byTender,
       cashSalesMinor:cashIn,cashInMinor:Math.max(0,movementTotal),cashOutMinor:Math.max(0,-movementTotal),
-      cashRefundMinor:0,cashMovementCount:movementTotal===0?0:1,closeAuditCount:1 };
+      cashRefundMinor:0,cashMovementCount:movementTotal===0?0:1,closeAuditCount:1,cashSnapshotDriftMinor:0 };
     if(body.idempotencyKey)demoCloseKeys.set(idv,{key:body.idempotencyKey,hash});
     return s;
   }, 'register:close'),
