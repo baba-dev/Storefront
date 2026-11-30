@@ -167,6 +167,41 @@ test.describe('PR-H register cash integrity — real Worker + D1',()=>{
   expect(sum.data.cashMovementCount).toBe(1);
  });
 
+
+ test('manager movement ledger is itemized, cursor-stable and tenant-scoped',async({request})=>{
+  const m=await registerMerchant(request,'Ledger Pagination'),shift=await openRegister(request,m,2000);
+  const totals=[100,200,-100,300];
+  for(const [i,amountMinor] of totals.entries()){
+   const requestBody=keyBody(amountMinor,'Cash movement entry '+i);
+   await post(request,path(shift),requestBody,m,201,requestBody.idempotencyKey);
+  }
+  type Ledger={data:Array<{id:string;amountMinor:number;reason:string;
+   actorId:string;idempotencyKey:string|null;createdAt:number}>;page:{cursor:string|null}};
+  const first=await get<Ledger>(request,path(shift)+'?limit=2');
+  expect(first.data).toHaveLength(2);
+  expect(first.page.cursor).toBeTruthy();
+  const second=await get<Ledger>(request,path(shift)+'?limit=2&cursor='+encodeURIComponent(first.page.cursor!));
+  expect(second.data).toHaveLength(2);
+  expect(second.page.cursor).toBeNull();
+  const items=[...first.data,...second.data];
+  expect(new Set(items.map(x=>x.id)).size).toBe(4);
+  expect(items.map(x=>x.amountMinor).sort((a,b)=>a-b)).toEqual([...totals].sort((a,b)=>a-b));
+  for(const row of items){
+   expect(row.actorId).toBe(m.id);
+   expect(row.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/i);
+   expect(row.createdAt).toBeGreaterThan(0);
+  }
+  const invalid=await get<{error:{code:string}}>(request,
+   path(shift)+'?cursor=broken',422);
+  expect(invalid.error.code).toBe('VALIDATION_ERROR');
+  const foreign=await newRequest.newContext({baseURL:'http://localhost:8787'});
+  try{
+   await registerMerchant(foreign,'Ledger Isolation');
+   const denial=await get<{error:{code:string}}>(foreign,path(shift),404);
+   expect(denial.error.code).toBe('NOT_FOUND');
+  }finally{await foreign.dispose();}
+ });
+
  test('cash key and register scope are tenant-isolated',async({request})=>{
   const owner=await registerMerchant(request,'Cash Owner'),shift=await openRegister(request,owner);
   const body=keyBody(100,'Drawer topup');
