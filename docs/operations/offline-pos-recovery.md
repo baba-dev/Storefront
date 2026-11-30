@@ -48,7 +48,7 @@ The client cannot reserve remote stock while offline. If two devices sell the la
 ## Test and release gate
 
 - Unit tests: missing/failed IndexedDB writes, write-ahead before network, lost response, double-tab lease, crashed lease expiry, immutable payload, scope isolation, retry backoff, provisional cash/noncash prohibition.
-- Real Worker + D1 tests: manager-only settlement, replay of identical review, conflict on changed decision, cashier 403, wrong-tenant 404, already-recorded payment rejection, simultaneous stock competition and exact-once idempotent checkout.
+- Real Worker + D1 tests: CI builds the offline suite with `VITE_PROVISIONAL_QUEUE=true` **only for the isolated test job**; all other builds use `false`. Manager-only settlement, replay of identical review, conflict on changed decision, cashier 403, wrong-tenant 404, already-recorded payment rejection, simultaneous stock competition and exact-once idempotent checkout.
 - Browser: offline provisional cash has no receipt, survives page refresh, reconnects and produces exactly one real sale.
 - Confirm all existing WooCommerce, tax/refund, auth, PWA and browser gates remain green on the **exact PR head**.
 - Test application shell cold-boot, disk pressure and browser storage eviction policies on target Android tablets / desktop devices before live acceptance.
