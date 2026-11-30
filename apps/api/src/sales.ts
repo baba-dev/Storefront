@@ -138,6 +138,10 @@ sales.post('/checkout',async c=>{
  const response=asData({id:orderId,status:'completed',currency:quote!.currency,...quote!.totals,changeMinor:change,storeId:session.storeId,
   paymentMethod:body.tender.method,paymentVerification:'cashier_attested',createdAt:timestamp});
  const statements:D1PreparedStatement[]=[
+  // Commits atomically with orders/idempotency. Manager review inserts the
+  // same unique fence, preventing a stale offline replay after cash was settled.
+  c.env.DB.prepare('INSERT INTO checkout_key_fences(organization_id,request_key,kind,created_at) VALUES(?,?,?,?)')
+   .bind(p.organizationId,body.idempotencyKey,'checkout',timestamp),
   c.env.DB.prepare(`INSERT INTO orders(id,organization_id,store_id,register_session_id,cashier_id,customer_id,status,currency,subtotal_minor,discount_minor,tax_minor,total_minor,created_at)
   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(orderId,p.organizationId,session.storeId,session.id,p.userId,body.customerId??null,'completed',quote!.currency,quote!.totals.subtotalMinor,quote!.totals.discountMinor,quote!.totals.taxMinor,amount,timestamp)
  ];
@@ -159,6 +163,10 @@ sales.post('/checkout',async c=>{
   const competing=await c.env.DB.prepare('SELECT request_hash AS hash,response FROM idempotency_keys WHERE organization_id=? AND key=?')
   .bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
   if(competing){if(competing.hash===hash)return c.json(JSON.parse(competing.response));fail('DUPLICATE_IDEMPOTENCY_CONFLICT','Idempotency key already used.',409);}
+  const fence=await c.env.DB.prepare('SELECT kind FROM checkout_key_fences WHERE organization_id=? AND request_key=?')
+   .bind(p.organizationId,body.idempotencyKey).first<{kind:string}>();
+  if(fence?.kind==='review')fail('OFFLINE_PAYMENT_ALREADY_REVIEWED',
+   'A manager already reconciled this offline payment. Do not replay it or take payment again.',409);
   const msg=String(err);
   if(msg.includes('SESSION_CLOSED'))fail('SESSION_CLOSED','Register was closed before checkout completed.',409);
   sqlError(err);
