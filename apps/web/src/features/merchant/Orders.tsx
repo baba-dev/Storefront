@@ -68,7 +68,7 @@ export function Orders() {
 const REASONS = ['Customer changed their mind', 'Damaged or faulty', 'Wrong item', 'Price adjustment', 'Other'];
 
 function ReturnDialog({ order, open, onClose }: { order: Order; open: boolean; onClose: () => void }) {
-  const { api } = useSession();
+  const { api, workspace } = useSession();
   const { fmt } = useMoney();
   const qc = useQueryClient();
   const [qty, setQty] = useState<Record<string, number>>({});
@@ -76,21 +76,34 @@ function ReturnDialog({ order, open, onClose }: { order: Order; open: boolean; o
   const [restock, setRestock] = useState(true);
   const [tender, setTender] = useState<TenderMethod>(order.payments.find((p) => p.amountMinor > 0)?.method ?? 'cash');
   const [key, setKey] = useState(newId);
+  // Persist the exact payout shift across uncertain network results and safe retries.
+  const [cashShiftId, setCashShiftId] = useState<string | null>(null);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [unknown, setUnknown] = useState(false);
   const [done, setDone] = useState(false);
-  useEffect(() => { if (open) { setQty({}); setError(null); setUnknown(false); setDone(false); setKey(newId()); } }, [open]);
+  useEffect(() => { if (open) { setQty({}); setError(null); setUnknown(false); setDone(false); setKey(newId()); setCashShiftId(null); } }, [open]);
 
   const remaining = (l: OrderLine) => l.quantity - (l.returnedQuantity ?? 0);
   const selected = order.lines.filter((l) => (qty[l.id] ?? 0) > 0);
   const refundEstimate = selected.reduce((a, l) => a + Math.round(l.totalMinor * (qty[l.id] ?? 0) / l.quantity), 0);
   const mutation = useMutation({
-    mutationFn: () => api.returnOrder(order.id, { idempotencyKey: key, reason, restock, refundTender: tender, lines: selected.map((l) => ({ orderLineId: l.id, quantity: qty[l.id]! })) }),
+    mutationFn: async () => {
+      let registerSessionId = cashShiftId;
+      if (tender === 'cash' && !registerSessionId) {
+        if (!workspace.registerId) throw new Error('Select a register and open a shift before refunding cash.');
+        const active = await api.activeSession(workspace.registerId);
+        if (!active) throw new Error('Open a register shift before issuing a cash refund.');
+        registerSessionId = active.id;
+        setCashShiftId(registerSessionId);
+      }
+      return api.returnOrder(order.id, { idempotencyKey: key, registerSessionId: registerSessionId ?? undefined,
+        reason, restock, refundTender: tender, lines: selected.map((l) => ({ orderLineId: l.id, quantity: qty[l.id]! })) });
+    },
     onSuccess: () => { setDone(true); void qc.invalidateQueries({ queryKey: ['order', order.id] }); void qc.invalidateQueries({ queryKey: ['orders'] }); void qc.invalidateQueries({ queryKey: ['inventory'] }); void qc.invalidateQueries({ queryKey: ['report'] }); },
     onError: (e) => {
       setError(describeError(e));
       if (isOutcomeUnknown(e)) setUnknown(true); // keep the SAME key so a retry cannot refund twice
-      else setKey(newId());
+      else { setKey(newId()); setCashShiftId(null); }
     },
   });
 
