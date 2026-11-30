@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, 'feat/pr-d-real-worker-e2e']
+    branches: [main]
 permissions:
   contents: read
 concurrency:
