@@ -86,6 +86,10 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
   const [report, setReport] = useState<RegisterSession | null>(null);
   const [pendingClose, setPendingClose] = useState<PendingDrawerClose|null>(()=>readDrawerPending<PendingDrawerClose>('close',scope));
   const [unknownClose, setUnknownClose] = useState(()=>Boolean(readDrawerPending<PendingDrawerClose>('close',scope)));
+  const [unresolvedCash,setUnresolvedCash]=useState(()=>Boolean(readDrawerPending<PendingDrawerMovement>('movement',scope)));
+  useEffect(()=>{
+    if(open)setUnresolvedCash(Boolean(readDrawerPending<PendingDrawerMovement>('movement',scope)));
+  },[open,accountId,organizationId,session.id]);
   useEffect(()=>{
     const saved=readDrawerPending<PendingDrawerClose>('close',{accountId,organizationId,sessionId:session.id});
     setPendingClose(saved);setUnknownClose(Boolean(saved));
@@ -98,6 +102,12 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
 
   const submit = async () => {
     if (!pendingClose && minor === null) return;
+    if(readDrawerPending<PendingDrawerMovement>('movement',scope)){
+      setUnresolvedCash(true);
+      setError(describeError(new StorefrontApiError('UNCONFIRMED_CASH_MOVEMENT',
+       'This device has an unresolved cash in/out adjustment. Recover its original reference before closing this shift.',409)));
+      return;
+    }
     // Unknown outcomes always retry the ORIGINAL close key and body, not a new
     // count. D1 either returns the closed snapshot or rejects a competing close.
     const body=pendingClose??{countedCashMinor:minor!,notes:notes.trim()||undefined,idempotencyKey:newId(),sessionId:session.id,registerId:session.registerId};
@@ -124,7 +134,7 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
   return (
     <Dialog open={open} onClose={report ? onClosed : onClose} title={report ? 'Shift closed' : 'Close shift'} dismissible={!busy}
       description={report ? `Closed ${formatDateTime(report.closedAt ?? '', locale)}` : `Opened ${formatDateTime(session.openedAt, locale)} · opening cash ${fmt(session.openingCashMinor)}`}
-      footer={report ? <Button onClick={onClosed}>Done</Button> : <><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button loading={busy} disabled={!pendingClose && minor === null} onClick={submit}>{unknownClose ? 'Retry original close' : 'Close shift'}</Button></>}>
+      footer={report ? <Button onClick={onClosed}>Done</Button> : <><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button loading={busy} disabled={unresolvedCash||(!pendingClose && minor === null)} onClick={submit}>{unknownClose ? 'Retry original close' : 'Close shift'}</Button></>}>
       {report ? (
         <div className="stack" data-testid="shift-report">
           <Banner tone={report.varianceMinor ? 'warn' : 'success'} title={report.varianceMinor ? `Cash variance ${fmt(report.varianceMinor)}` : 'Cash balanced'}>Expected {fmt(report.expectedCashMinor ?? 0)} · counted {fmt(report.countedCashMinor ?? 0)}. The server calculated these figures.</Banner>
@@ -143,6 +153,7 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
         </div>
       ) : (
         <div className="stack">
+          {unresolvedCash ? <Banner tone="warn" title="Resolve cash in/out first">A cash adjustment on this device is not confirmed. Cancel this dialog, open Cash in / out, and retry its original reference before closing this shift.</Banner> : null}
           {unknownClose ? <Banner tone="warn" title="Shift-close outcome unknown">The close may already have committed. Retry the original reference to recover its exact snapshot; do not reopen this register or recount as a new close. {error?.message??''}</Banner> : error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
           <p className="muted">Count the cash in the drawer. Expected cash and any variance are calculated by the server after you confirm.</p>
           <Field label={`Counted cash (${currency})`} error={counted && minor === null ? 'Enter an amount like 1250.00' : undefined}><Input inputMode="decimal" value={counted} disabled={busy||unknownClose} onChange={(e) => setCounted(e.target.value)} data-autofocus /></Field>
