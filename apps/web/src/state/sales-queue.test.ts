@@ -73,6 +73,7 @@ describe('write-ahead payment integrity',()=>{
     throw new StorefrontApiError('STOCK_CONFLICT','sold out',status);
    }),scope,body:body('reject-'+status),summary,online:true,provisionalEnabled:false});
    expect(r.kind).toBe('rejected');
+   if(r.kind==='rejected')expect(r.pendingKey,'retained for manager review').toContain('reject-'+status);
   }
   expect((await listPendingSales('a1')).map(r=>r.status)).toEqual(['conflict','conflict','conflict']);
  });

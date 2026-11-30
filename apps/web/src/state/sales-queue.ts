@@ -12,7 +12,7 @@ export type SubmitResult =
  | {kind:'confirmed';receipt:Receipt}
  | {kind:'unconfirmed';pendingKey:string;error:FriendlyError}
  | {kind:'provisional';pendingKey:string}
- | {kind:'rejected';error:FriendlyError};
+ | {kind:'rejected';error:FriendlyError;pendingKey?:string};
 
 export const isOutcomeUnknown=(e:unknown):boolean=>
  e instanceof StorefrontApiError&&(e.status===0||e.status>=500||e.status===408);
@@ -53,7 +53,7 @@ export async function submitCheckout(args:{
  if(!online)return {kind:'provisional',pendingKey:record.key};
  const result=await retryPendingSale(api,record,scope,true);
  if(result.outcome==='confirmed')return {kind:'confirmed',receipt:result.receipt};
- if(result.outcome==='conflict')return {kind:'rejected',error:result.error};
+ if(result.outcome==='conflict')return {kind:'rejected',error:result.error,pendingKey:record.key};
  return {kind:'unconfirmed',pendingKey:record.key,
   error:result.outcome==='still_pending'?result.error:retryError()};
 }

@@ -83,8 +83,15 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     } else if (res.kind === 'unconfirmed') { setPendingKey(res.pendingKey); setError(res.error); setPhase('unconfirmed'); }
     else if (res.kind === 'provisional') { setPendingKey(res.pendingKey); setPhase('provisional'); }
     else {
-      // Definitive rejection: nothing was recorded. A changed request needs a NEW idempotency key.
-      setError(res.error); setPhase('entry'); setKey(newId());
+      setError(res.error);
+      if(res.pendingKey){
+        // Server rejected a persisted cash attempt: its payment liability must
+        // be manager-reviewed before another checkout, not silently recharged.
+        setPendingKey(res.pendingKey);setPhase('conflict');
+      }else{
+        // No request was sent (storage unavailable or prohibited offline tender).
+        setPhase('entry');
+      }
       if (res.error.code === 'SESSION_CLOSED') onSessionClosed();
       if (res.error.code === 'STOCK_CONFLICT') onStockConflict(res.error.details);
     }
