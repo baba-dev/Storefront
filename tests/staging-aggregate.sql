@@ -4,6 +4,7 @@ WITH recent AS (
   SELECT id,organization_id,opening_cash_minor,expected_cash_at_close_minor
   FROM register_sessions
   WHERE closed_at IS NOT NULL
+    AND closed_by IS NOT NULL -- older PR-H shift closes lack audit triggers
   ORDER BY closed_at DESC LIMIT 50
 )
 SELECT

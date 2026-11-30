@@ -17,7 +17,15 @@ def run(dump_path, plan_path=None, evidence_path=None):
     dump = pathlib.Path(dump_path)
     if not dump.is_file() or dump.stat().st_size < 1024:
         raise ValueError("Export is absent or implausibly short")
-    digest = hashlib.sha256(dump.read_bytes()).hexdigest()
+    # Prevent an oversized SQL export exhausting the hosted runner. Larger
+    # databases require an isolated streaming restore instead of skipping it.
+    if dump.stat().st_size > 256 * 1024 * 1024:
+        raise ValueError("Export exceeds safe CI restore limit; use isolated restore infrastructure")
+    hasher = hashlib.sha256()
+    with dump.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    digest = hasher.hexdigest()
     with tempfile.TemporaryDirectory(prefix="staging-d1-drill-") as temporary:
         db = sqlite3.connect(str(pathlib.Path(temporary) / "restored.db"))
         try:
@@ -34,9 +42,19 @@ def run(dump_path, plan_path=None, evidence_path=None):
                 fks = db.execute("PRAGMA foreign_key_check").fetchall()
                 if fks:
                     raise ValueError("Restored SQLite database has foreign-key errors")
-                return {name: db.execute('SELECT COUNT(*) FROM "' + name + '"').fetchone()[0]
-                        for name in CORE}, len(tables)
-            original, table_count = inspect()
+                counts, digests = {}, {}
+                for name in CORE:
+                    table = '"' + name + '"'
+                    counts[name] = db.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
+                    # Detect equal-count mutations by hashing every immutable
+                    # financial row in a stable ID order. Keep digests private.
+                    h = hashlib.sha256()
+                    for row in db.execute("SELECT * FROM " + table + ' ORDER BY id'):
+                        h.update(repr(tuple(row)).encode("utf-8"))
+                        h.update(bytes([10]))
+                    digests[name] = h.digest()
+                return counts, digests, len(tables)
+            original, original_digests, table_count = inspect()
             applied = []
             if plan_path:
                 plan = json.loads(pathlib.Path(plan_path).read_text(encoding="utf-8"))
@@ -50,11 +68,13 @@ def run(dump_path, plan_path=None, evidence_path=None):
                         raise ValueError("Migration hash mismatch: " + name)
                     db.executescript(data.decode("utf-8"))
                     applied.append(name)
-            final, final_tables = inspect()
-            if original != final:
-                raise ValueError("Migration changed core financial row counts; requires separate review")
+            final, final_digests, final_tables = inspect()
+            if original != final or original_digests != final_digests:
+                raise ValueError("Migration changed core financial rows or contents; requires separate review")
+            # Never upload merchant row counts or row digests in public Actions
+            # artifacts, even when the source database is staging.
             result = {"restored": True, "export_sha256": digest, "tables": table_count,
-                      "tables_after": final_tables, "core_counts": original,
+                      "tables_after": final_tables, "core_rows_unchanged": True,
                       "rehearsed_migrations": applied}
             if evidence_path:
                 pathlib.Path(evidence_path).write_text(

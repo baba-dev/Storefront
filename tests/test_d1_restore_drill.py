@@ -32,10 +32,11 @@ class RestoreDrillTests(unittest.TestCase):
 
     def test_restored_rows_and_schema_match_export(self):
         result = module.run(self.sql)
-        self.assertEqual(result["core_counts"]["orders"], 40)
+        self.assertTrue(result["core_rows_unchanged"])
         self.assertEqual(result["rehearsed_migrations"],[])
         self.assertTrue(result["restored"])
         self.assertEqual(result["export_sha256"],sha256(self.sql.read_bytes()).hexdigest())
+        self.assertNotIn("core_counts",result)
 
     def test_missing_tables_fail_closed(self):
         original=self.sql.read_text()
@@ -44,6 +45,33 @@ class RestoreDrillTests(unittest.TestCase):
         self.sql.write_text(damaged)
         with self.assertRaisesRegex(ValueError, "Missing core tables"):
             module.run(self.sql)
+
+    def test_oversize_dump_rejected_before_loading(self):
+        with self.sql.open("ab") as out:
+            out.truncate(256 * 1024 * 1024 + 1)
+        with self.assertRaisesRegex(ValueError, "safe CI restore limit"):
+            module.run(self.sql)
+
+    def test_equal_count_sql_mutation_fails(self):
+        import json
+        import os
+        cwd=os.getcwd()
+        root=pathlib.Path(self.temp.name)
+        migration_dir=root / "apps" / "api" / "migrations"
+        migration_dir.mkdir(parents=True)
+        sql="UPDATE orders SET n=987654 WHERE id='fixture-order-0';\n"
+        migration=migration_dir / "0099_test.sql"
+        migration.write_text(sql,encoding="utf-8")
+        manifest=root / "plan.json"
+        manifest.write_text(json.dumps({"pending":[{
+            "name":migration.name,"sha256":sha256(migration.read_bytes()).hexdigest()
+        }]}),encoding="utf-8")
+        try:
+            os.chdir(root)
+            with self.assertRaisesRegex(ValueError, "core financial rows"):
+                module.run(self.sql,manifest)
+        finally:
+            os.chdir(cwd)
 
     def test_missing_dump_fails(self):
         self.sql.write_text("SELECT 1;")
