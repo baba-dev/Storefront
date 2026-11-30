@@ -95,6 +95,8 @@ test.describe('live mode against the real client (API mocked at the network edge
     await page.getByLabel('Email').fill('owner@example.test');
     await page.getByLabel('Password').fill('correct horse battery');
     await page.getByRole('button', { name: 'Sign in' }).click();
+    // Sign-in now derives the password key in the browser first; wait for it before navigating away.
+    await expect(page).not.toHaveURL(/\/signin/);
     await page.goto('/pos');
     await page.getByLabel('Register').selectOption({ index: 1 });
     await page.getByRole('button', { name: 'Open shift' }).click();
@@ -113,6 +115,8 @@ test.describe('live mode against the real client (API mocked at the network edge
     await page.goto('/signin');
     await page.getByLabel('Email').fill('owner@example.test'); await page.getByLabel('Password').fill('correct horse battery');
     await page.getByRole('button', { name: 'Sign in' }).click();
+    // Sign-in now derives the password key in the browser first; wait for it before navigating away.
+    await expect(page).not.toHaveURL(/\/signin/);
     await page.goto('/pos');
     await page.getByLabel('Register').selectOption({ index: 1 });
     await page.getByRole('button', { name: 'Open shift' }).click();
@@ -137,6 +141,8 @@ test.describe('live mode against the real client (API mocked at the network edge
     await page.getByLabel('Email').fill('owner@example.test');
     await page.getByLabel('Password').fill('correct horse battery');
     await page.getByRole('button', { name: 'Sign in' }).click();
+    // Sign-in now derives the password key in the browser first; wait for it before navigating away.
+    await expect(page).not.toHaveURL(/\/signin/);
     await page.goto('/pos');
     await page.getByLabel('Register').selectOption({ index: 1 });
     await page.getByRole('button', { name: 'Open shift' }).click();
@@ -166,6 +172,8 @@ test.describe('live mode against the real client (API mocked at the network edge
     await page.goto('/signin');
     await page.getByLabel('Email').fill('owner@example.test'); await page.getByLabel('Password').fill('correct horse battery');
     await page.getByRole('button', { name: 'Sign in' }).click();
+    // Sign-in now derives the password key in the browser first; wait for it before navigating away.
+    await expect(page).not.toHaveURL(/\/signin/);
     await page.goto('/pos');
     await page.getByLabel('Register').selectOption({ index: 1 });
     await page.getByRole('button', { name: 'Open shift' }).click();
@@ -181,6 +189,8 @@ test.describe('live mode against the real client (API mocked at the network edge
     await page.goto('/signin');
     await page.getByLabel('Email').fill('owner@example.test'); await page.getByLabel('Password').fill('correct horse battery');
     await page.getByRole('button', { name: 'Sign in' }).click();
+    // Sign-in now derives the password key in the browser first; wait for it before navigating away.
+    await expect(page).not.toHaveURL(/\/signin/);
     await page.goto('/pos');
     await page.getByLabel('Register').selectOption({ index: 1 });
     await page.getByRole('button', { name: 'Open shift' }).click();
@@ -205,6 +215,8 @@ test.describe('live mode against the real client (API mocked at the network edge
     await page.unroute('**/api/v1/**'); await b.install(page);
     await page.getByLabel('Email').fill('second@example.test'); await page.getByLabel('Password').fill('another long passphrase');
     await page.getByRole('button', { name: 'Sign in' }).click();
+    // Sign-in now derives the password key in the browser first; wait for it before navigating away.
+    await expect(page).not.toHaveURL(/\/signin/);
     await page.goto('/pos');
     await page.getByLabel('Register').selectOption({ index: 1 });
     await page.getByRole('button', { name: 'Open shift' }).click();

@@ -12,7 +12,7 @@ export async function sha256(value:string):Promise<string> {
 }
 export async function passwordHash(password:string):Promise<string> {
  if(password.length<12||password.length>256) return fail('WEAK_PASSWORD','Password must be 12–256 characters.',422);
- const salt=random(16);const iters=210000;
+ const salt=random(16);const iters=210000; // cpu-budget-allow: development-only legacy path
  const material=await crypto.subtle.importKey('raw',utf8.encode(password),'PBKDF2',false,['deriveBits']);
  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt: new Uint8Array(salt),iterations:iters},material,256);
  return 'pbkdf2$'+iters+'$'+base64(salt)+'$'+base64(new Uint8Array(bits));
@@ -31,6 +31,46 @@ export async function passwordVerify(password:string,stored:string):Promise<bool
  const material=await crypto.subtle.importKey('raw',utf8.encode(password),'PBKDF2',false,['deriveBits']);
  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new Uint8Array(salt),iterations},material,expected.length*8);
  return equalConstantTime(new Uint8Array(bits),expected);
+}
+/**
+ * Workers Free allows ~10 ms CPU per request, far below the cost of a safe server-side KDF (PBKDF2 at 210k
+ * iterations is ~40 ms). The browser therefore stretches the password (PBKDF2-SHA256, 600k iterations, salted by
+ * the normalised e-mail) and sends only the 256-bit derived `passwordKey`. The Worker stores a peppered HMAC of it
+ * (~0.1 ms). A database leak alone does not allow offline cracking of weak passwords cheaper than the client KDF,
+ * and without the pepper the stored MACs cannot be tested at all.
+ * Raw `password` bodies are accepted ONLY with APP_ENV=development (local tests); never on staging/production.
+ */
+export const PASSWORD_KEY_PATTERN=/^[A-Za-z0-9_-]{43}$/;
+export interface CredentialInput{password?:string|undefined;passwordKey?:string|undefined}
+const KEY_SCHEME='hmac1';
+async function credentialMac(c:ApiContext,salt:Uint8Array,passwordKey:string):Promise<Uint8Array>{
+ const key=await crypto.subtle.importKey('raw',utf8.encode(pepper(c)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ const material=utf8.encode('storefront:pwk:v1:'+passwordKey);
+ const message=new Uint8Array(salt.length+material.length);message.set(salt,0);message.set(material,salt.length);
+ return new Uint8Array(await crypto.subtle.sign('HMAC',key,message));
+}
+function requireKeyOutsideDevelopment(c:ApiContext,input:CredentialInput):void{
+ if(input.passwordKey)return;
+ if(c.env.APP_ENV!=='development'||!input.password)
+  fail('PASSWORD_KEY_REQUIRED','Update the app: sign-in now sends a locally stretched password key.',422);
+}
+export async function hashCredential(c:ApiContext,input:CredentialInput):Promise<string>{
+ requireKeyOutsideDevelopment(c,input);
+ if(input.passwordKey){
+  const salt=random(16);
+  return KEY_SCHEME+'$'+base64(salt)+'$'+base64(await credentialMac(c,salt,input.passwordKey));
+ }
+ return passwordHash(input.password as string);
+}
+export async function verifyCredential(c:ApiContext,input:CredentialInput,stored:string):Promise<boolean>{
+ requireKeyOutsideDevelopment(c,input);
+ const [scheme,saltText,macText]=stored.split('$');
+ if(scheme===KEY_SCHEME&&saltText&&macText&&input.passwordKey){
+  return equalConstantTime(await credentialMac(c,unbase64(saltText),input.passwordKey),unbase64(macText));
+ }
+ // Legacy server-side PBKDF2 hashes can only be checked in disposable development databases.
+ if(scheme==='pbkdf2'&&input.password&&c.env.APP_ENV==='development')return passwordVerify(input.password,stored);
+ return false;
 }
 export function pepper(c:ApiContext):string{
  const key=c.env.SESSION_PEPPER;
