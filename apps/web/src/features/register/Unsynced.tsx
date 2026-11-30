@@ -80,10 +80,11 @@ export function UnsyncedSales({catalog,scope,onReceipt}:{
     unitPriceMinor:item.priceMinor,taxRateBps:item.taxRateBps,taxMode:item.taxMode,
     trackStock:item.trackStock},line.quantity);
   }
-  toast.show('Items added for review. The rejected sale and its cash liability remain in the queue.');
+  toast.show('Items added for review. The rejected sale and any external payment liability remain in the queue.');
  };
  const completeReview=async()=>{
   if(!review||!matchesSaleScope(review,scope)||!can('sales:refund')||
+   (JSON.parse(review.summaryJson) as SaleSummary).method!=='cash'||
    note.trim().length<12||!me)return;
   setBusyKey(review.key);
   try{
@@ -114,7 +115,7 @@ export function UnsyncedSales({catalog,scope,onReceipt}:{
    {history.length>0?<Button size="sm" variant="ghost" icon={<History size={16} aria-hidden/>}
     onClick={()=>setHistoryOpen(true)}>Recovered sales history ({history.length})</Button>:null}
    <Dialog wide open={open} onClose={()=>setOpen(false)} title="Offline payment recovery"
-    description="Cash remains a local liability until the server confirms it or a manager records settlement.">
+    description="Saved payments remain unsettled until server confirmation or an appropriate manager reconciliation.">
     <ul className="list" data-testid="unsynced-list">
      {rows.map(r=>{
       const s=JSON.parse(r.summaryJson) as SaleSummary;
@@ -125,6 +126,9 @@ export function UnsyncedSales({catalog,scope,onReceipt}:{
          (original estimate) · {s.itemCount} items · {s.method}</span></strong>
         <small>{s.lines.map(l=>l.quantity+'× '+l.name).join(', ')}</small>
         {r.errorMessage?<small className="sf-error-text">{r.errorMessage}</small>:null}
+        {r.status==='conflict'&&s.method!=='cash'?<small className="sf-error-text">
+         External card/UPI settlement must be verified on the original terminal/provider. This cash-only review cannot refund or settle it.
+        </small>:null}
         <small>Reference {r.idempotencyKey.slice(0,8)} · attempts {r.attempts}
          {r.nextRetryAt&&r.nextRetryAt>Date.now()?' · backoff active':''}</small>
        </div>
@@ -135,7 +139,7 @@ export function UnsyncedSales({catalog,scope,onReceipt}:{
         {r.status==='conflict'?<>
          <Button size="sm" variant="secondary" icon={<Undo2 size={16} aria-hidden/>}
           onClick={()=>returnToCart(r)}>Rebuild cart for review</Button>
-         {can('sales:refund')?<Button size="sm" icon={<ShieldCheck size={16} aria-hidden/>}
+         {can('sales:refund')&&s.method==='cash'?<Button size="sm" icon={<ShieldCheck size={16} aria-hidden/>}
           disabled={!online||offlineSession}
           onClick={()=>{setReview(r);setNote('');setRelatedOrder('');setResolution('cash_refunded');}}>
            Manager resolution
@@ -146,7 +150,7 @@ export function UnsyncedSales({catalog,scope,onReceipt}:{
      })}
     </ul>
     {conflicts>0&&!can('sales:refund')?<Banner tone="warn" title="Manager assistance required">
-     A manager must verify returned cash or the replacement order and record the resolution.
+     A manager must reconcile the actual payment. Cash-only conflicts can be audited here; external card/UPI payments require verification with their provider.
      Cashiers cannot silently delete rejected transactions.
     </Banner>:null}
    </Dialog>
