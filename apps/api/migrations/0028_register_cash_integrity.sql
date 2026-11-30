@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS cash_movement_request_keys (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (organization_id,request_key)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS cash_movement_request_movement_unique
+  ON cash_movement_request_keys(movement_id);
 CREATE INDEX IF NOT EXISTS cash_movement_requests_session_idx
   ON cash_movement_request_keys(organization_id,register_session_id,created_at);
 
