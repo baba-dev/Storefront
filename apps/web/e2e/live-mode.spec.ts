@@ -30,7 +30,7 @@ test.describe('live mode against the real client (API mocked at the network edge
   });
 
   test('full journey: sign in → onboarding → import → open shift → sell → receipt → order → close shift', async ({ page }) => {
-    const api = createMockApi(); await api.install(page);
+    const api = createMockApi({ orgOnly: true }); await api.install(page);
     await page.goto('/signin');
     await page.getByLabel('Email').fill('owner@example.test');
     await page.getByLabel('Password').fill('correct horse battery');
@@ -38,9 +38,8 @@ test.describe('live mode against the real client (API mocked at the network edge
     // new owner without an organization/store is sent to the wizard
     await expect(page.getByRole('heading', { name: /Welcome, Olive/ })).toBeVisible();
     await page.getByLabel('Business name').fill('Mock Shop');
-    await page.getByLabel('Currency').selectOption('USD');
     await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByLabel('Default tax rate (%)').fill('10');
+    await expect(page.getByRole('heading', { name: 'Tax configuration' })).toBeVisible(); // tax is read-only in the wizard now
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByLabel(/Store name/).fill('Main');
     await page.getByRole('button', { name: 'Create store' }).click();
@@ -55,9 +54,9 @@ test.describe('live mode against the real client (API mocked at the network edge
 
     // Register shows paged products from the (mock) server
     await expect(page.getByRole('searchbox', { name: /Search products/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Imported tote/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Imported pen/ })).toBeVisible(); // came from page 2
-    await page.getByRole('button', { name: /Imported tote/ }).click();
+    await expect(page.getByRole('button', { name: /Canvas tote/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Ceramic mug/ })).toBeVisible(); // came from page 2
+    await page.getByRole('button', { name: /Canvas tote/ }).click();
     await page.getByTestId('pay').click();
     await page.getByTestId('charge').click();
     await expect(page.getByRole('heading', { name: 'Payment recorded' })).toBeVisible();
