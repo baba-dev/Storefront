@@ -177,10 +177,20 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
   expect((await webhook(request,old.id,rotated.data.webhookSecret,'product.updated',301,
    'new-signature-after-rotation')).status()).toBe(202);
 
+  // Leave a discovery job and a signed webhook queued on the old connection;
+  // replacing credentials must make BOTH incapable of changing new catalog.
+  await post(request,'/integrations/woocommerce/sync',{page:1},owner,202);
   const replacement=await post<{data:{id:string;syncState:string;webhookSecret:string}}>(request,
    '/integrations/woocommerce/connect',details,owner,201);
   expect(replacement.data.id).not.toBe(old.id);
   expect(replacement.data.syncState).toBe('paused');
+  const stale=await post<{data:{processed:number;failed:number}}>(
+   request,'/integrations/woocommerce/process',{budget:12},owner,200);
+  expect(stale.data.processed,'Superseded inbox and discovery jobs must not execute').toBe(0);
+  expect(stale.data.failed).toBe(0);
+  const newMappings=await get<{data:Array<{remoteProductId:number}>}>(
+   request,'/integrations/woocommerce/mappings');
+  expect(newMappings.data,'Old provider discovery must not write mappings').toHaveLength(0);
   const obsolete=await webhook(request,old.id,rotated.data.webhookSecret,
    'product.updated',301,'old-connection-after-reconnect');
   expect(obsolete.status()).toBe(404);
