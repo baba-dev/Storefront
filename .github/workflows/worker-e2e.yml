@@ -30,7 +30,9 @@ jobs:
       - run: pnpm build
       - run: pnpm db:local
       - name: Configure disposable local Worker
-        run: printf 'APP_ENV=development\nSESSION_PEPPER=ci-only-not-a-production-secret-1234567890abcdef\n' > apps/api/.dev.vars
+        run: |
+          printf 'APP_ENV=development\nSESSION_PEPPER=ci-only-not-a-production-secret-1234567890abcdef\n' > apps/api/.dev.vars
+          printf 'WOO_EGRESS_GATEWAY_URL=http://127.0.0.1:8788/woo\nWOO_EGRESS_TEST_MODE=true\nWOO_EGRESS_GATEWAY_SECRET=ci-only-woo-egress-secret-32bytes-test\nWOO_ENCRYPTION_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=\n' >> apps/api/.dev.vars
       - run: pnpm --filter @storefront/web exec playwright install --with-deps chromium
       - name: Browser to Worker to D1
         run: pnpm --filter @storefront/web exec playwright test --config playwright.worker.config.ts e2e-worker/${{ matrix.suite }}.spec.ts
