@@ -100,8 +100,14 @@ test.describe('P0 financial ledger integrity · real Worker',()=>{
   const v=await createStockedVariant(request,m,2),shift=await openRegister(request,m);
   for(const method of ['external_card','manual_upi'] as const){
    const idempotencyKey=crypto.randomUUID();
+   const rejectedKey=crypto.randomUUID();
+   const unconfirmed=await post<{error:{code:string}}>(request,'/checkout',{
+    registerSessionId:shift,idempotencyKey:rejectedKey,
+    lines:[{variantId:v,quantity:1}],tender:{method,amountMinor:2500}
+   },m,422,rejectedKey);
+   expect(unconfirmed.error.code).toBe('ATTESTATION_REQUIRED');
    const sale=await post<{data:{id:string;paymentVerification:string}}>(request,'/checkout',{
-    registerSessionId:shift,idempotencyKey,lines:[{variantId:v,quantity:1}],tender:{method,amountMinor:2500}
+    registerSessionId:shift,idempotencyKey,lines:[{variantId:v,quantity:1}],tender:{method,amountMinor:2500,attestedByCashier:true}
    },m,201,idempotencyKey);
    expect(sale.data.paymentVerification).toBe('cashier_attested');
    const detail=await get<{data:{payments:Array<{method:string;status:string;verification:string;attestedByUserId:string}>}}>(request,'/orders/'+sale.data.id);
