@@ -103,7 +103,7 @@ export type ImportPreview = {
 };
 
 export type Transfer = { id: Id; fromStoreId: Id; toStoreId: Id; status: 'in_transit' | 'received'; lines: { variantId: Id; quantity: number }[]; createdAt: string; receivedAt?: string | null };
-export type CashMovement = { id: Id; amountMinor: Money; reason: string; createdAt?: number };
+export type CashMovement = { id: Id; amountMinor: Money; reason: string; createdAt?: number; actorId?: Id; idempotencyKey?: Id | null };
 
 export type PlanSummary = { plan: 'free' | 'pro' | 'business'; limits: { stores: number; registers: number; products: number }; usage: { stores: number; registers: number; products: number }; providerConnected: boolean };
 
@@ -166,6 +166,7 @@ export interface Api {
   getPurchaseOrder(id: Id): Promise<PurchaseOrderDetail>;
   createPurchaseOrder(body: { storeId: Id; supplierId: Id; items: { variantId: Id; quantity: number; unitCostMinor: Money }[] }): Promise<PurchaseOrderDetail>;
   receivePurchaseOrder(id: Id, body: { items: { itemId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<void>;
+  listCashMovements(sessionId: Id, cursor?: string | null): Promise<Page<CashMovement>>;
   addCashMovement(sessionId: Id, body: { idempotencyKey: Id; amountMinor: Money; reason: string }): Promise<CashMovement>;
   openSession(body: { registerId: Id; openingCashMinor: Money }): Promise<RegisterSession>;
   activeSession(registerId: Id): Promise<RegisterSession | null>;
