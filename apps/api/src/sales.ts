@@ -81,6 +81,45 @@ sales.get('/register-sessions/:id/summary',async c=>{
   cashDifferenceMinor:snapped?Number(session.cashVarianceAtCloseMinor):
    session.closingCashMinor===null?null:Number(session.closingCashMinor)-expected}));
 });
+// Server ledger for manager reconciliation. Cursor is a stable timestamp+UUID
+// pair so movements created in the same second never disappear between pages.
+sales.get('/register-sessions/:id/cash-movements',async c=>{
+ const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
+ if(!id.safeParse(sessionId).success)fail('VALIDATION_ERROR','Invalid shift ID.',422);
+ const belongs=await c.env.DB.prepare(
+  'SELECT 1 FROM register_sessions WHERE id=? AND organization_id=?'
+ ).bind(sessionId,p.organizationId).first();
+ if(!belongs)fail('NOT_FOUND','Register session not found.',404);
+ const limit=pageLimit(c.req.query('limit'));
+ const cursor=c.req.query('cursor')??'';
+ let beforeAt=0,beforeId='';
+ if(cursor){
+  const [time,entryId,...extra]=cursor.split(':');
+  beforeAt=Number(time);beforeId=entryId??'';
+  if(extra.length||!Number.isSafeInteger(beforeAt)||beforeAt<0||!id.safeParse(beforeId).success)
+   fail('VALIDATION_ERROR','Invalid cash ledger cursor.',422);
+ }
+ const range=cursor?' AND (cm.created_at<? OR (cm.created_at=? AND cm.id<?))':'';
+ const params:unknown[]=[p.organizationId,sessionId];
+ if(cursor)params.push(beforeAt,beforeAt,beforeId);
+ params.push(limit+1);
+ const rows=await c.env.DB.prepare(`
+  SELECT cm.id,cm.amount_minor AS amountMinor,cm.reason,cm.actor_id AS actorId,
+   cm.created_at AS createdAt,req.request_key AS idempotencyKey
+  FROM cash_movements cm
+   LEFT JOIN cash_movement_request_keys req ON req.movement_id=cm.id
+  WHERE cm.organization_id=? AND cm.register_session_id=?${range}
+  ORDER BY cm.created_at DESC,cm.id DESC LIMIT ?
+ `).bind(...params).all<{
+  id:string;amountMinor:number;reason:string;actorId:string;createdAt:number;
+  idempotencyKey:string|null
+ }>();
+ const items=rows.results.slice(0,limit);
+ const last=items.at(-1);
+ return c.json({data:items,page:{
+  cursor:rows.results.length>limit && last?`${last.createdAt}:${last.id}`:null
+ }});
+});
 sales.post('/register-sessions/:id/cash-movements',async c=>{
  const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
  const body=parseBody(await jsonBody(c),z.object({
