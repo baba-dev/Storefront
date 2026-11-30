@@ -112,6 +112,21 @@ test.describe('P0 financial ledger integrity · real Worker',()=>{
    expect(sale.data.paymentVerification).toBe('cashier_attested');
    const detail=await get<{data:{payments:Array<{method:string;status:string;verification:string;attestedByUserId:string}>}}>(request,'/orders/'+sale.data.id);
    expect(detail.data.payments[0]).toMatchObject({method,status:'confirmed_manual',verification:'cashier_attested',attestedByUserId:m.id});
+   const order=await get<{data:{items:Array<{id:string}>}}>(request,'/orders/'+sale.data.id);
+   const itemId=order.data.items[0]!.id;
+   const deniedKey=crypto.randomUUID();
+   const denied=await post<{error:{code:string}}>(request,'/orders/'+sale.data.id+'/returns',{
+    idempotencyKey:deniedKey,reason:'External manual refund test',method,
+    items:[{orderItemId:itemId,quantity:1,restock:false}]
+   },m,422,deniedKey);
+   expect(denied.error.code).toBe('ATTESTATION_REQUIRED');
+   const refundKey=crypto.randomUUID();
+   const refund=await post<{data:{refundVerification:string;amountMinor:number}}>(
+    request,'/orders/'+sale.data.id+'/returns',{
+     idempotencyKey:refundKey,reason:'Refund confirmed on external payment terminal',
+     method,attestedByCashier:true,items:[{orderItemId:itemId,quantity:1,restock:false}]
+    },m,201,refundKey);
+   expect(refund.data).toMatchObject({refundVerification:'cashier_attested',amountMinor:2500});
   }
  });
  test('mixed inclusive/exclusive prices persist immutable tax snapshots',async({request})=>{

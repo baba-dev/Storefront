@@ -8,10 +8,23 @@ const declared=new Set();
 for(const file of modules){
  const source=readFileSync(join(root,'apps/api/src',file+'.ts'),'utf8');
  const regex=/\b(?:auth|catalog|sales|purchasing|woo|webhook|media|billing)\.(get|post|patch|put|delete)\('([^']+)'/g;
- for(const match of source.matchAll(regex)){
+ const routes=[...source.matchAll(regex)];
+ for(const [i,match] of routes.entries()){
   const key=match[1].toUpperCase()+' '+match[2];
   if(declared.has(key))throw new Error('Duplicate route declaration '+key);
   declared.add(key);
+  const policy=routePolicy[key];
+  if(policy===undefined)continue; // missing is reported below
+  if(policy==='session'||policy==='public')continue;
+  // Cashiers may read only their own orders; these have an additional
+  // conditional permission and ownership gate, tested over real HTTP.
+  if(['GET /orders','GET /orders/:id','GET /orders/:id/receipt'].includes(key))continue;
+  const end=routes[i+1]?.index??source.length;
+  const handler=source.slice(match.index,end);
+  const found=/requirePermission\\(c,'([^']+)'\\)/.exec(handler)?.[1];
+  if(found!==policy){
+   throw new Error('Authorization mismatch on '+key+': manifest='+policy+' handler='+String(found));
+  }
  }
 }
 const approved=new Set(Object.keys(routePolicy));
