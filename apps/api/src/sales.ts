@@ -81,6 +81,7 @@ sales.get('/register-sessions/:id/summary',async c=>{
   cashRefundMinor:Number(refunds?.amountMinor??0),
   cashMovementCount:Number(movements?.movementCount??0),
   closeAuditCount:Number(audit?.closeAuditCount??0),
+  cashSnapshotDriftMinor:snapped?expected-Number(session.expectedCashAtCloseMinor):0,
   expectedCashMinor:snapped?Number(session.expectedCashAtCloseMinor):expected,
   cashDifferenceMinor:snapped?Number(session.cashVarianceAtCloseMinor):
    session.closingCashMinor===null?null:Number(session.closingCashMinor)-expected}));
