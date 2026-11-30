@@ -158,43 +158,65 @@ function TransfersTab({ storeId }: { storeId: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { rows } = useRows(storeId);
+  const transfers = useQuery({ queryKey: ['transfers'], queryFn: () => api.listTransfers() });
   const [to, setTo] = useState('');
   const [variantId, setVariantId] = useState<string | null>(null);
   const [qty, setQty] = useState('1');
-  const [lines, setLines] = useState<{ variantId: string; quantity: number }[]>([]);
   const [key, setKey] = useState(newId);
-  const [sent, setSent] = useState<Transfer[]>([]);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [receiving, setReceiving] = useState<string | null>(null);
   const others = (me?.stores ?? []).filter((s) => s.id !== storeId);
-  const name = (id: string) => me?.stores.find((s) => s.id === id)?.name ?? 'Store';
-  if (!can('inventory:write')) return <EmptyState title="Transfers need inventory permissions">Ask a manager to move stock between stores.</EmptyState>;
-  if (others.length === 0) return <EmptyState title="Add a second store to transfer stock">Transfers move stock from this store to another store in your business.</EmptyState>;
+  const storeName = (id: string) => me?.stores.find((s) => s.id === id)?.name ?? 'Store';
+  const itemName = (id: string) => rows.find((r) => r.variantId === id)?.name ?? 'Item';
+  const writable = can('inventory:write');
   const n = Math.floor(Number(qty));
+  const row = rows.find((r) => r.variantId === variantId);
+  const tooMany = !!row && n > row.onHand;
+
   const submit = async () => {
     setBusy(true); setError(null);
-    try { const t = await api.createTransfer({ fromStoreId: storeId, toStoreId: to, lines }, key); setSent((s) => [t, ...s]); setLines([]); setKey(newId()); await qc.invalidateQueries({ queryKey: ['inventory-full'] }); toast.show('Transfer sent. Stock is in transit.'); }
-    catch (e) { setError(describeError(e)); if (!isOutcomeUnknown(e) && !(e instanceof StorefrontApiError && e.status === 0)) setKey(newId()); } finally { setBusy(false); }
+    try {
+      await api.createTransfer({ fromStoreId: storeId, toStoreId: to, lines: [{ variantId: variantId!, quantity: n }] }, key);
+      setVariantId(null); setQty('1'); setKey(newId());
+      await Promise.all([qc.invalidateQueries({ queryKey: ['transfers'] }), qc.invalidateQueries({ queryKey: ['inventory-full'] })]);
+      toast.show('Transfer sent. Stock is in transit.');
+    } catch (e) { setError(describeError(e)); if (!isOutcomeUnknown(e) && !(e instanceof StorefrontApiError && e.status === 0)) setKey(newId()); }
+    finally { setBusy(false); }
   };
+  const receive = async (t: Transfer) => {
+    setReceiving(t.id);
+    try { await api.receiveTransfer(t.id); await Promise.all([qc.invalidateQueries({ queryKey: ['transfers'] }), qc.invalidateQueries({ queryKey: ['inventory-full'] })]); toast.show('Transfer received into stock.'); }
+    catch (e) { toast.show(describeError(e).message, 'danger'); await qc.invalidateQueries({ queryKey: ['transfers'] }); }
+    finally { setReceiving(null); }
+  };
+
   return (
-    <div className="grid-2">
-      <Panel title="New transfer" description={`From ${name(storeId)}`}>
-        <div className="stack">
-          {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
-          <Field label="Send to"><Select value={to} onChange={(e) => setTo(e.target.value)}><option value="">Choose a store</option>{others.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
-          <div className="row" style={{ alignItems: 'flex-end' }}>
-            <div style={{ flex: 1, minWidth: 200 }}><Field label="Item"><Combobox label="Item to transfer" placeholder="Find an item" value={variantId} onChange={setVariantId} options={rows.map((r) => ({ value: r.variantId, label: r.name, hint: `${r.sku} · ${r.onHand} here` }))} /></Field></div>
-            <Field label="Qty"><Input inputMode="numeric" style={{ width: 90 }} value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
-            <Button variant="secondary" icon={<Plus size={18} aria-hidden />} disabled={!variantId || !(n > 0)} onClick={() => { setLines((l) => [...l.filter((x) => x.variantId !== variantId), { variantId: variantId!, quantity: n }]); setVariantId(null); setQty('1'); }}>Add</Button>
+    <div className="stack">
+      {writable && others.length > 0 ? (
+        <Panel title="New transfer" description={`Move one item from ${storeName(storeId)} to another store.`}>
+          <div className="stack">
+            {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
+            <div className="sf-form-grid">
+              <Field label="Send to"><Select value={to} onChange={(e) => setTo(e.target.value)}><option value="">Choose a store</option>{others.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
+              <Field label="Quantity" error={tooMany ? `Only ${row!.onHand} on hand here.` : qty && !(n > 0) ? 'Enter a whole number above 0' : undefined}><Input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
+              <div className="sf-span"><Field label="Item"><Combobox label="Item to transfer" placeholder="Find an item" value={variantId} onChange={setVariantId} options={rows.map((r) => ({ value: r.variantId, label: r.name, hint: `${r.sku} · ${r.onHand} here` }))} /></Field></div>
+            </div>
+            <div><Button icon={<ArrowRightLeft size={18} aria-hidden />} loading={busy} disabled={!to || !variantId || !(n > 0) || tooMany} onClick={submit}>Send transfer</Button></div>
           </div>
-          <ul className="list">{lines.map((l) => <li key={l.variantId}><span>{rows.find((r) => r.variantId === l.variantId)?.name}</span><span className="mono">× {l.quantity} <Button size="sm" variant="ghost" onClick={() => setLines((ls) => ls.filter((x) => x !== l))}>Remove</Button></span></li>)}</ul>
-          <Button icon={<ArrowRightLeft size={18} aria-hidden />} loading={busy} disabled={!to || lines.length === 0} onClick={submit}>Send transfer</Button>
-        </div>
-      </Panel>
-      <Panel title="Sent this session" description="Receive at the destination store when goods arrive.">
-        {sent.length === 0 ? <p className="muted">Transfers you send appear here. A full transfer list needs a GET /inventory/transfers endpoint (see contract notes).</p> : (
-          <ul className="list">{sent.map((t) => <li key={t.id}><div><strong>{name(t.fromStoreId)} → {name(t.toStoreId)}</strong><small style={{ display: 'block' }}>{t.lines.reduce((a, l) => a + l.quantity, 0)} units · {t.id.slice(0, 8)}</small></div>
-            {t.status === 'received' ? <StatusBadge tone="success">Received</StatusBadge> : <Button size="sm" onClick={async () => { try { const r = await api.receiveTransfer(t.id); setSent((s) => s.map((x) => (x.id === r.id ? r : x))); await qc.invalidateQueries({ queryKey: ['inventory-full'] }); toast.show('Transfer received'); } catch (e) { toast.show(describeError(e).message, 'danger'); } }}>Mark received</Button>}</li>)}</ul>)}
+        </Panel>
+      ) : writable ? <Banner tone="info" title="Add a second store to transfer stock.">Transfers move stock between stores in your business.</Banner> : <Banner tone="info">Your role can view transfers but not create or receive them.</Banner>}
+      <Panel title="Transfers" description="Everything sent or received across your stores." flush>
+        <QueryBoundary query={transfers} rows={4}>{(list) => (
+          <DataGrid<Transfer> caption="Transfers" rows={list} rowKey={(t) => t.id} emptyTitle="No transfers yet" emptyBody="Sent transfers appear here until they are received."
+            columns={[
+              { key: 'w', header: 'Sent', sortValue: (t) => t.createdAt, render: (t) => formatDateTime(t.createdAt) },
+              { key: 'r', header: 'Route', render: (t) => <>{storeName(t.fromStoreId)} → {storeName(t.toStoreId)}</> },
+              { key: 'i', header: 'Item', render: (t) => t.lines.map((l) => `${l.quantity} × ${itemName(l.variantId)}`).join(', ') },
+              { key: 's', header: 'Status', render: (t) => (t.status === 'received' ? <StatusBadge tone="success">Received{t.receivedAt ? ` ${formatDateTime(t.receivedAt)}` : ''}</StatusBadge> : <StatusBadge tone="warn">In transit</StatusBadge>) },
+              { key: 'a', header: 'Actions', align: 'right', render: (t) => t.status === 'in_transit' && writable ? <Button size="sm" loading={receiving === t.id} onClick={() => void receive(t)}>Mark received</Button> : null },
+            ]} />
+        )}</QueryBoundary>
       </Panel>
     </div>
   );
