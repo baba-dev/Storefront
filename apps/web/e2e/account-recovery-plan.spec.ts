@@ -76,6 +76,8 @@ test.describe('plan & limits', () => {
     await page.goto('/signin');
     await page.getByLabel('Email').fill('owner@example.test'); await page.getByLabel('Password').fill('correct horse battery');
     await page.getByRole('button', { name: 'Sign in' }).click();
+    // Sign-in derives the password key in the browser first; wait for it before navigating away.
+    await expect(page).not.toHaveURL(/\/signin/);
     await page.goto('/settings');
     await page.getByRole('tab', { name: 'Plan' }).click();
     return api;
