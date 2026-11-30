@@ -121,7 +121,7 @@ function ReturnDialog({ order, open, onClose }: { order: Order; open: boolean; o
             <Field label="Reason"><Select value={reason} onChange={(e) => setReason(e.target.value)} disabled={unknown}>{REASONS.map((r) => <option key={r}>{r}</option>)}</Select></Field>
             <Field label="Refund method" hint="Card and UPI refunds are recorded manually; Storefront does not move money."><Select value={tender} onChange={(e) => setTender(e.target.value as TenderMethod)} disabled={unknown}>{(['cash', 'external_card', 'manual_upi'] as const).map((m) => <option key={m} value={m}>{tenderLabel[m]}</option>)}</Select></Field>
           </div>
-          {tender !== 'cash' ? <Checkbox checked={manuallyConfirmed} onChange={(v) => setManuallyConfirmed(v)} disabled={unknown} label="I confirm this card/UPI refund was completed outside Storefront. Storefront does not transfer or verify the money." /> : null}
+          {tender !== 'cash' ? <Checkbox checked={manuallyConfirmed} onChange={(event) => setManuallyConfirmed(event.target.checked)} disabled={unknown} label="I confirm this card/UPI refund was completed outside Storefront. Storefront does not transfer or verify the money." /> : null}
           <Checkbox checked={restock} onChange={(e) => setRestock(e.target.checked)} label="Return items to stock (uncheck for damaged goods)" disabled={unknown} />
         </div>
       )}
