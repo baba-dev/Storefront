@@ -46,7 +46,7 @@ export function sqlError(error:unknown):never {
  if(raw.includes('PLAN_LIMIT')) return fail('PLAN_LIMIT','Your plan limit has been reached.',403);
  if(raw.includes('INSUFFICIENT_STOCK')) return fail('STOCK_CONFLICT','Insufficient stock to complete this operation.',409);
  if(raw.includes('INVALID_STOCK_TENANT')) return fail('INVALID_STOCK_SCOPE','Stock reference does not belong to this store.',409);
- if(raw.includes('INSUFFICIENT_DRAWER_CASH'))return fail('INSUFFICIENT_DRAWER_CASH','Cannot take out more cash than the recorded drawer balance.',409);
+ if(raw.includes('INSUFFICIENT_DRAWER_CASH'))return fail('INSUFFICIENT_DRAWER_CASH','This cash payout exceeds the current recorded drawer balance. Review cash movements or add an authorized float before continuing.',409);
  if(raw.includes('SESSION_CLOSED'))return fail('SESSION_CLOSED','Register has already closed.',409);
  if(raw.includes('REFUND_REGISTER_REQUIRED'))return fail('REFUND_REGISTER_REQUIRED','Cash refunds require an open register in the order store.',409);
  if(raw.includes('REFUND_STALE'))return fail('REFUND_STALE','Refund quantities changed during processing; review and retry.',409);
