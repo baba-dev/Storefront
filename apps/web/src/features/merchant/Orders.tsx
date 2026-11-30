@@ -13,6 +13,7 @@ import { describeError, type FriendlyError } from '../../lib/errors';
 import { isOutcomeUnknown } from '../../state/sales-queue';
 import { tenderLabel } from '../../lib/receipt-text';
 import { ReceiptActions } from '../register/Receipt';
+import { useLineLabels } from '../../lib/useLineLabels';
 
 export const statusTone = (s: Order['status']): Tone => s === 'completed' ? 'success' : s === 'partially_returned' ? 'warn' : s === 'returned' || s === 'voided' ? 'danger' : 'info';
 const statusLabel = (s: Order['status']) => s.replace('_', ' ');
@@ -121,6 +122,7 @@ export function OrderDetail() {
   const receipt = useQuery({ queryKey: ['receipt', id, order.data?.status, order.data?.payments.length], enabled: false, queryFn: () => api.getReceipt(id) });
   const [rcpt, setRcpt] = useState(false);
   const [ret, setRet] = useState(false);
+  const labelOf = useLineLabels(order.data?.lines ?? []);
 
   return (
     <div className="page">
@@ -136,7 +138,7 @@ export function OrderDetail() {
             <div className="grid-2">
               <Panel title="Items" flush>
                 <DataGrid<OrderLine> caption="Order lines" rows={o.lines} rowKey={(l) => l.id} columns={[
-                  { key: 'n', header: 'Item', render: (l) => <><span className="cell-strong">{l.name}</span><span className="cell-sub">{l.sku}</span></> },
+                  { key: 'n', header: 'Item', render: (l) => <><span className="cell-strong">{labelOf(l).name}</span><span className="cell-sub">{labelOf(l).sku}</span></> },
                   { key: 'q', header: 'Qty', align: 'right', render: (l) => <>{l.quantity}{l.returnedQuantity ? <span className="cell-sub">{l.returnedQuantity} returned</span> : null}</> },
                   { key: 'u', header: 'Unit', align: 'right', render: (l) => fmt(l.unitPriceMinor) },
                   { key: 't', header: 'Total', align: 'right', render: (l) => fmt(l.totalMinor) },

@@ -5,6 +5,7 @@ import type { Receipt as ReceiptData } from '../../api';
 import { receiptText, tenderLabel } from '../../lib/receipt-text';
 import { useMoney } from '../../components/useMoney';
 import { useSession } from '../../state/session';
+import { useLineLabels } from '../../lib/useLineLabels';
 
 export type Paper = 'thermal' | 'a4';
 const PAPER_KEY = 'storefront-paper';
@@ -14,6 +15,7 @@ const readPaper = (): Paper => { try { return localStorage.getItem(PAPER_KEY) ==
 export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy }: { receipt: ReceiptData; paper: Paper; demo?: boolean; provisionalLabel?: string; printCopy?: boolean }) {
   const { fmt } = useMoney();
   const o = receipt.order;
+  const labelOf = useLineLabels(o.lines);
   return (
     <div className="receipt" data-paper={paper} data-testid={printCopy ? undefined : 'receipt'}>
       {demo ? <div className="r-flag">DEMO — NOT A REAL SALE</div> : null}
@@ -28,7 +30,7 @@ export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy 
       <hr />
       {o.lines.map((l) => (
         <div key={l.id} style={{ marginBottom: 4 }}>
-          <div>{l.name}</div>
+          <div>{labelOf(l).name}{labelOf(l).sku ? ` (${labelOf(l).sku})` : ''}</div>
           <div className="r-row"><span>{l.quantity} × {fmt(l.unitPriceMinor)}{l.discountMinor ? ` (−${fmt(l.discountMinor)})` : ''}</span><span>{fmt(l.totalMinor)}</span></div>
         </div>
       ))}
