@@ -54,7 +54,7 @@ export type RegisterSession = {
   id: Id; registerId: Id; storeId: Id; openedAt: string; closedAt?: string | null; openingCashMinor: Money;
   /** Present when closed. */
   expectedCashMinor?: Money; countedCashMinor?: Money; varianceMinor?: Money;
-  summary?: { orderCount: number; totalMinor: Money; byTender: { method: TenderMethod; amountMinor: Money }[]; cashSalesMinor?: Money; cashInMinor?: Money; cashOutMinor?: Money; cashRefundMinor?: Money; cashMovementCount?: number };
+  summary?: { orderCount: number; totalMinor: Money; byTender: { method: TenderMethod; amountMinor: Money }[]; cashSalesMinor?: Money; cashInMinor?: Money; cashOutMinor?: Money; cashRefundMinor?: Money; cashMovementCount?: number; closeAuditCount?: number };
 };
 export type OrderLine = { id: Id; variantId: Id; name: string; sku: string; quantity: number; unitPriceMinor: Money; discountMinor: Money; taxMinor: Money; totalMinor: Money; taxMode?:'exclusive'|'inclusive'; taxableMinor?:Money; returnedQuantity?: number };
 export type Payment = { id: Id; method: TenderMethod; amountMinor: Money; changeMinor?: Money; reference?: string | null; confirmedBy?: 'cashier' | 'gateway'; attestedByUserId?:Id|null };
