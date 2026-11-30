@@ -76,7 +76,7 @@ test.describe('offline + unknown-outcome recovery (demo sandbox)', () => {
     const receiptDialog=page.getByRole('dialog',{name:'Receipt'});
     if(await receiptDialog.isVisible().catch(()=>false)){
       await expect(recoveryDialog).toBeHidden();
-      await receiptDialog.getByRole('button',{name:'Close'}).click();
+      await receiptDialog.getByRole('button',{name:'Close',exact:true}).click();
       await expect(receiptDialog).toBeHidden();
     }
     // Automatic recovery can finish while a queue was open; the queue must
