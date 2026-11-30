@@ -106,3 +106,7 @@ CREATE INDEX IF NOT EXISTS refunds_cash_session_idx
   ON refunds(organization_id,cash_session_id,method);
 CREATE INDEX IF NOT EXISTS cash_movements_org_session_idx
   ON cash_movements(organization_id,register_session_id,created_at,id);
+
+-- Detect anomalous duplicate/missing shift close audit events with a targeted lookup.
+CREATE INDEX IF NOT EXISTS audit_register_close_lookup_idx
+  ON audit_log(organization_id,action,target_id,created_at);
