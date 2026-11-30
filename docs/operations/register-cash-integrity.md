@@ -1,6 +1,6 @@
 # PR-H — register cash integrity and recovery
 
-Code branch: `feat/pr-h-register-cash-integrity`. Staging and production migrations are **not** applied by code review or merge alone.
+Code branch: `feat/pr-h-register-cash-integrity`. **Important: merging to `main` automatically starts the `Deploy staging (pos.bababuilds.com)` workflow, which applies pending remote staging D1 migrations.** Do not merge until the staging backup, tested restore, migration-0028 review and rollout authorization are complete. Production migration and merchant activation remain separate decisions.
 
 ## Invariants
 
@@ -23,7 +23,8 @@ A manager should investigate any variance using opening float, recorded cash sal
 ## Deployment and rollback
 
 - Migration `0028_register_cash_integrity.sql` is additive: a request-key table, close actor/key/hash/notes columns, unique close reference, and two triggers. It does **not** rewrite historical movements or closed shift snapshots.
-- Back up the complete D1 database and validate restore **before** applying remotely. Rehearse the migration on a populated copy and verify the close audit is triggered only for newly closed shifts.
+- Back up the complete D1 database and validate restore **before** applying remotely.
+- Since `deploy-staging.yml` runs on `main` and applies migrations before deploying the Worker, complete this backup/restore and approval **before merging PR-H**. PR review and green tests alone do not protect the remote database. Rehearse the migration on a populated copy and verify the close audit is triggered only for newly closed shifts.
 - Deploy matching Worker and frontend code together. Old clients can no longer create unkeyed cash movements; update the register application before enabling staff access.
 - Verify that signed-in managers can update their own shifts, cashiers/inventory roles are denied, and a foreign tenant cannot access another shift.
 - A rollback must use a reviewed forward repair or a validated pre-migration backup; D1 `ALTER TABLE` and trigger changes are not reversibly rolled back by restoring earlier JavaScript alone.
