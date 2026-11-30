@@ -67,34 +67,102 @@ sales.get('/register-sessions/:id/summary',async c=>{
  return c.json(asData({session,payments:byMethod.results,expectedCashMinor:snapped?Number(session.expectedCashAtCloseMinor):expected,cashDifferenceMinor:snapped?Number(session.cashVarianceAtCloseMinor):session.closingCashMinor===null?null:Number(session.closingCashMinor)-expected}));
 });
 sales.post('/register-sessions/:id/cash-movements',async c=>{
- const p=requirePermission(c,'register:close'),session=await activeSession(c,c.req.param('id'));
- const body=parseBody(await jsonBody(c),z.object({amountMinor:z.number().int().safe().refine(x=>x!==0),reason:z.string().trim().min(3).max(180)}));
- const rowId=apiId();
- try{await c.env.DB.batch([
-  c.env.DB.prepare('INSERT INTO cash_movements(id,organization_id,register_session_id,actor_id,amount_minor,reason,created_at) VALUES(?,?,?,?,?,?,?)')
-  .bind(rowId,p.organizationId,session.id,p.userId,body.amountMinor,body.reason,now()),
-  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
-  .bind(apiId(),p.organizationId,p.userId,'cash.movement',session.id,JSON.stringify(body),now())
- ]);}catch(err){sqlError(err);}
- return c.json(asData({id:rowId,...body}),201);
+ const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
+ const body=parseBody(await jsonBody(c),z.object({
+  idempotencyKey:id,amountMinor:z.number().int().safe().refine(x=>x!==0),
+  reason:z.string().trim().min(3).max(180)
+ }));
+ if(c.req.header('Idempotency-Key')!==body.idempotencyKey)
+  fail('IDEMPOTENCY_REQUIRED','Cash movement requires matching Idempotency-Key header and body.',422);
+ const hash=await sha256(JSON.stringify({sessionId,amountMinor:body.amountMinor,reason:body.reason}));
+ const loadPrior=()=>c.env.DB.prepare(`SELECT request_hash AS hash,response_json AS response
+  FROM cash_movement_request_keys WHERE organization_id=? AND request_key=?`)
+  .bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
+ const replay=(prior:{hash:string;response:string})=>{
+  if(prior.hash!==hash)fail('DUPLICATE_IDEMPOTENCY_CONFLICT',
+   'This cash movement reference was already used for a different request.',409);
+  return c.json(JSON.parse(prior.response));
+ };
+ const prior=await loadPrior();
+ if(prior)return replay(prior);
+ const session=await activeSession(c,sessionId);
+ const rowId=apiId(),timestamp=now();
+ const receipt=asData({id:rowId,amountMinor:body.amountMinor,reason:body.reason,createdAt:timestamp});
+ try{
+  await c.env.DB.batch([
+   c.env.DB.prepare('INSERT INTO cash_movements(id,organization_id,register_session_id,actor_id,amount_minor,reason,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind(rowId,p.organizationId,session.id,p.userId,body.amountMinor,body.reason,timestamp),
+   c.env.DB.prepare(`INSERT INTO cash_movement_request_keys
+    (organization_id,request_key,register_session_id,request_hash,movement_id,response_json,created_at)
+    VALUES(?,?,?,?,?,?,?)`)
+    .bind(p.organizationId,body.idempotencyKey,session.id,hash,rowId,JSON.stringify(receipt),timestamp),
+   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind(apiId(),p.organizationId,p.userId,'cash.movement',rowId,
+     JSON.stringify({sessionId,amountMinor:body.amountMinor,reason:body.reason,
+      idempotencyKey:body.idempotencyKey}),timestamp)
+  ]);
+ }catch(err){
+  // A racing request may have committed the exact same key before this batch.
+  const committed=await loadPrior();
+  if(committed)return replay(committed);
+  sqlError(err);
+ }
+ return c.json(receipt,201);
 });
 sales.post('/register-sessions/:id/close',async c=>{
- const p=requirePermission(c,'register:close'),body=parseBody(await jsonBody(c),z.object({closingCashMinor:minor,notes:z.string().max(400).optional()}));
- const session=await activeSession(c,c.req.param('id'));
+ const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
+ const body=parseBody(await jsonBody(c),z.object({
+  closingCashMinor:minor,notes:z.string().trim().max(400).optional(),
+  // Optional for legacy clients; upgraded clients always supply a stable key.
+  idempotencyKey:id.optional()
+ }));
+ const requestKey=body.idempotencyKey??null;
+ const header=c.req.header('Idempotency-Key')??null;
+ if(header!==requestKey)fail('IDEMPOTENCY_REQUIRED',
+  'Close reference must match the Idempotency-Key header and request body.',422);
+ const hash=requestKey?await sha256(JSON.stringify({
+  sessionId,closingCashMinor:body.closingCashMinor,notes:body.notes??null
+ })):null;
+ type CloseRow={id:string;closedAt:number|null;closingCashMinor:number|null;
+  closeRequestKey:string|null;closeRequestHash:string|null};
+ const load=()=>c.env.DB.prepare(`SELECT id,closed_at AS closedAt,closing_cash_minor AS closingCashMinor,
+  close_request_key AS closeRequestKey,close_request_hash AS closeRequestHash
+  FROM register_sessions WHERE id=? AND organization_id=?`)
+  .bind(sessionId,p.organizationId).first<CloseRow>();
+ const accepted=(row:CloseRow|null)=>{
+  if(!row)fail('NOT_FOUND','Register session not found.',404);
+  if(row.closedAt===null)return null;
+  if(requestKey&&row.closeRequestKey===requestKey){
+   if(row.closeRequestHash!==hash)fail('DUPLICATE_IDEMPOTENCY_CONFLICT',
+    'This close reference has different counted cash or notes.',409);
+   return c.json(asData({id:sessionId,closedAt:row.closedAt,
+    closingCashMinor:row.closingCashMinor}));
+  }
+  fail('SESSION_CLOSED','This register session was already closed.',409);
+ };
+ const earlier=await load();
+ const completed=accepted(earlier);
+ if(completed)return completed;
  const timestamp=now();
  try{
-  const results=await c.env.DB.batch([
-   c.env.DB.prepare(`UPDATE register_sessions
+  const changed=await c.env.DB.prepare(`UPDATE register_sessions
     SET closed_at=?,closing_cash_minor=?,expected_cash_at_close_minor=${expectedCashSql},
-    cash_variance_at_close_minor=?-${expectedCashSql}
+    cash_variance_at_close_minor=?-${expectedCashSql},
+    closed_by=?,close_request_key=?,close_request_hash=?,close_notes=?
     WHERE id=? AND organization_id=? AND closed_at IS NULL`)
-   .bind(timestamp,body.closingCashMinor,body.closingCashMinor,session.id,p.organizationId),
-   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
-   .bind(apiId(),p.organizationId,p.userId,'register.closed',session.id,JSON.stringify(body),timestamp)
-  ]);
-  if((results[0]?.meta.changes??0)!==1)fail('SESSION_CLOSED','Session already closed.',409);
- }catch(err){sqlError(err);}
- return c.json(asData({id:session.id,closedAt:timestamp,closingCashMinor:body.closingCashMinor}));
+   .bind(timestamp,body.closingCashMinor,body.closingCashMinor,p.userId,
+    requestKey,hash,body.notes??null,sessionId,p.organizationId).run();
+  if((changed.meta.changes??0)!==1){
+   const race=accepted(await load());
+   if(race)return race;
+   fail('SESSION_CLOSED','Register closed concurrently.',409);
+  }
+ }catch(err){
+  const race=accepted(await load());
+  if(race)return race;
+  sqlError(err);
+ }
+ return c.json(asData({id:sessionId,closedAt:timestamp,closingCashMinor:body.closingCashMinor}));
 });
 sales.post('/checkout',async c=>{
  const p=requirePermission(c,'sales:create');
