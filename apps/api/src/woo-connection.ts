@@ -1,4 +1,4 @@
-import type { Bindings } from './types';
+import {ApiFailure,type Bindings} from './types';
 import { sha256 } from './security';
 import { wooRequest, type WooCredentials, type WooRequest } from './woo-egress';
 import { currencyMinorDigits } from '@storefront/domain';
@@ -42,6 +42,11 @@ export async function remote(env:Bindings,conn:WooConnection,input:WooRequest):P
  try{res=await wooRequest(env,conn.config.url,credential,input);}
  catch(e){
   if(e instanceof WooFault)throw e;
+  if(e instanceof ApiFailure){
+   if(['WOO_EGRESS_REJECTED','INVALID_SITE_URL','WOO_EGRESS_INVALID'].includes(e.code))
+    throw new WooFault('WOO_EGRESS_SECURITY',false);
+   throw new WooFault('WOO_EGRESS_UNAVAILABLE',true);
+  }
   throw new WooFault('WOO_EGRESS_UNAVAILABLE',true);
  }
  if(res.status===401||res.status===403)throw new WooFault('WOO_REMOTE_AUTH',false);
@@ -144,4 +149,10 @@ export async function discover(env:Bindings,conn:WooConnection,kind:'products'|'
  const totalPages=Math.min(10000,Number(res.headers.get('X-WP-TotalPages')||page));
  if(items.length===25&&page<totalPages)
   await enqueueWoo(env,conn,kind==='products'?'discover_products':'discover_orders',String(page+1),{page:page+1});
+ const ts=Math.floor(Date.now()/1000);
+ await env.DB.prepare(`INSERT INTO woo_sync_runs
+  (id,organization_id,connection_id,kind,cursor,scanned,updated,conflicts,started_at,completed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(),conn.organizationId,conn.id,
+  kind,String(page),items.length,items.filter((x:{id?:unknown})=>integerId(x.id)).length,
+  0,ts,ts).run();
 }

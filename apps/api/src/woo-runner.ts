@@ -68,7 +68,7 @@ async function failed(env:Bindings,table:'sync_inbox'|'woo_jobs'|'woo_outbox',ro
    error_code=excluded.error_code,attempts=excluded.attempts`)
    .bind(crypto.randomUUID(),conn.organizationId,conn.id,table,row.id,fault.code,row.attempts,unix()).run();
  }
- if(['WOO_REMOTE_AUTH','WOO_EGRESS_REJECTED','UNSAFE_DNS_RESULT'].includes(fault.code)){
+ if(['WOO_REMOTE_AUTH','WOO_EGRESS_SECURITY','UNSAFE_DNS_RESULT'].includes(fault.code)){
   await env.DB.prepare(`UPDATE woo_settings SET state='quarantined',last_error_code=?,updated_at=?
   WHERE connection_id=?`).bind(fault.code,unix(),row.connectionId).run();
  }
