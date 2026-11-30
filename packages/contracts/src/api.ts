@@ -27,7 +27,7 @@ export type ProductSummary={
 };
 export type Variant={
  id:string;productId:string;name:string;sku:string|null;barcode:string|null;
- priceMinor:MoneyMinor;costMinor:MoneyMinor;taxRateBps:number;taxMode?:'exclusive'|'inclusive';
+ priceMinor:MoneyMinor;costMinor?:MoneyMinor;taxRateBps:number;taxMode?:'exclusive'|'inclusive';
  currency:string;trackStock:boolean|number;
 };
 export type StockBalance={
