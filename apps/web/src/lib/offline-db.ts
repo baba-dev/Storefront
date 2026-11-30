@@ -17,7 +17,7 @@ export type CatalogCacheRecord = {
   variantId: string; name: string; barcode?: string; priceMinor: number;
   currency: string; updatedAt: number;
   /** Extra denormalised fields used to rebuild the sellable list offline. */
-  sku?: string; productName?: string; variantName?: string; categoryId?: string | null; taxRateBps?: number; trackStock?: boolean;
+  sku?: string; productName?: string; variantName?: string; categoryId?: string | null; taxRateBps?: number; taxMode?:'exclusive'|'inclusive'; trackStock?: boolean;
 };
 export type CartDraftRecord = {
   key: string; accountId: string; organizationId: string; storeId: string;

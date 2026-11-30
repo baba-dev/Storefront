@@ -1,0 +1,47 @@
+name: Real Worker browser gate
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: worker-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  worker-e2e:
+    name: Worker E2E (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [merchant, contracts, recovery, integrity, roles, transfers, auth, money]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.29.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm build
+      - run: pnpm db:local
+      - name: Configure disposable local Worker
+        run: printf 'APP_ENV=development\nSESSION_PEPPER=ci-only-not-a-production-secret-1234567890abcdef\n' > apps/api/.dev.vars
+      - run: pnpm --filter @storefront/web exec playwright install --with-deps chromium
+      - name: Browser to Worker to D1
+        run: pnpm --filter @storefront/web exec playwright test --config playwright.worker.config.ts e2e-worker/${{ matrix.suite }}.spec.ts
+        env:
+          CI: 'true'
+          STOREFRONT_TEST_PEPPER: ci-only-not-a-production-secret-1234567890abcdef
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: worker-e2e-${{ matrix.suite }}-diagnostics
+          path: |
+            apps/web/test-results/
+            apps/web/playwright-worker-report/
+          retention-days: 3

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const idSchema = z.string().uuid();
+export const taxModeSchema = z.enum(['exclusive','inclusive']);
 export const currencySchema = z.string().regex(/^[A-Z]{3}$/);
 export const productInputSchema = z.object({
   name: z.string().trim().min(1).max(180),
@@ -8,6 +9,7 @@ export const productInputSchema = z.object({
   priceMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   currency: currencySchema,
   taxable: z.boolean().default(true),
+  taxMode: taxModeSchema.default('exclusive'),
   taxRateBps: z.number().int().min(0).max(10000).default(0),
 });
 export const checkoutLineSchema = z.object({
@@ -23,6 +25,7 @@ export const checkoutRequestSchema = z.object({
   tender: z.object({
     method: z.enum(['cash','external_card','manual_upi']),
     amountMinor: z.number().int().nonnegative(),
+    attestedByCashier: z.boolean().optional(),
   }),
 });
 export type ProductInput = z.infer<typeof productInputSchema>;

@@ -4,7 +4,7 @@ import { requireStock } from './stock';
 /** Authoritative records from the server-side catalog. Never accept these from the browser. */
 export type SaleVariant = Readonly<{
   id: string; name: string; sku: string | null;
-  priceMinor: number; taxRateBps: number;
+  priceMinor: number; taxRateBps: number; taxMode?: 'exclusive' | 'inclusive';
   available: number; trackStock: boolean; currency: string;
 }>;
 export type RequestedSaleLine = Readonly<{
@@ -28,12 +28,15 @@ export function quoteSale(
     const amounts = calculateLine({
       variantId:variant.id, quantity:request.quantity,
       unitPriceMinor:variant.priceMinor, discountMinor:request.discountMinor,
-      taxRateBps:variant.taxRateBps,
+      taxRateBps:variant.taxRateBps, taxMode:variant.taxMode??'exclusive',
     });
     return {
       variantId:variant.id, nameSnapshot:variant.name, skuSnapshot:variant.sku,
       quantity:request.quantity, currency:variant.currency,
-      unitPriceMinor:variant.priceMinor, ...amounts,
+      unitPriceMinor:variant.priceMinor, taxMode:variant.taxMode??'exclusive',
+      taxableMinor:(variant.taxMode??'exclusive')==='inclusive'
+        ? amounts.totalMinor-amounts.taxMinor : amounts.subtotalMinor-amounts.discountMinor,
+      ...amounts,
     };
   });
   const currency = lines[0]!.currency;

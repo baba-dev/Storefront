@@ -34,7 +34,7 @@ export function normalizeVariant(raw: ServerVariant | Variant): Variant {
   return {
     id:raw.id,productId:raw.productId,name:raw.name,sku:raw.sku ?? '',
     barcode:raw.barcode ?? null,priceMinor:raw.priceMinor,currency:raw.currency,
-    taxRateBps:raw.taxRateBps ?? 0,trackStock:!!raw.trackStock,
+    taxRateBps:raw.taxRateBps ?? 0,taxMode:raw.taxMode??'exclusive',trackStock:!!raw.trackStock,
   };
 }
 export function normalizeProduct(raw: ServerProduct | (Product & {status?:string}), variants: Variant[] = []): Product {
@@ -46,7 +46,7 @@ export function normalizeProduct(raw: ServerProduct | (Product & {status?:string
   const first=p.variantId&&p.priceMinor!==null?normalizeVariant({
     id:p.variantId,productId:p.id,name:p.variantName ?? p.name,sku:p.sku,
     barcode:p.barcode,priceMinor:p.priceMinor,currency:p.currency ?? 'INR',
-    taxRateBps:p.taxRateBps??0,trackStock:true,costMinor:0,
+    taxRateBps:p.taxRateBps??0,taxMode:p.taxMode??'exclusive',trackStock:true,costMinor:0,
   }):null;
   return {id:p.id,name:p.name,categoryId:p.categoryId,active:p.status==='active',
     variants:variants.length?variants:first?[first]:[]};
@@ -64,8 +64,8 @@ export function normalizeCustomer(raw: Customer & {createdAt?:number|string}): C
   return {...raw,createdAt:iso(raw.createdAt)};
 }
 type ServerOrder = (SaleOrderSummary | SaleOrderDetail) & {
-  cashierId?:string;customerId?:string|null;items?:Array<{id:string;variantId:string|null;name:string;sku:string|null;quantity:number;unitPriceMinor:number;discountMinor:number;taxMinor:number;totalMinor:number}>;
-  payments?:Array<{id:string;method:'cash'|'external_card'|'manual_upi';amountMinor:number;status:string}>;
+  cashierId?:string;customerId?:string|null;items?:Array<{id:string;variantId:string|null;name:string;sku:string|null;quantity:number;unitPriceMinor:number;discountMinor:number;taxMinor:number;totalMinor:number;taxMode?:'exclusive'|'inclusive';taxableMinor?:number;returnedQuantity?:number}>;
+  payments?:Array<{id:string;method:'cash'|'external_card'|'manual_upi';amountMinor:number;status:string;verification?:'cashier_attested'|'provider_verified';attestedByUserId?:string|null}>;
 };
 export function normalizeOrder(raw: Order | ServerOrder): Order {
   if ('lines' in raw && Array.isArray(raw.lines)) return {...raw,createdAt:iso(raw.createdAt)};
@@ -77,10 +77,10 @@ export function normalizeOrder(raw: Order | ServerOrder): Order {
     cashier:o.cashierId,customerId:o.customerId??null,lines:(o.items??[]).map(line=>({
       id:line.id,variantId:line.variantId??'',name:line.name,sku:line.sku??'',
       quantity:line.quantity,unitPriceMinor:line.unitPriceMinor,discountMinor:line.discountMinor,
-      taxMinor:line.taxMinor,totalMinor:line.totalMinor,
+      taxMinor:line.taxMinor,totalMinor:line.totalMinor,taxMode:line.taxMode??'exclusive',taxableMinor:line.taxableMinor,returnedQuantity:line.returnedQuantity??0,
     })),
     payments:(o.payments??[]).map(pay=>({
-      id:pay.id,method:pay.method,amountMinor:pay.amountMinor,confirmedBy:'cashier' as const,
+      id:pay.id,method:pay.method,amountMinor:pay.amountMinor,confirmedBy:pay.verification==='provider_verified'?'gateway' as const:'cashier' as const,attestedByUserId:pay.attestedByUserId??null,
     })),
   };
 }
