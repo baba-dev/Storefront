@@ -89,6 +89,25 @@ test.describe('live mode against the real client (API mocked at the network edge
     expect(dump).not.toContain('storefront-demo-db');
   });
 
+  test('live merchants cannot accept provisional cash while disconnected by default', async ({ page, context }) => {
+    const api = createMockApi({ hasOrg: true }); await api.install(page);
+    await page.goto('/signin');
+    await page.getByLabel('Email').fill('owner@example.test');
+    await page.getByLabel('Password').fill('correct horse battery');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.goto('/pos');
+    await page.getByLabel('Register').selectOption({ index: 1 });
+    await page.getByRole('button', { name: 'Open shift' }).click();
+    await page.getByRole('button', { name: /Mock mug/ }).click();
+    await context.setOffline(true);
+    await page.getByTestId('pay').click();
+    await expect(page.getByText(/Offline checkout is disabled for this merchant/)).toBeVisible();
+    await expect(page.getByTestId('charge')).toBeDisabled();
+    await expect(page.getByRole('checkbox', { name: /I have received this cash/ })).toHaveCount(0);
+    expect(api.state.orders).toHaveLength(0);
+    await context.setOffline(false);
+  });
+
   test('a lost checkout response is recovered with the SAME Idempotency-Key — no duplicate order', async ({ page }) => {
     const api = createMockApi({ hasOrg: true }); await api.install(page);
     await page.goto('/signin');
