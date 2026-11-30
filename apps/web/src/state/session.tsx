@@ -86,7 +86,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { void boot(); }, [boot]);
   // Verify an offline-restored identity as soon as the server is reachable again (a 401 then signs the user out).
-  const reachable = useConnectivity((s) => s.browserOnline);
+  // navigator.onLine can be true during an API outage. Wait for the health probe
+  // rather than re-running authentication in a tight loop while offline.
+  const reachable = useConnectivity((s) => s.browserOnline && s.serviceReachable);
   useEffect(() => { if (offlineSession && reachable) void boot(); }, [offlineSession, reachable, boot]);
 
   // A 401 from any authenticated request ends the session UI-side without touching local unsynced sales.
