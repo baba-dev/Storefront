@@ -221,7 +221,10 @@ export const demoApi: Api = {
     const cashIn = orders.flatMap((o) => o.payments).filter((p) => p.method === 'cash').reduce((a, p) => a + p.amountMinor - (p.changeMinor ?? 0), 0);
     const byTender = (['cash', 'external_card', 'manual_upi'] as TenderMethod[]).map((method) => ({ method, amountMinor: orders.flatMap((o) => o.payments).filter((p) => p.method === method).reduce((a, p) => a + p.amountMinor - (p.changeMinor ?? 0), 0) }));
     s.closedAt = new Date().toISOString(); s.countedCashMinor = body.countedCashMinor; s.expectedCashMinor = s.openingCashMinor + cashIn + (db.cashMovements?.[s.id] ?? 0); s.varianceMinor = body.countedCashMinor - s.expectedCashMinor;
-    s.summary = { orderCount: orders.length, totalMinor: orders.reduce((a, o) => a + o.totalMinor, 0), byTender };
+    const movementTotal=db.cashMovements?.[s.id]??0;
+    s.summary = { orderCount: orders.length, totalMinor: orders.reduce((a, o) => a + o.totalMinor, 0), byTender,
+      cashSalesMinor:cashIn,cashInMinor:Math.max(0,movementTotal),cashOutMinor:Math.max(0,-movementTotal),
+      cashRefundMinor:0,cashMovementCount:movementTotal===0?0:1 };
     if(body.idempotencyKey)demoCloseKeys.set(idv,{key:body.idempotencyKey,hash});
     return s;
   }, 'register:close'),
