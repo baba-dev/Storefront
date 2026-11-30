@@ -91,6 +91,8 @@ export type ReportSummary = {
 export type ProductReportRow = { variantId: Id; name: string; sku: string; quantity: number; revenueMinor: Money };
 export type WooStatus = {
   connected: boolean; siteUrl?: string; lastSyncAt?: string | null; lastError?: string | null; pendingOutbox?: number;
+  syncState?:'paused'|'active'|'degraded'|'quarantined';pendingMappings?:number;openConflicts?:number;
+  fulfillmentStoreId?:string|null;lastErrorCode?:string|null;
   /** Assumed: server reports who owns each synced field. */
   fieldOwnership?: { price?: 'storefront' | 'woocommerce'; stock?: 'storefront' | 'woocommerce'; catalog?: 'storefront' | 'woocommerce' };
 };
