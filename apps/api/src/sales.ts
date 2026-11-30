@@ -60,11 +60,26 @@ sales.get('/register-sessions/:id/summary',async c=>{
  WHERE o.organization_id=? AND o.register_session_id=? AND o.status IN ('completed','partially_returned','returned')
  GROUP BY pay.method`).bind(p.organizationId,sessionId).all();
  const cash=byMethod.results.find(x=>x.method==='cash');
- const movements=await c.env.DB.prepare('SELECT COALESCE(SUM(amount_minor),0) AS amountMinor FROM cash_movements WHERE organization_id=? AND register_session_id=?').bind(p.organizationId,sessionId).first<{amountMinor:number}>();
+ const movements=await c.env.DB.prepare(`SELECT COUNT(*) AS movementCount,
+  COALESCE(SUM(amount_minor),0) AS amountMinor,
+  COALESCE(SUM(CASE WHEN amount_minor>0 THEN amount_minor ELSE 0 END),0) AS cashInMinor,
+  -COALESCE(SUM(CASE WHEN amount_minor<0 THEN amount_minor ELSE 0 END),0) AS cashOutMinor
+  FROM cash_movements WHERE organization_id=? AND register_session_id=?`)
+  .bind(p.organizationId,sessionId).first<{
+   movementCount:number;amountMinor:number;cashInMinor:number;cashOutMinor:number
+  }>();
  const refunds=await c.env.DB.prepare(`SELECT COALESCE(SUM(rf.amount_minor),0) AS amountMinor FROM refunds rf JOIN orders o ON o.id=rf.order_id WHERE rf.organization_id=? AND (rf.cash_session_id=? OR (rf.cash_session_id IS NULL AND o.register_session_id=?)) AND rf.method='cash'`).bind(p.organizationId,sessionId,sessionId).first<{amountMinor:number}>();
  const expected=Number(session.openingCashMinor)+Number(cash?.amountMinor??0)+Number(movements?.amountMinor??0)-Number(refunds?.amountMinor??0);
  const snapped=session.closedAt!==null && session.expectedCashAtCloseMinor!==null;
- return c.json(asData({session,payments:byMethod.results,expectedCashMinor:snapped?Number(session.expectedCashAtCloseMinor):expected,cashDifferenceMinor:snapped?Number(session.cashVarianceAtCloseMinor):session.closingCashMinor===null?null:Number(session.closingCashMinor)-expected}));
+ return c.json(asData({session,payments:byMethod.results,
+  cashSalesMinor:Number(cash?.amountMinor??0),
+  cashInMinor:Number(movements?.cashInMinor??0),
+  cashOutMinor:Number(movements?.cashOutMinor??0),
+  cashRefundMinor:Number(refunds?.amountMinor??0),
+  cashMovementCount:Number(movements?.movementCount??0),
+  expectedCashMinor:snapped?Number(session.expectedCashAtCloseMinor):expected,
+  cashDifferenceMinor:snapped?Number(session.cashVarianceAtCloseMinor):
+   session.closingCashMinor===null?null:Number(session.closingCashMinor)-expected}));
 });
 sales.post('/register-sessions/:id/cash-movements',async c=>{
  const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
