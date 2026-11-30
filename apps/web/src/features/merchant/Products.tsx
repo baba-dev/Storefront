@@ -11,8 +11,8 @@ import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
 import { formatMoney, minorDigits, parseMajor } from '../../lib/money';
 
-type VariantDraft = { id?: string; name: string; sku: string; barcode: string; price: string; taxPct: string; trackStock: boolean };
-const emptyVariant = (): VariantDraft => ({ name: 'Default', sku: '', barcode: '', price: '', taxPct: '', trackStock: true });
+type VariantDraft = { id?: string; name: string; sku: string; barcode: string; price: string; taxPct: string; taxMode:'exclusive'|'inclusive'; trackStock: boolean };
+const emptyVariant = (): VariantDraft => ({ name: 'Default', sku: '', barcode: '', price: '', taxPct: '', taxMode:'exclusive', trackStock: true });
 
 function ProductSheet({ product, categories, open, onClose }: { product: Product | null; categories: Category[]; open: boolean; onClose: () => void }) {
   const { api, me, can } = useSession();
@@ -24,7 +24,7 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
   const [categoryId, setCategoryId] = useState(product?.categoryId ?? '');
   const [description, setDescription] = useState(product?.description ?? '');
   const [active, setActive] = useState(product?.active ?? true);
-  const [variants, setVariants] = useState<VariantDraft[]>(product?.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode ?? '', price: (v.priceMinor / 10 ** digits).toFixed(digits), taxPct: v.taxRateBps !== undefined ? String(v.taxRateBps / 100) : '', trackStock: v.trackStock })) ?? [emptyVariant()]);
+  const [variants, setVariants] = useState<VariantDraft[]>(product?.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode ?? '', price: (v.priceMinor / 10 ** digits).toFixed(digits), taxPct: v.taxRateBps !== undefined ? String(v.taxRateBps / 100) : '', taxMode:v.taxMode??'exclusive', trackStock: v.trackStock })) ?? [emptyVariant()]);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
   const readOnly = !can('catalog:write');
@@ -36,11 +36,11 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
     try {
       if (!product) {
         await api.createProduct({ name: name.trim(), categoryId: categoryId || null, description: description.trim() || undefined,
-          variants: variants.map((v, i) => ({ name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, priceMinor: parsed[i]!.price!, currency, taxRateBps: parsed[i]!.tax ?? me?.organization?.defaultTaxRateBps ?? 0, trackStock: v.trackStock })) });
+          variants: variants.map((v, i) => ({ name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, priceMinor: parsed[i]!.price!, currency, taxRateBps: parsed[i]!.tax ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode, trackStock: v.trackStock })) });
       } else {
         await api.updateProduct(product.id, { name: name.trim(), categoryId: categoryId || null, description: description.trim(), active });
         for (const [i, v] of variants.entries()) {
-          const body = { name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, priceMinor: parsed[i]!.price!, taxRateBps: parsed[i]!.tax, trackStock: v.trackStock };
+          const body = { name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, priceMinor: parsed[i]!.price!, taxRateBps: parsed[i]!.tax, taxMode:v.taxMode, trackStock: v.trackStock };
           if (v.id) await api.updateVariant(v.id, body);
           else await api.createVariant({ productId: product.id, ...body, currency, trackStock: v.trackStock, taxRateBps: body.taxRateBps ?? 0 });
         }
@@ -71,7 +71,8 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
               <Field label="SKU" required><Input value={v.sku} disabled={readOnly} onChange={(e) => upd(i, { sku: e.target.value })} /></Field>
               <Field label="Barcode"><Input value={v.barcode} inputMode="numeric" disabled={readOnly} onChange={(e) => upd(i, { barcode: e.target.value })} /></Field>
               <Field label={`Price (${currency})`} required error={v.price && parsed[i]!.price === null ? `Use up to ${digits} decimals, e.g. ${formatMoney(123456, currency, locale)}` : undefined}><Input inputMode="decimal" value={v.price} disabled={readOnly} onChange={(e) => upd(i, { price: e.target.value })} /></Field>
-              <Field label="Tax rate (%)" hint="Blank uses the store default."><Input inputMode="decimal" value={v.taxPct} disabled={readOnly} onChange={(e) => upd(i, { taxPct: e.target.value })} /></Field>
+              <Field label="Tax rate (%)" hint="Applied to this variant"><Input inputMode="decimal" value={v.taxPct} disabled={readOnly} onChange={(e) => upd(i, { taxPct: e.target.value })} /></Field>
+              <Field label="Price includes tax"><Select value={v.taxMode} disabled={readOnly} onChange={(e) => upd(i, { taxMode: e.target.value as 'exclusive'|'inclusive' })}><option value="exclusive">No — add tax at checkout</option><option value="inclusive">Yes — extract tax from price</option></Select></Field>
               <div style={{ alignSelf: 'end' }}><Switch checked={v.trackStock} disabled={readOnly} onChange={(e) => upd(i, { trackStock: e.target.checked })} label="Track stock" /></div>
             </div>
             {!v.id && variants.length > 1 && !readOnly ? <Button variant="ghost" size="sm" icon={<Trash2 size={16} aria-hidden />} onClick={() => setVariants((vs) => vs.filter((_, j) => j !== i))}>Remove variant</Button> : null}
