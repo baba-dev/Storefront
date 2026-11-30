@@ -284,7 +284,8 @@ export const liveApi: Api = {
         ...(body.idempotencyKey?{idempotencyKey:body.idempotencyKey}:{})},
        idempotencyKey:body.idempotencyKey,signal:AbortSignal.timeout(25000)});
     const summary=await one<{session:{openingCashMinor:number};expectedCashMinor:number;cashDifferenceMinor:number|null;
-      payments:Array<{method:'cash'|'external_card'|'manual_upi';transactions:number;amountMinor:number}>}>(
+      payments:Array<{method:'cash'|'external_card'|'manual_upi';transactions:number;amountMinor:number}>;
+      cashSalesMinor:number;cashInMinor:number;cashOutMinor:number;cashRefundMinor:number;cashMovementCount:number}>(
       '/api/v1/register-sessions/'+id+'/summary',{signal:AbortSignal.timeout(15000)});
     return {id,registerId:'',storeId:'',openedAt:'',
       openingCashMinor:summary.session.openingCashMinor,closedAt:iso(closed.closedAt),
@@ -292,7 +293,10 @@ export const liveApi: Api = {
       varianceMinor:summary.cashDifferenceMinor??0,
       summary:{orderCount:summary.payments.reduce((n,t)=>n+t.transactions,0),
         totalMinor:summary.payments.reduce((n,t)=>n+t.amountMinor,0),
-        byTender:summary.payments.map(t=>({method:t.method,amountMinor:t.amountMinor}))}};
+        byTender:summary.payments.map(t=>({method:t.method,amountMinor:t.amountMinor})),
+        cashSalesMinor:summary.cashSalesMinor,cashInMinor:summary.cashInMinor,
+        cashOutMinor:summary.cashOutMinor,cashRefundMinor:summary.cashRefundMinor,
+        cashMovementCount:summary.cashMovementCount}};
   },
   checkout: async (body:CheckoutBody) => {
     checkoutRequestSchema.parse(body);
