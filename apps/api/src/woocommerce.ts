@@ -242,6 +242,45 @@ woo.post('/integrations/woocommerce/mappings/:id/approve',async c=>{
  try{await c.env.DB.batch(statements);}catch(err){sqlError(err);}
  return c.json(asData({id:row.id,state:'approved',localProductId:productId,localVariantId:variant,created}));
 });
+woo.post('/integrations/woocommerce/mappings/:id/remap',async c=>{
+ const p=requirePermission(c,'integrations:manage'),conn=await latest(c);
+ if(conn.state==='active')fail('WOO_PAUSE_REQUIRED','Pause the connection before changing an approved mapping.',409);
+ const body=parseBody(await jsonBody(c),z.object({localVariantId:id,reason:z.string().trim().min(3).max(250)}));
+ const mappingId=c.req.param('id');
+ const old=await c.env.DB.prepare(`SELECT id,local_variant_id AS variantId,state,
+ remote_product_id AS productId,remote_variation_id AS variationId FROM woo_mappings
+ WHERE id=? AND connection_id=? AND organization_id=?`)
+ .bind(mappingId,conn.id,p.organizationId).first<{
+  id:string;variantId:string|null;state:string;productId:number;variationId:number
+ }>();
+ if(!old||old.state!=='approved')fail('NOT_FOUND','Approved mapping not found.',404);
+ const v=await c.env.DB.prepare('SELECT product_id AS productId FROM variants WHERE id=? AND organization_id=?')
+ .bind(body.localVariantId,p.organizationId).first<{productId:string}>();
+ if(!v)fail('NOT_FOUND','Target variant not found in this business.',404);
+ if(old.variantId===body.localVariantId)return c.json(asData({id:mappingId,state:'approved',unchanged:true}));
+ const historic=await c.env.DB.prepare(`SELECT e.id FROM woo_stock_effects e
+ JOIN woo_order_lines l ON l.connection_id=e.connection_id
+  AND l.remote_order_id=e.remote_order_id AND l.remote_line_id=e.remote_line_id
+ WHERE e.connection_id=? AND e.organization_id=? AND l.mapping_id=? LIMIT 1`)
+ .bind(conn.id,p.organizationId,mappingId).first();
+ if(historic)fail('MAPPING_HAS_STOCK_HISTORY',
+  'Historical stock effects exist. Resolve them explicitly before changing this variation mapping.',409);
+ const ts=now();
+ try{await c.env.DB.batch([
+  c.env.DB.prepare(`UPDATE woo_mappings SET local_variant_id=?,local_product_id=?,updated_at=?
+    WHERE id=? AND connection_id=? AND organization_id=? AND state='approved'`)
+   .bind(body.localVariantId,v.productId,ts,mappingId,conn.id,p.organizationId),
+  c.env.DB.prepare(`UPDATE woo_order_lines SET variant_id=?,updated_at=?
+    WHERE mapping_id=? AND organization_id=? AND connection_id=? AND applied_quantity=0`)
+   .bind(body.localVariantId,ts,mappingId,p.organizationId,conn.id),
+  c.env.DB.prepare(`INSERT INTO audit_log
+   (id,organization_id,actor_id,action,target_id,detail_json,created_at)
+   VALUES(?,?,?,?,?,?,?)`)
+   .bind(apiId(),p.organizationId,p.userId,'woocommerce.mapping_remapped',mappingId,
+    JSON.stringify({oldVariantId:old.variantId,newVariantId:body.localVariantId,reason:body.reason}),ts)
+ ]);}catch(error){sqlError(error);}
+ return c.json(asData({id:mappingId,state:'approved',localVariantId:body.localVariantId}));
+});
 woo.get('/integrations/woocommerce/conflicts',async c=>{
  const p=requirePermission(c,'integrations:manage'),conn=await latest(c);
  const rows=await c.env.DB.prepare(`SELECT id,mapping_id AS mappingId,remote_order_id AS remoteOrderId,
@@ -342,6 +381,55 @@ woo.get('/integrations/woocommerce/events',async c=>{
   created_at AS createdAt,processed_at AS processedAt,failure
   FROM sync_inbox WHERE connection_id=? ORDER BY created_at DESC LIMIT 50`)
  .bind(conn.id).all();
+ return c.json(asData(rows.results));
+});
+/** Diagnostic rows use fixed table names and tenant-scoped connection IDs. */
+woo.get('/integrations/woocommerce/jobs',async c=>{
+ const p=requirePermission(c,'integrations:manage'),conn=await latest(c);
+ const rows=await c.env.DB.prepare(`SELECT id,kind,target_id AS targetId,state,attempts,
+ next_attempt_at AS nextAttemptAt,lease_until AS leaseUntil,last_error AS lastError,
+ created_at AS createdAt,updated_at AS updatedAt
+ FROM woo_jobs WHERE organization_id=? AND connection_id=? ORDER BY updated_at DESC LIMIT 100`)
+ .bind(p.organizationId,conn.id).all();
+ return c.json(asData(rows.results));
+});
+woo.post('/integrations/woocommerce/jobs/:id/retry',async c=>{
+ const p=requirePermission(c,'integrations:manage'),conn=await latest(c);
+ if(conn.state!=='active')fail('WOO_PAUSED','Resume integration before retrying a job.',409);
+ const result=await c.env.DB.prepare(`UPDATE woo_jobs SET state='pending',next_attempt_at=?,
+  last_error=NULL,updated_at=? WHERE id=? AND connection_id=? AND organization_id=? AND state='retry'`)
+ .bind(now(),now(),c.req.param('id'),conn.id,p.organizationId).run();
+ if(result.meta.changes!==1)fail('NOT_FOUND','Retryable job not found.',404);
+ await c.env.DB.prepare(`INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at)
+ VALUES(?,?,?,?,?,?)`).bind(apiId(),p.organizationId,p.userId,'woocommerce.job_retried',c.req.param('id'),now()).run();
+ return c.json(asData({queued:true}));
+});
+woo.get('/integrations/woocommerce/inbox',async c=>{
+ const p=requirePermission(c,'integrations:manage'),conn=await latest(c);
+ const rows=await c.env.DB.prepare(`SELECT i.id,i.event_type AS eventType,i.state,i.attempts,
+ i.created_at AS createdAt,i.processed_at AS processedAt,
+ i.next_attempt_at AS nextAttemptAt,i.failure
+ FROM sync_inbox i JOIN integration_connections c ON c.id=i.connection_id
+ WHERE c.id=? AND c.organization_id=? ORDER BY i.created_at DESC LIMIT 100`)
+ .bind(conn.id,p.organizationId).all();
+ return c.json(asData(rows.results));
+});
+woo.get('/integrations/woocommerce/outbox',async c=>{
+ const p=requirePermission(c,'integrations:manage'),conn=await latest(c);
+ const rows=await c.env.DB.prepare(`SELECT id,mapping_id AS mappingId,store_id AS storeId,
+ desired_quantity AS desiredQuantity,local_stock_version AS localStockVersion,
+ last_confirmed_quantity AS lastConfirmedQuantity,state,attempts,
+ next_attempt_at AS nextAttemptAt,last_error AS lastError
+ FROM woo_outbox WHERE connection_id=? AND organization_id=?
+ ORDER BY updated_at DESC LIMIT 100`).bind(conn.id,p.organizationId).all();
+ return c.json(asData(rows.results));
+});
+woo.get('/integrations/woocommerce/sync-runs',async c=>{
+ const p=requirePermission(c,'integrations:manage'),conn=await latest(c);
+ const rows=await c.env.DB.prepare(`SELECT id,kind,cursor,scanned,updated,conflicts,
+ started_at AS startedAt,completed_at AS completedAt,error_code AS errorCode
+ FROM woo_sync_runs WHERE connection_id=? AND organization_id=?
+ ORDER BY started_at DESC LIMIT 100`).bind(conn.id,p.organizationId).all();
  return c.json(asData(rows.results));
 });
 woo.get('/integrations/woocommerce/diagnostics',async c=>{
