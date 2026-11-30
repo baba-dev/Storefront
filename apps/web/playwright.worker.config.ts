@@ -3,6 +3,8 @@ import { defineConfig, devices } from '@playwright/test';
 // Separate from Claude's mocked UI suite. Local Worker only; no production URL override.
 export default defineConfig({
   testDir: './e2e-worker',
+  forbidOnly: !!process.env.CI,
+  outputDir: './test-results/worker',
   timeout: 90_000,
   expect: { timeout: 15_000 },
   workers: 1,
