@@ -1,0 +1,116 @@
+import {expect,request as newRequest,test,type APIRequestContext} from '@playwright/test';
+import {get,post,registerMerchant,type Merchant} from './support';
+const base='http://localhost:8787';
+async function staff(owner:APIRequestContext,m:Merchant,role:'manager'|'cashier'|'inventory'){
+ const email='employee-'+crypto.randomUUID().slice(0,9)+'@storefront.test';
+ const invite=await post<{data:{devInvitationToken:string}}>(owner,'/team/invitations',{email,role},m,201);
+ const client=await newRequest.newContext({baseURL:base});
+ const reply=await client.post('/api/v1/auth/invitations/accept',{
+  data:{email,token:invite.data.devInvitationToken,password:'employee-ci-passphrase-2026'}
+ });
+ expect(reply.status(),await reply.text()).toBe(201);
+ const csrfToken=(await reply.json()).data.csrfToken as string;
+ return {client,csrfToken};
+}
+const protectedGets=[
+ '/auth/me','/organization','/stores','/registers','/team','/team/invitations',
+ '/categories','/products','/variants','/inventory','/inventory/movements','/customers',
+ '/inventory/transfers','/register-sessions/active?registerId=00000000-0000-0000-0000-000000000000',
+ '/orders','/reports/summary','/reports/products','/suppliers','/purchase-orders',
+ '/billing/plan','/integrations/woocommerce/status','/integrations/woocommerce/events',
+ '/integrations/woocommerce/orders','/media/00000000-0000-0000-0000-000000000000'
+];
+test('all registered business route groups reject anonymous read requests',async({request})=>{
+ for(const route of protectedGets){
+  const res=await request.get('/api/v1'+route);
+  expect(res.status(),'anonymous '+route).toBe(401);
+ }
+});
+test('owner/manager/cashier/inventory capability boundaries hold in real D1',async({request})=>{
+ const m=await registerMerchant(request,'RBAC Matrix');
+ const product=await post<{data:{id:string;variantId:string}}>(request,'/products',{
+  name:'Controlled price',sku:'RBAC-'+crypto.randomUUID().slice(0,8),currency:'INR',
+  priceMinor:1000,taxRateBps:0
+ },m,201);
+ const manager=await staff(request,m,'manager');
+ const cashier=await staff(request,m,'cashier');
+ const inventory=await staff(request,m,'inventory');
+ try{
+  const managerPlan=await manager.client.get('/api/v1/billing/plan');
+  expect(managerPlan.status()).toBe(403);
+  const staffPrices=await cashier.client.get('/api/v1/variants');
+  expect(staffPrices.status()).toBe(200);
+  const staffVariants=(await staffPrices.json()).data;
+  expect(staffVariants[0]?.costMinor).toBeUndefined();
+  const staffProduct=await cashier.client.get('/api/v1/products/'+product.data.id);
+  expect(staffProduct.status()).toBe(200);
+  expect((await staffProduct.json()).data.variants[0]?.costMinor).toBeUndefined();
+  const edit=await cashier.client.patch('/api/v1/variants/'+product.data.variantId,{
+   data:{priceMinor:0},headers:{'x-csrf-token':cashier.csrfToken}
+  });
+  expect(edit.status()).toBe(403);
+  const cashierRefund=await cashier.client.post('/api/v1/orders/'+crypto.randomUUID()+'/returns',{
+   data:{idempotencyKey:crypto.randomUUID(),method:'cash',reason:'Not authorized',items:[]},
+   headers:{'x-csrf-token':cashier.csrfToken}
+  });
+  expect(cashierRefund.status()).toBe(403);
+  const cashierReport=await cashier.client.get('/api/v1/reports/summary');
+  expect(cashierReport.status()).toBe(403);
+  const stockChange=await inventory.client.post('/api/v1/inventory/adjustments',{
+   data:{storeId:m.storeId,variantId:product.data.variantId,delta:1,reason:'Inventory staff approved'},
+   headers:{'x-csrf-token':inventory.csrfToken}
+  });
+  expect(stockChange.status()).toBe(201);
+  const priceByStockStaff=await inventory.client.patch('/api/v1/variants/'+product.data.variantId,{
+   data:{priceMinor:1,taxRateBps:0},headers:{'x-csrf-token':inventory.csrfToken}
+  });
+  expect(priceByStockStaff.status()).toBe(403);
+  const canRename=await inventory.client.patch('/api/v1/variants/'+product.data.variantId,{
+   data:{name:'Updated inventory description'},headers:{'x-csrf-token':inventory.csrfToken}
+  });
+  expect(canRename.status()).toBe(200);
+  const cannotCreatePricedItem=await inventory.client.post('/api/v1/products',{
+   data:{name:'Free exploit',sku:'BAD-'+crypto.randomUUID().slice(0,6),priceMinor:0,currency:'INR'},
+   headers:{'x-csrf-token':inventory.csrfToken}
+  });
+  expect(cannotCreatePricedItem.status()).toBe(403);
+  expect((await inventory.client.get('/api/v1/orders')).status()).toBe(403);
+  expect((await manager.client.get('/api/v1/reports/summary')).status()).toBe(200);
+  expect((await request.get('/api/v1/billing/plan')).status()).toBe(200);
+ }finally{await Promise.all([manager.client.dispose(),cashier.client.dispose(),inventory.client.dispose()]);}
+});
+test('foreign tenant IDs cannot be read or mutated across business resources',async({request})=>{
+ const owner=await registerMerchant(request,'Tenant Guard A');
+ const outsider=await newRequest.newContext({baseURL:base});
+ try{
+  const other=await registerMerchant(outsider,'Tenant Guard B');
+  const product=await post<{data:{id:string;variantId:string}}>(request,'/products',{
+   name:'Tenant private product',sku:'PRIVATE-'+crypto.randomUUID().slice(0,8),priceMinor:1999,currency:'INR'
+  },owner,201);
+  const customer=await post<{data:{id:string}}>(request,'/customers',{name:'Tenant private customer'},owner,201);
+  const entry=await outsider.get('/api/v1/products/'+product.data.id);
+  expect(entry.status()).toBe(404);
+  const variantEdit=await outsider.patch('/api/v1/variants/'+product.data.variantId,{
+   data:{priceMinor:1},headers:{'x-csrf-token':other.csrfToken}
+  });
+  expect(variantEdit.status()).toBe(404);
+  const leaked=await outsider.get('/api/v1/customers/'+customer.data.id);
+  expect(leaked.status()).toBe(404);
+  const changed=await outsider.patch('/api/v1/customers/'+customer.data.id,{
+   data:{name:'Foreign rewrite'},headers:{'x-csrf-token':other.csrfToken}
+  });
+  expect(changed.status()).toBe(404);
+  const inventory=await outsider.get('/api/v1/inventory?storeId='+owner.storeId);
+  expect(inventory.status()).toBe(404);
+  const transfer=await outsider.post('/api/v1/inventory/transfers',{
+   data:{fromStoreId:owner.storeId,toStoreId:other.storeId,variantId:product.data.variantId,quantity:1},
+   headers:{'x-csrf-token':other.csrfToken}
+  });
+  expect(transfer.status()).toBe(404);
+  const select=await outsider.post('/api/v1/auth/select-organization',{
+   data:{organizationId:owner.organizationId},headers:{'x-csrf-token':other.csrfToken}
+  });
+  expect(select.status()).toBe(403);
+  expect((await get<{data:{organizationId:string}}>(outsider,'/auth/me')).data.organizationId).toBe(other.organizationId);
+ }finally{await outsider.dispose();}
+});
