@@ -47,7 +47,7 @@ export function validRoute(route,method){
  if(typeof route!=='string'||route.length>160||!['GET','PUT'].includes(method))return false;
  const u=new URL(route,'https://woo.invalid');
  if(u.origin!=='https://woo.invalid'||u.hash||u.username||u.password)return false;
- if(!/^\/wp-json\/wc\/v3\/(?:products(?:\/\d+(?:\/variations(?:\/\d+)?)?)?|orders(?:\/\d+)?)$/.test(u.pathname))return false;
+ if(!/^\/wp-json\/wc\/v3\/(?:products(?:\/\d+(?:\/variations(?:\/\d+)?)?)?|orders(?:\/\d+(?:\/refunds(?:\/\d+)?)?)?)$/.test(u.pathname))return false;
  if(u.search){
   const names=[...u.searchParams.keys()].sort().join(',');
   if(names!=='page,per_page'||u.searchParams.get('per_page')!=='25'||

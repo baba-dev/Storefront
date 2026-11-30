@@ -46,10 +46,11 @@ export function retryDelaySeconds(attempt:number,jitter=0):number{
  const base=stages[Math.min(Math.max(0,Math.trunc(attempt)),stages.length-1)]!;
  return Math.max(15,Math.min(86400,Math.round(base*(1+Math.max(-.15,Math.min(.15,jitter))))));
 }
-export function makeWooPath(kind:'products'|'variations'|'orders',id?:number,variation?:number,page?:number):string{
+export function makeWooPath(kind:'products'|'variations'|'orders'|'refunds',id?:number,variation?:number,page?:number):string{
  const root='/wp-json/wc/v3/';
  if(kind==='products')return root+'products'+(id===undefined?('?per_page=25&page='+safePage(page)):('/'+safeId(id)));
  if(kind==='variations')return root+'products/'+safeId(id)+'/variations'+(variation===undefined?('?per_page=25&page='+safePage(page)):('/'+safeId(variation)));
+ if(kind==='refunds')return root+'orders/'+safeId(id)+'/refunds'+(variation===undefined?('?per_page=25&page='+safePage(page)):('/'+safeId(variation)));
  return root+'orders'+(id===undefined?('?per_page=25&page='+safePage(page)):('/'+safeId(id)));
 }
 function safeId(n:unknown):string{if(!integerId(n))throw Error('INVALID_REMOTE_ID');return String(n);}

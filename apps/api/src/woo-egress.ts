@@ -1,4 +1,4 @@
-import type { ApiContext } from './types';
+import type { Bindings } from './types';
 import { fail } from './types';
 import { makeWooPath } from './woo-model';
 
@@ -18,9 +18,9 @@ export function approvedWooOrigin(input:string):string{
 }
 const encode=(b:Uint8Array)=>btoa(String.fromCharCode(...b));
 export type WooCredentials={consumerKey:string;consumerSecret:string};
-export type WooRequest={kind:'products'|'variations'|'orders';id?:number;variation?:number;page?:number;method?:'GET'|'PUT';payload?:unknown};
-export async function wooRequest(c:ApiContext,origin:string,credentials:WooCredentials,input:WooRequest):Promise<Response>{
- const gateway=c.env.WOO_EGRESS_GATEWAY_URL,secret=c.env.WOO_EGRESS_GATEWAY_SECRET;
+export type WooRequest={kind:'products'|'variations'|'orders'|'refunds';id?:number;variation?:number;page?:number;method?:'GET'|'PUT';payload?:unknown};
+export async function wooRequest(env:Bindings,origin:string,credentials:WooCredentials,input:WooRequest):Promise<Response>{
+ const gateway=env.WOO_EGRESS_GATEWAY_URL,secret=env.WOO_EGRESS_GATEWAY_SECRET;
  if(!gateway||!secret||secret.length<32)fail('WOO_EGRESS_UNAVAILABLE','Verified public egress gateway is not configured.',503);
  let target:URL;
  try{target=new URL(gateway);}catch{fail('WOO_EGRESS_UNAVAILABLE','Egress gateway URL is invalid.',503);}
