@@ -194,3 +194,7 @@
   .method { flex-direction: row; justify-content: flex-start; padding: 0 16px; min-height: 52px; }
   .sf-dialog-foot .sf-btn { flex: 1; }
 }
+
+/* Higher-contrast secondary text on tinted surfaces (axe AA). */
+.pay-amount .muted, .pay-amount small, .change-due small { color: var(--ink-soft); }
+.sf-key-util { color: var(--ink-soft); }

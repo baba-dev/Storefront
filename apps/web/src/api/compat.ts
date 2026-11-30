@@ -39,7 +39,8 @@ export function normalizeVariant(raw: ServerVariant | Variant): Variant {
 }
 export function normalizeProduct(raw: ServerProduct | (Product & {status?:string}), variants: Variant[] = []): Product {
   if ('variants' in raw && Array.isArray(raw.variants)) {
-    return {...raw,active: 'active' in raw ? !!raw.active : raw.status !== 'archived',
+    const loose = raw as { active?: boolean; status?: string };
+    return {...(raw as Product),active: typeof loose.active === 'boolean' ? loose.active : loose.status !== 'archived',
       variants:raw.variants.map(normalizeVariant)};
   }
   const p=raw as ServerProduct;
@@ -47,7 +48,7 @@ export function normalizeProduct(raw: ServerProduct | (Product & {status?:string
     id:p.variantId,productId:p.id,name:p.variantName ?? p.name,sku:p.sku,
     barcode:p.barcode,priceMinor:p.priceMinor,currency:p.currency ?? 'INR',
     taxRateBps:p.taxRateBps??0,trackStock:true,
-  }):null;
+  } as unknown as ServerVariant):null;
   return {id:p.id,name:p.name,categoryId:p.categoryId,active:p.status==='active',
     variants:variants.length?variants:first?[first]:[]};
 }
@@ -58,7 +59,7 @@ export function normalizeInventory(raw: StockBalance | InventoryItem): Inventory
 export function normalizeMovement(raw: InventoryMovement | {
   id:string;variantId:string;storeId:string;delta:number;reason:string;referenceId?:string|null;createdAt:number|string;
 }): InventoryMovement {
-  return {...raw,createdAt:iso(raw.createdAt),reference:'referenceId' in raw?raw.referenceId:raw.reference};
+  return {...raw,createdAt:iso(raw.createdAt),reference:'referenceId' in raw?raw.referenceId:(raw as InventoryMovement).reference};
 }
 export function normalizeCustomer(raw: Customer & {createdAt?:number|string}): Customer {
   return {...raw,createdAt:iso(raw.createdAt)};

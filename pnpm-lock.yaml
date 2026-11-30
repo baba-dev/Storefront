@@ -29,6 +29,9 @@ importers:
       hono:
         specifier: ^4.13.1
         version: 4.13.23
+      zod:
+        specifier: ^4.1.11
+        version: 4.6.7
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^4.20251101.0
