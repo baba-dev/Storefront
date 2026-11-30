@@ -14,7 +14,13 @@ const variantInput=z.object({
  priceMinor:z.number().int().nonnegative(),costMinor:z.number().int().nonnegative().default(0),taxRateBps:z.number().int().min(0).max(10000).default(0),
  taxMode:z.enum(['exclusive','inclusive']).default('exclusive'),trackStock:z.boolean().default(true)
 });
-const variantPatch=variantInput.omit({productId:true}).partial();
+// Patch inputs MUST not inherit .default() from create schema: otherwise a metadata
+// rename silently resets tax/stock settings and trips price-only authorization.
+const variantPatch=variantInput.omit({productId:true}).partial().extend({
+ taxRateBps:z.number().int().min(0).max(10000).optional(),
+ taxMode:z.enum(['exclusive','inclusive']).optional(),
+ trackStock:z.boolean().optional()
+});
 const productPatch=z.object({name:z.string().trim().min(1).max(180).optional(),status:z.enum(['active','archived']).optional(),categoryId:id.nullish(),imageAssetId:id.nullish()});
 async function belongsToStore(c:ApiContext,storeId:string):Promise<void>{
  const p=principal(c);
