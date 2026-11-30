@@ -315,6 +315,11 @@ export const liveApi: Api = {
 };
 
 /** Woo 2.0 owner/manager console. Uses the existing in-memory CSRF/session flow. */
+export type Woo2ConnectReceipt={
+ id:string;status:string;syncState:string;siteUrl:string;
+ webhookEndpoint:string;webhookSecret:string;webhookSetupRequired:boolean;
+ fulfillmentStoreId:string|null;
+};
 export type Woo2Mapping={
  id:string;remoteProductId:number;remoteVariationId:number;remoteName:string;sku:string|null;
  attributesJson:string;remotePriceMinor:number|null;remoteStockMode:string;
@@ -354,6 +359,9 @@ export type Woo2OrderLine={
 };
 const wooPath='/api/v1/integrations/woocommerce';
 export const woo2Api={
+ connectDetailed:(body:{siteUrl:string;consumerKey:string;consumerSecret:string})=>
+  one<Woo2ConnectReceipt>(wooPath+'/connect',{method:'POST',
+   json:{url:body.siteUrl,consumerKey:body.consumerKey,consumerSecret:body.consumerSecret}}),
  mappings:()=>many<Woo2Mapping>(wooPath+'/mappings'),
  conflicts:()=>many<Woo2Conflict>(wooPath+'/conflicts'),
  orders:()=>many<Woo2OnlineOrder>(wooPath+'/orders'),
