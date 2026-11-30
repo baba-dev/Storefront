@@ -35,7 +35,8 @@ async function ownedStore(c:ApiContext,storeId:string):Promise<void>{
 async function latest(c:ApiContext){
  const p=principal(c);
  const row=await c.env.DB.prepare(`SELECT c.id FROM integration_connections c
- WHERE c.organization_id=? AND c.provider='woocommerce' ORDER BY c.created_at DESC LIMIT 1`)
+ WHERE c.organization_id=? AND c.provider='woocommerce' AND c.state='connected'
+ ORDER BY c.created_at DESC,c.rowid DESC LIMIT 1`)
  .bind(p.organizationId).first<{id:string}>();
  if(!row)fail('NOT_CONNECTED','No WooCommerce connection exists.',404);
  return loadWoo(c.env,row!.id);
@@ -72,6 +73,11 @@ woo.post('/integrations/woocommerce/connect',async c=>{
  })),webhookSecret:await encrypt(c,secret),
  fieldOwnership:{catalog:'woocommerce',physicalStock:'storefront'},fulfillmentStoreId:body.fulfillmentStoreId};
  try{await c.env.DB.batch([
+  // Supersede old credentials and outbound synchronization in the same D1 transaction.
+  c.env.DB.prepare(`UPDATE woo_settings SET state='paused',last_error_code='CONNECTION_SUPERSEDED',
+   updated_at=? WHERE organization_id=? AND state<>'quarantined'`).bind(ts,p.organizationId),
+  c.env.DB.prepare(`UPDATE integration_connections SET state='replaced'
+   WHERE organization_id=? AND provider='woocommerce' AND state='connected'`).bind(p.organizationId),
   c.env.DB.prepare(`INSERT INTO integration_connections
    (id,organization_id,provider,state,config_json,created_at) VALUES(?,?,?,?,?,?)`)
   .bind(connectionId,p.organizationId,'woocommerce','connected',JSON.stringify(config),ts),
@@ -86,6 +92,22 @@ woo.post('/integrations/woocommerce/connect',async c=>{
  return c.json(asData({id:connectionId,status:'connected',syncState:'paused',siteUrl:origin,
   webhookEndpoint:endpoint,webhookSecret:secret,webhookSetupRequired:true,
   fulfillmentStoreId:body.fulfillmentStoreId??null,fieldOwnership:config.fieldOwnership}),201);
+});
+woo.post('/integrations/woocommerce/rotate-webhook-secret',async c=>{
+ const p=requirePermission(c,'integrations:manage'),conn=await latest(c);
+ if(conn.state==='active')fail('WOO_PAUSE_REQUIRED',
+  'Pause synchronization before rotating the webhook secret.',409);
+ const secret=b64(crypto.getRandomValues(new Uint8Array(32)));
+ const config:WooConfig={...conn.config,webhookSecret:await encrypt(c,secret)};
+ const ts=now();
+ await c.env.DB.batch([
+  c.env.DB.prepare("UPDATE integration_connections SET config_json=? WHERE id=? AND organization_id=? AND state='connected'")
+   .bind(JSON.stringify(config),conn.id,p.organizationId),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,p.userId,'woocommerce.webhook_secret_rotated',conn.id,ts)
+ ]);
+ return c.json(asData({webhookEndpoint:new URL(c.req.url).origin+
+   '/api/v1/webhooks/woocommerce/'+conn.id,webhookSecret:secret}));
 });
 woo.get('/integrations/woocommerce/status',async c=>{
  requirePermission(c,'integrations:manage');const {conn,row}=await settings(c);
@@ -481,7 +503,7 @@ webhook.post('/webhooks/woocommerce/:connectionId',async c=>{
  if(!id.safeParse(connectionId).success)fail('NOT_FOUND','Unknown webhook connection.',404);
  const row=await c.env.DB.prepare(`SELECT c.config_json AS configJson,s.state
  FROM integration_connections c JOIN woo_settings s ON s.connection_id=c.id
- WHERE c.id=? AND c.provider='woocommerce'`)
+ WHERE c.id=? AND c.provider='woocommerce' AND c.state='connected'`)
  .bind(connectionId).first<{configJson:string;state:string}>();
  if(!row||row.state==='quarantined')fail('NOT_FOUND','Webhook connection unavailable.',404);
  const topic=(c.req.header('X-WC-Webhook-Topic')||'').slice(0,80);
