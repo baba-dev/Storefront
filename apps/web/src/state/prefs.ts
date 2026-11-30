@@ -14,7 +14,7 @@ export function resolveTheme(pref: ThemePref): 'light' | 'dark' {
 export function applyTheme(pref: ThemePref) {
   const theme = resolveTheme(pref);
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#111713' : '#f7f9f6');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#111713' : '#f8f7f3');
 }
 
 type Prefs = { theme: ThemePref; scannerMode: boolean; setTheme: (t: ThemePref) => void; setScannerMode: (v: boolean) => void };

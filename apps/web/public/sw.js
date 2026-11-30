@@ -2,7 +2,7 @@
  * SECURITY: API traffic (/api/*) and every non-GET request is NEVER cached and never answered from cache,
  * so authenticated data cannot leak across sessions or users through the Cache Storage.
  * Upgrades are user-controlled: a new worker waits until the page sends SKIP_WAITING. */
-const VERSION = 'sf-shell-v1';
+const VERSION = 'sf-shell-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/offline.html'];
 
 self.addEventListener('install', (event) => {

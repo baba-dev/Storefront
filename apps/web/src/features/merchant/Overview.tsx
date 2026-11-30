@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Package, Receipt, ScanBarcode, ShoppingBag, TrendingUp, Undo2 } from 'lucide-react';
+import { ArrowUpRight, Package, Receipt, ScanBarcode, ShoppingBag, TrendingUp, Undo2 } from 'lucide-react';
 import { Banner, DataGrid, EmptyState, Panel, Stat, StatusBadge } from '@storefront/ui';
 import { Navigate } from 'react-router';
 import { useSession } from '../../state/session';
@@ -13,7 +13,7 @@ import { statusTone } from './Orders';
 import { canAccess } from '../../state/permissions';
 
 export function Overview() {
-  const { api, me, workspace, can } = useSession();
+  const { api, me, workspace, can, mode } = useSession();
   const { fmt } = useMoney();
   const storeId = workspace.storeId;
   const today = isoDay(new Date());
@@ -36,8 +36,12 @@ export function Overview() {
 
   return (
     <div className="page">
-      <PageHead eyebrow={store?.name} title={`Good to see you${me ? `, ${me.user.name.split(' ')[0]}` : ''}`} subtitle="Live figures for this store, straight from the server."
+      <PageHead eyebrow={store?.name} title={`Good to see you${me ? `, ${me.user.name.split(' ')[0]}` : ''}`} subtitle={mode === 'demo' ? "Your sample store at a glance. Explore, try things, make it yours." : "Your store at a glance. Sales, stock and the day ahead."}
         actions={<><Link className="sf-btn sf-btn-secondary" to="/products"><Package size={18} aria-hidden />Add product</Link><Link className="sf-btn sf-btn-primary" to="/pos"><ScanBarcode size={18} aria-hidden />Open register</Link></>} />
+      <section className="merchant-welcome" aria-label="Your workspace">
+        <div><span className="eyebrow">READY WHEN YOU ARE</span><h2>A new day. A world of possibility.</h2><p>Keep your counter moving and your business in view.</p><Link className="welcome-link" to="/pos">Go to your register <ArrowUpRight size={16} aria-hidden /></Link></div>
+        <img src="/artwork/boutique-v1.webp" alt="" width="180" height="270" loading="lazy" />
+      </section>
       <div className="grid-stats">
         <Stat icon={TrendingUp} label="Sales today" value={todayQ.data ? fmt(todayQ.data.grossSalesMinor) : todayQ.isError ? '—' : '…'} note={todayQ.data ? `${todayQ.data.orderCount} order${todayQ.data.orderCount === 1 ? '' : 's'}` : undefined} />
         <Stat icon={ShoppingBag} label="Orders (7 days)" value={summary.data ? String(summary.data.orderCount) : summary.isError ? '—' : '…'} />

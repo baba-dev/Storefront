@@ -19,11 +19,11 @@ import { CartPanel } from './Cart';
 import { CloseShift, OpenShift } from './Shift';
 import { PayDialog } from './PayDialog';
 import { UnsyncedSales } from './Unsynced';
+import { ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { useScanner } from './useScanner';
 import type { Receipt } from '../../api';
 
-const initials = (name: string) => name.replace(/[^\p{L}\p{N} ]/gu, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '•';
 const isEditableTarget = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
 
 export function Register() {
@@ -227,7 +227,7 @@ export function Register() {
                 return (
                   <li key={p.variantId}>
                     <button type="button" className="product-card" style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
-                      <span className="product-art" aria-hidden>{initials(p.productName)}</span>
+                      <ProductArtwork name={p.productName} variantId={p.variantId} imageUrl={p.imageUrl} />
                       <span className="product-body">
                         <strong>{p.productName}</strong>
                         <small>{p.variantName && p.variantName !== 'Default' ? p.variantName : p.sku}</small>
