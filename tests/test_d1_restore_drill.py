@@ -52,6 +52,27 @@ class RestoreDrillTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "safe CI restore limit"):
             module.run(self.sql)
 
+    def test_additive_column_migration_preserves_baseline_rows(self):
+        import json
+        import os
+        cwd=os.getcwd()
+        root=pathlib.Path(self.temp.name)
+        migration_dir=root / "apps" / "api" / "migrations"
+        migration_dir.mkdir(parents=True,exist_ok=True)
+        migration=migration_dir / "0099_additive.sql"
+        migration.write_text("ALTER TABLE orders ADD COLUMN notes TEXT;\n",encoding="utf-8")
+        manifest=root / "plan.json"
+        manifest.write_text(json.dumps({"pending":[{
+            "name":migration.name,"sha256":sha256(migration.read_bytes()).hexdigest()
+        }]}),encoding="utf-8")
+        try:
+            os.chdir(root)
+            result=module.run(self.sql,manifest)
+            self.assertTrue(result["core_rows_unchanged"])
+            self.assertEqual(result["rehearsed_migrations"],["0099_additive.sql"])
+        finally:
+            os.chdir(cwd)
+
     def test_equal_count_sql_mutation_fails(self):
         import json
         import os

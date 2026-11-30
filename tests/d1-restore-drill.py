@@ -30,7 +30,7 @@ def run(dump_path, plan_path=None, evidence_path=None):
         db = sqlite3.connect(str(pathlib.Path(temporary) / "restored.db"))
         try:
             db.executescript(dump.read_text(encoding="utf-8"))
-            def inspect():
+            def inspect(compare_columns=None):
                 tables = {row[0] for row in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'")}
                 missing = set(CORE) - tables
@@ -42,19 +42,25 @@ def run(dump_path, plan_path=None, evidence_path=None):
                 fks = db.execute("PRAGMA foreign_key_check").fetchall()
                 if fks:
                     raise ValueError("Restored SQLite database has foreign-key errors")
-                counts, digests = {}, {}
+                counts, digests, columns = {}, {}, {}
                 for name in CORE:
                     table = '"' + name + '"'
                     counts[name] = db.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
-                    # Detect equal-count mutations by hashing every immutable
-                    # financial row in a stable ID order. Keep digests private.
+                    all_columns = [row[1] for row in db.execute("PRAGMA table_info(" + table + ")")]
+                    cols = (compare_columns or {}).get(name, all_columns)
+                    if not cols or any(col not in all_columns for col in cols) or "id" not in cols:
+                        raise ValueError("Core financial identifier or original column disappeared")
+                    columns[name] = cols
+                    # Compare only ORIGINAL columns; additive migrations may
+                    # introduce new columns without changing historical rows.
+                    quoted = ','.join('"' + col.replace('"', '""') + '"' for col in cols)
                     h = hashlib.sha256()
-                    for row in db.execute("SELECT * FROM " + table + ' ORDER BY id'):
+                    for row in db.execute("SELECT " + quoted + " FROM " + table + ' ORDER BY id'):
                         h.update(repr(tuple(row)).encode("utf-8"))
                         h.update(bytes([10]))
                     digests[name] = h.digest()
-                return counts, digests, len(tables)
-            original, original_digests, table_count = inspect()
+                return counts, digests, columns, len(tables)
+            original, original_digests, original_columns, table_count = inspect()
             applied = []
             if plan_path:
                 plan = json.loads(pathlib.Path(plan_path).read_text(encoding="utf-8"))
@@ -68,7 +74,7 @@ def run(dump_path, plan_path=None, evidence_path=None):
                         raise ValueError("Migration hash mismatch: " + name)
                     db.executescript(data.decode("utf-8"))
                     applied.append(name)
-            final, final_digests, final_tables = inspect()
+            final, final_digests, _, final_tables = inspect(original_columns)
             if original != final or original_digests != final_digests:
                 raise ValueError("Migration changed core financial rows or contents; requires separate review")
             # Never upload merchant row counts or row digests in public Actions
