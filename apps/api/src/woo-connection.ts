@@ -9,7 +9,7 @@ export type WooConfig = {
  fieldOwnership:{catalog:'woocommerce';physicalStock:'storefront'};
  fulfillmentStoreId?:string;
 };
-export type WooConnection={id:string;organizationId:string;state:string;config:WooConfig;storeId:string|null;};
+export type WooConnection={id:string;organizationId:string;state:string;config:WooConfig;storeId:string|null;cutoverAt:number|null;};
 export class WooFault extends Error {
  constructor(public readonly code:string,public readonly retryable=true){super(code);this.name='WooFault';}
 }
@@ -25,14 +25,15 @@ export async function decryptWoo(env:Bindings,secret:WooConfig['cipher']):Promis
 }
 export async function loadWoo(env:Bindings,id:string):Promise<WooConnection>{
  const row=await env.DB.prepare(`SELECT c.id,c.organization_id AS organizationId,c.state,
-  c.config_json AS configJson,s.state AS syncState,s.fulfillment_store_id AS storeId
+  c.config_json AS configJson,s.state AS syncState,s.fulfillment_store_id AS storeId,
+  s.stock_cutover_at AS cutoverAt
   FROM integration_connections c JOIN woo_settings s ON s.connection_id=c.id
   WHERE c.id=? AND c.provider='woocommerce'`).bind(id).first<{
-  id:string;organizationId:string;state:string;configJson:string;syncState:string;storeId:string|null
+  id:string;organizationId:string;state:string;configJson:string;syncState:string;storeId:string|null;cutoverAt:number|null
  }>();
  if(!row)throw new WooFault('WOO_CONNECTION_NOT_FOUND',false);
  return {id:row.id,organizationId:row.organizationId,state:row.syncState,
-  config:JSON.parse(row.configJson) as WooConfig,storeId:row.storeId};
+  config:JSON.parse(row.configJson) as WooConfig,storeId:row.storeId,cutoverAt:row.cutoverAt};
 }
 export async function remote(env:Bindings,conn:WooConnection,input:WooRequest):Promise<Response>{
  if(conn.state==='quarantined'||(conn.state!=='active'&&(input.method==='PUT'||input.kind==='orders'||input.kind==='refunds')))

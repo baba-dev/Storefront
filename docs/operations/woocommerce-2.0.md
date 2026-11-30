@@ -6,6 +6,7 @@ The implementation is in **PR #11**, branch `feat/pr-f-woocommerce-2`. It is not
 
 - Approved WooCommerce origin and encrypted Woo REST credentials are stored in the connection.
 - Woo-owned data: product name, variant attributes, SKU, list/current price. Storefront-owned data: physical store stock balances and stock movement ledger.
+- First activation snapshots a `stock_cutover_at` timestamp. Older Woo orders (or orders without a verifiable created-at timestamp) are recorded as `not_mapped` with a review conflict, **never silently subtracted** from an already reconciled local stock baseline.
 - Each Woo variation has its own mapping and is **pending** until reviewed. Parent-managed Woo stock cannot be auto-synced to separate local variations.
 - The webhook is signed; valid deliveries enter a durable D1 inbox. The 15-minute Cron processes inbox, due jobs and absolute stock outbox. Queue hints are optional, not a persistence mechanism.
 - Woo paid orders are **online order projections**, not register sales or payment-provider settlement attestations.

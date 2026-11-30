@@ -156,8 +156,8 @@ woo.post('/integrations/woocommerce/resume',async c=>{
  if(!approved?.n)fail('MAPPING_REVIEW_REQUIRED','Approve at least one variation mapping first.',422);
  const ts=now();
  await c.env.DB.batch([
-  c.env.DB.prepare("UPDATE woo_settings SET state='active',last_error_code=NULL,updated_at=? WHERE connection_id=?")
-  .bind(ts,conn.id),
+  c.env.DB.prepare("UPDATE woo_settings SET state='active',stock_cutover_at=COALESCE(stock_cutover_at,?),last_error_code=NULL,updated_at=? WHERE connection_id=?")
+  .bind(ts,ts,conn.id),
   c.env.DB.prepare(`INSERT INTO woo_outbox(id,organization_id,connection_id,mapping_id,store_id,
    desired_quantity,local_stock_version,state,next_attempt_at,created_at,updated_at)
    SELECT lower(hex(randomblob(16))),m.organization_id,m.connection_id,m.id,b.store_id,

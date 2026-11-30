@@ -75,6 +75,21 @@ export async function reconcileOrder(env:Bindings,conn:WooConnection,id:number):
   throw new WooFault('LEGACY_ORDER_BACKFILL_REQUIRED',false);
  }
  const existing=new Map(priorLines.results.map(row=>[row.remoteLineId,row]));
+ // A merchant's local stock baseline may already include every older Woo sale.
+ // Never double-debit orders created before first activation. Require explicit
+ // stock reconciliation instead of treating historical purchases as new sales.
+ if(conn.cutoverAt!==null && previous?.stockState!=='applied'){
+  const date=order.date_created_gmt;
+  const created=typeof date==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(date)
+   ?Date.parse(date.endsWith('Z')?date:date+'Z'):NaN;
+  if(!Number.isFinite(created)||Math.floor(created/1000)<conn.cutoverAt){
+   await conflict(env,conn,'HISTORICAL_ORDER_STOCK_BASELINE',
+    {orderId,createdAt:date??null,cutoverAt:conn.cutoverAt},undefined,orderId);
+   await onlineStatus(env,conn,order,'not_mapped',total);
+   return;
+  }
+ }
+
  const incoming=new Set<string>();
  type Effect={line:RemoteOrderLine;mapping:ApprovedMapping;storeId:string;old:OrderLineRow|undefined;desired:number;fingerprint:string;};
  const effects:Effect[]=[];

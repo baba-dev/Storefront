@@ -57,6 +57,7 @@ test.describe('WooCommerce 2.0 · signed local provider ↔ actual Worker + D1',
 
   const originalOrder={
    id:501,status:'processing',currency:'INR',total:'243.00',
+   date_created_gmt:new Date().toISOString().slice(0,19),
    line_items:[
     {id:901,product_id:301,variation_id:401,quantity:1},
     {id:902,product_id:301,variation_id:402,quantity:1}
