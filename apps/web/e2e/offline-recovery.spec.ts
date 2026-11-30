@@ -74,7 +74,9 @@ test.describe('offline + unknown-outcome recovery (demo sandbox)', () => {
     // overlay before navigating to the independently verified order list.
     const recoveryDialog=page.getByRole('dialog',{name:'Offline payment recovery'});
     if(await recoveryDialog.isVisible()){
-      await page.keyboard.press('Escape');
+      // Dialog closes only when Escape originates inside its focused portal.
+      // Click the dialog's accessible close control to avoid focus races.
+      await recoveryDialog.getByRole('button',{name:'Close dialog'}).click();
       await expect(recoveryDialog).toBeHidden();
     }
     await page.getByRole('link', { name: 'Sales & orders' }).click();
