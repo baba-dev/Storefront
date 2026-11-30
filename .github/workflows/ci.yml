@@ -44,6 +44,14 @@ jobs:
         run: pnpm build
       - name: Apply local D1 migrations
         run: pnpm db:local
+      - name: Export and restore actual Wrangler LOCAL D1 database (no remote access)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 export storefront-dev \
+            --local --output "$RUNNER_TEMP/storefront-local-d1.sql"
+          python3 tests/d1-restore-drill.py --sql "$RUNNER_TEMP/storefront-local-d1.sql"
       - name: Populated WooCommerce 1.x migration rehearsal
         run: node tests/woo-migration-smoke.mjs
       - name: Runtime commerce API smoke + Workers Free CPU budget (local Wrangler + D1)

@@ -45,3 +45,10 @@ test('backups cannot auto-export active merchant D1 or leak counts',()=>{
  assert.match(acceptance,/group: staging-d1-and-deploy/);
  assert.match(acceptance,/git ls-remote origin refs\/heads\/main/);
 });
+
+test('CI rehearses actual Wrangler local D1 export and SQL restore without remote credentials',()=>{
+ const c=read('ci.yml');
+ assert.match(c,/wrangler d1 export storefront-dev/);
+ assert.match(c,/--local --output/);
+ assert.match(c,/python3 tests\/d1-restore-drill\.py/);
+});
