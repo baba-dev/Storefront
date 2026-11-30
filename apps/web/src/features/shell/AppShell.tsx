@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
   BarChart3, Boxes, Check, ChevronDown, Command, LayoutDashboard, LogOut, Menu, Monitor, Moon, Package, PlugZap, ScanBarcode, Search,
-  Settings2, ShoppingBag, Store, Sun, Users, Wifi, WifiOff,
+  Settings2, ShoppingBag, Store, Sun, Truck, Users, Wifi, WifiOff,
 } from 'lucide-react';
 import { Banner, Button, ConfirmDialog, Dialog, Dropdown, IconButton, SearchInput, useAnnounce, useToast, type MenuEntry } from '@storefront/ui';
 import { useSession } from '../../state/session';
@@ -26,6 +26,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
   { title: 'Manage', items: [
     { key: 'products', to: '/products', label: 'Products', icon: Package },
     { key: 'inventory', to: '/inventory', label: 'Inventory', icon: Boxes },
+    { key: 'purchasing', to: '/purchasing', label: 'Purchasing', icon: Truck },
     { key: 'customers', to: '/customers', label: 'Customers', icon: Users },
     { key: 'reports', to: '/reports', label: 'Reports', icon: BarChart3 },
   ] },

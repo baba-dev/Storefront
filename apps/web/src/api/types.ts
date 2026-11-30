@@ -107,6 +107,12 @@ export type CashMovement = { id: Id; amountMinor: Money; reason: string };
 
 export type PlanSummary = { plan: 'free' | 'pro' | 'business'; limits: { stores: number; registers: number; products: number }; usage: { stores: number; registers: number; products: number }; providerConnected: boolean };
 
+export type Supplier = { id: Id; name: string; email?: string | null; phone?: string | null; createdAt?: string };
+export type PurchaseOrderStatus = 'ordered' | 'partial' | 'received' | 'cancelled';
+export type PurchaseOrderLine = { id: Id; variantId: Id; name?: string; quantity: number; receivedQuantity: number; unitCostMinor: Money };
+export type PurchaseOrderSummary = { id: Id; storeId: Id; supplierId: Id; supplierName: string; status: PurchaseOrderStatus; createdAt: string };
+export type PurchaseOrderDetail = { id: Id; storeId: Id; supplierId: Id; status: PurchaseOrderStatus; createdAt: string; items: PurchaseOrderLine[] };
+
 export type ListParams = { cursor?: string | null; search?: string; categoryId?: string; storeId?: string; from?: string; to?: string };
 
 export type RegisterBootstrap = { products: Product[] };
@@ -151,6 +157,15 @@ export interface Api {
   createTransfer(body: { fromStoreId: Id; toStoreId: Id; lines: { variantId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<Transfer>;
   receiveTransfer(id: Id): Promise<Transfer>;
   listTransfers(): Promise<Transfer[]>;
+  uploadProductImage(productId: Id, file: File): Promise<Product>;
+  removeProductImage(productId: Id): Promise<Product>;
+  listSuppliers(): Promise<Supplier[]>;
+  createSupplier(body: { name: string; email?: string | null; phone?: string | null }): Promise<Supplier>;
+  updateSupplier(id: Id, body: { name?: string; email?: string | null; phone?: string | null }): Promise<Supplier>;
+  listPurchaseOrders(): Promise<PurchaseOrderSummary[]>;
+  getPurchaseOrder(id: Id): Promise<PurchaseOrderDetail>;
+  createPurchaseOrder(body: { storeId: Id; supplierId: Id; items: { variantId: Id; quantity: number; unitCostMinor: Money }[] }): Promise<PurchaseOrderDetail>;
+  receivePurchaseOrder(id: Id, body: { items: { itemId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<void>;
   addCashMovement(sessionId: Id, body: { amountMinor: Money; reason: string }): Promise<CashMovement>;
   openSession(body: { registerId: Id; openingCashMinor: Money }): Promise<RegisterSession>;
   activeSession(registerId: Id): Promise<RegisterSession | null>;

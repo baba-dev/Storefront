@@ -198,3 +198,8 @@
 /* Higher-contrast secondary text on tinted surfaces (axe AA). */
 .pay-amount .muted, .pay-amount small, .change-due small { color: var(--ink-soft); }
 .sf-key-util { color: var(--ink-soft); }
+
+/* Product form photo */
+.photo-row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.photo-preview { width: 96px; height: 96px; flex: none; border-radius: 14px; overflow: hidden; }
+.photo-preview > span { width: 100%; height: 100%; }
