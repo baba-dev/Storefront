@@ -3,7 +3,9 @@ import type {
   Api, Category, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
   ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus,
 } from './types';
-import { checkoutRequestSchema, type AuthSession as ServerSession, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance } from '@storefront/contracts';
+import { checkoutRequestSchema, type AuthSession as ServerSession, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
+import { parseCatalogCsv, type CatalogRow } from './catalog-import';
+import type { Transfer } from './types';
 import { activeStore, activeRegister, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
 
 /** CSRF token lives in module memory only; never in localStorage/sessionStorage. */
@@ -53,6 +55,19 @@ const adoptMe = async (raw: Me | ServerSession): Promise<Me> => {
 };
 const unsupported = (feature: string): never => {
   throw new StorefrontApiError('UNSUPPORTED_FEATURE', feature + ' is not supported by the current commerce API.', 501);
+};
+
+
+type ArrayTransfer={id:string;fromStoreId:string;toStoreId:string;variantId:string;quantity:number;status:string;createdAt:number};
+const asTransfer=(r:ArrayTransfer):Transfer=>({id:r.id,fromStoreId:r.fromStoreId,toStoreId:r.toStoreId,
+  lines:[{variantId:r.variantId,quantity:r.quantity}],status:r.status==='received'?'received':'in_transit',
+  createdAt:iso(r.createdAt)});
+const importCache=new Map<string,{rows:CatalogRow[];storeId?:string}>();
+const reportQuery=(p:{storeId?:string;from?:string;to?:string})=>{
+  const parse=(day:string)=>{const ms=Date.parse(day+'T00:00:00Z');if(!Number.isFinite(ms))throw new Error('Invalid report date.');return Math.floor(ms/1000);};
+  const from=p.from?parse(p.from):undefined;
+  const to=p.to?parse(p.to)+86400:undefined;
+  return {storeId:p.storeId,from,to};
 };
 
 export const liveApi: Api = {
@@ -163,37 +178,140 @@ export const liveApi: Api = {
     const match=found.find(v=>v.barcode===code || v.sku===code);
     return match?normalizeVariant(match):null;
   },
-  previewImport: (csv) => one<ImportPreview>('/api/v1/catalog/imports', { method: 'POST', json: { csv, dryRun: true } }),
-  commitImport: (importId) => one<{ created: number }>('/api/v1/catalog/imports', { method: 'POST', json: { importId, commit: true } }),
-  listInventory: (storeId) => allPages<InventoryItem>('/api/v1/inventory', { storeId }),
-  listMovements: (storeId, variantId) => allPages<InventoryMovement>('/api/v1/inventory/movements', { storeId, variantId }),
-  adjustInventory: (body, idempotencyKey) => one<InventoryItem>('/api/v1/inventory/adjustments', { method: 'POST', json: body, idempotencyKey }),
-  createTransfer: (body, key) => one<Transfer>('/api/v1/inventory/transfers', { method: 'POST', json: body, idempotencyKey: key }),
-  receiveTransfer: (id) => one<Transfer>(`/api/v1/inventory/transfers/${id}/receive`, { method: 'POST' }),
-  openSession: (body) => one<RegisterSession>('/api/v1/register-sessions/open', { method: 'POST', json: body }),
+
+  previewImport: async (csv) => {
+    const org=await one<Organization>('/api/v1/organization');
+    const rows=parseCatalogCsv(csv,org.currency);
+    const stores=await many<Store>('/api/v1/stores');
+    const storeId=rows.some(r=>r.initialStock>0)&&stores.length===1?stores[0]!.id:undefined;
+    const result=await one<{valid:boolean;count:number;errors:Array<{index:number;code:string;message:string}>}>(
+      '/api/v1/catalog/imports',{method:'POST',json:{dryRun:true,storeId,rows}});
+    const importId=crypto.randomUUID();
+    if(result.valid)importCache.set(importId,{rows,storeId});
+    const issues=new Map(result.errors.map(e=>[e.index,e.message]));
+    return {importId,rows:rows.map((r,i)=>({row:i+2,name:r.name,sku:r.sku,
+      status:issues.has(i)?'error' as const:'valid' as const,messages:issues.has(i)?[issues.get(i)!]:[]})),
+      validCount:result.valid?rows.length:rows.length-issues.size,errorCount:issues.size};
+  },
+  commitImport: async (importId) => {
+    const saved=importCache.get(importId);
+    if(!saved) throw new StorefrontApiError('IMPORT_EXPIRED','Preview the CSV again before importing.',409);
+    const result=await one<{created:Array<{productId:string}>;valid:boolean}>(
+      '/api/v1/catalog/imports',{method:'POST',json:{dryRun:false,storeId:saved.storeId,rows:saved.rows}});
+    if(!result.valid)throw new StorefrontApiError('IMPORT_CONFLICT','Catalog changed since preview. Review the CSV and try again.',409);
+    importCache.delete(importId);
+    return {created:result.created.length};
+  },
+  listInventory: async (storeId) => (await allPages<ServerBalance>('/api/v1/inventory',{storeId})).map(normalizeInventory),
+  listMovements: async (storeId,variantId) => (await allPages<InventoryMovement>(
+    '/api/v1/inventory/movements',{storeId,variantId})).map(normalizeMovement),
+  adjustInventory: async (body,idempotencyKey) => {
+    const result=await one<{balance?:{quantity:number}}>('/api/v1/inventory/adjustments',
+      {method:'POST',json:body,idempotencyKey});
+    if(!result.balance)throw new StorefrontApiError('RELOAD_REQUIRED','Stock was adjusted. Refresh to confirm the new balance.',409);
+    return {variantId:body.variantId,storeId:body.storeId,onHand:result.balance.quantity};
+  },
+  createTransfer: async (body,key) => {
+    if(body.lines.length!==1)unsupported('Multi-line inventory transfers');
+    const line=body.lines[0]!;
+    const created=await one<{id:string}>('/api/v1/inventory/transfers',{
+      method:'POST',json:{fromStoreId:body.fromStoreId,toStoreId:body.toStoreId,
+        variantId:line.variantId,quantity:line.quantity},idempotencyKey:key});
+    const rows=await many<ArrayTransfer>('/api/v1/inventory/transfers');
+    const record=rows.find(t=>t.id===created.id);
+    if(!record)throw new StorefrontApiError('RELOAD_REQUIRED','Transfer created. Refresh transfers to view it.',409);
+    return asTransfer(record);
+  },
+  receiveTransfer: async (id) => {
+    await one('/api/v1/inventory/transfers/'+id+'/receive',{method:'POST'});
+    const rows=await many<ArrayTransfer>('/api/v1/inventory/transfers');
+    const record=rows.find(t=>t.id===id);
+    if(!record)throw new StorefrontApiError('RELOAD_REQUIRED','Transfer received. Refresh transfers to view it.',409);
+    return asTransfer(record);
+  },
+  openSession: async (body) => {
+    const opened=await one<RegisterSession>('/api/v1/register-sessions/open',{method:'POST',json:body});
+    const registers=await many<Register>('/api/v1/registers');
+    return normalizeSession({...opened,storeId:registers.find(r=>r.id===body.registerId)?.storeId??'',openedAt:opened.openedAt});
+  },
   activeSession: async (registerId) => {
-    try { return await one<RegisterSession | null>(`/api/v1/register-sessions/active${qs({ registerId })}`); }
-    catch (e) { if (e instanceof StorefrontApiError && e.status === 404) return null; throw e; }
+    try {
+      const found=await one<RegisterSession|null>('/api/v1/register-sessions/active'+qs({registerId}));
+      if(!found)return null;
+      const registers=await many<Register>('/api/v1/registers');
+      return normalizeSession({...found,storeId:registers.find(r=>r.id===registerId)?.storeId??''});
+    } catch(e) {
+      if(e instanceof StorefrontApiError&&e.status===404)return null;
+      throw e;
+    }
   },
-  closeSession: (id, body) => one<RegisterSession>(`/api/v1/register-sessions/${id}/close`, { method: 'POST', json: body }),
-  checkout: async (body: CheckoutBody) => {
-    // Validate shape client-side with the shared contract; the SERVER remains the only authority on prices/totals.
-    const { customerId, ...contractBody } = body;
-    checkoutRequestSchema.parse(contractBody);
-    return one<Receipt>('/api/v1/checkout', { method: 'POST', json: body, idempotencyKey: body.idempotencyKey });
+  closeSession: async (id,body) => {
+    const closed=await one<{id:string;closedAt:number;closingCashMinor:number}>(
+      '/api/v1/register-sessions/'+id+'/close',
+      {method:'POST',json:{closingCashMinor:body.countedCashMinor,notes:body.notes}});
+    const summary=await one<{session:{openingCashMinor:number};expectedCashMinor:number;cashDifferenceMinor:number|null;
+      payments:Array<{method:'cash'|'external_card'|'manual_upi';transactions:number;amountMinor:number}>}>(
+      '/api/v1/register-sessions/'+id+'/summary');
+    return {id,registerId:'',storeId:'',openedAt:'',
+      openingCashMinor:summary.session.openingCashMinor,closedAt:iso(closed.closedAt),
+      countedCashMinor:closed.closingCashMinor,expectedCashMinor:summary.expectedCashMinor,
+      varianceMinor:summary.cashDifferenceMinor??0,
+      summary:{orderCount:summary.payments.reduce((n,t)=>n+t.transactions,0),
+        totalMinor:summary.payments.reduce((n,t)=>n+t.amountMinor,0),
+        byTender:summary.payments.map(t=>({method:t.method,amountMinor:t.amountMinor}))}};
   },
-  listOrders: (p) => allPages<Order>('/api/v1/orders', { storeId: p.storeId, from: p.from, to: p.to }),
-  getOrder: (id) => one<Order>(`/api/v1/orders/${id}`),
-  getReceipt: (id) => one<Receipt>(`/api/v1/orders/${id}/receipt`),
-  returnOrder: (id, body: ReturnBody) => one<Order>(`/api/v1/orders/${id}/returns`, { method: 'POST', json: body, idempotencyKey: body.idempotencyKey }),
-  reportSummary: (p) => one<ReportSummary>(`/api/v1/reports/summary${qs(p)}`),
-  reportProducts: (p) => many<ProductReportRow>(`/api/v1/reports/products${qs(p)}`),
-  listCustomers: (search) => allPages<Customer>('/api/v1/customers', { search }),
-  getCustomer: (id) => one<Customer>(`/api/v1/customers/${id}`),
-  createCustomer: (body) => one<Customer>('/api/v1/customers', { method: 'POST', json: body }),
-  updateCustomer: (id, body) => one<Customer>(`/api/v1/customers/${id}`, { method: 'PATCH', json: body }),
-  wooStatus: () => one<WooStatus>('/api/v1/integrations/woocommerce/status'),
-  wooConnect: (body) => one<WooStatus>('/api/v1/integrations/woocommerce/connect', { method: 'POST', json: body }),
-  wooSync: async () => { await call('/api/v1/integrations/woocommerce/sync', { method: 'POST' }); },
-  wooEvents: () => many<WooEvent>('/api/v1/integrations/woocommerce/events'),
+  checkout: async (body:CheckoutBody) => {
+    // Customer attribution is not supported in the current Worker schema.
+    if(body.customerId)unsupported('Customer-attributed checkout');
+    checkoutRequestSchema.parse(body);
+    const result=await one<ServerReceipt>('/api/v1/checkout',{
+      method:'POST',json:body,idempotencyKey:body.idempotencyKey});
+    if(!result?.id||result.status!=='completed')throw new StorefrontApiError(
+      'UNCONFIRMED_CHECKOUT','Checkout was not confirmed by the commerce server.',503);
+    const detailed=await one<Receipt>('/api/v1/orders/'+result.id+'/receipt');
+    const receipt=normalizeReceipt(detailed);
+    const cash=receipt.order.payments.find(p=>p.method==='cash');
+    if(cash && result.paymentMethod==='cash')cash.changeMinor=result.changeMinor;
+    return receipt;
+  },
+  listOrders: async (p) => {
+    const all=(await allPages<Order>('/api/v1/orders',{storeId:p.storeId})).map(normalizeOrder);
+    const from=p.from?Date.parse(p.from+'T00:00:00Z'):0;
+    const to=p.to?Date.parse(p.to+'T00:00:00Z')+86400000:Infinity;
+    return all.filter(order=>{const at=Date.parse(order.createdAt);return at>=from&&at<to;});
+  },
+  getOrder: async (id) => normalizeOrder(await one<Order>('/api/v1/orders/'+id)),
+  getReceipt: async (id) => normalizeReceipt(await one<Receipt>('/api/v1/orders/'+id+'/receipt')),
+  returnOrder: async (id,body:ReturnBody) => {
+    await one('/api/v1/orders/'+id+'/returns',{method:'POST',json:{
+      reason:body.reason,method:body.refundTender,
+      items:body.lines.map(line=>({orderItemId:line.orderLineId,quantity:line.quantity,restock:body.restock})),
+    }});
+    return normalizeOrder(await one<Order>('/api/v1/orders/'+id));
+  },
+  reportSummary: async (p) => {
+    const [raw,org]=await Promise.all([
+      one<ReportSummary>('/api/v1/reports/summary'+qs(reportQuery(p))),
+      one<Organization>('/api/v1/organization'),
+    ]);
+    return normalizeSummary(raw,org.currency);
+  },
+  reportProducts: async (p) => (await many<ProductReportRow>(
+    '/api/v1/reports/products'+qs(reportQuery(p)))).map(normalizeProductReport),
+  listCustomers: async (search) => (await allPages<Customer>(
+    '/api/v1/customers',{search})).map(normalizeCustomer),
+  getCustomer: async (id) => normalizeCustomer(await one<Customer>('/api/v1/customers/'+id)),
+  createCustomer: async (body) => normalizeCustomer(await one<Customer>(
+    '/api/v1/customers',{method:'POST',json:body})),
+  updateCustomer: async (id,body) => normalizeCustomer(await one<Customer>(
+    '/api/v1/customers/'+id,{method:'PATCH',json:body})),
+  wooStatus: async () => {
+    try{return normalizeWoo(await one<WooStatus>('/api/v1/integrations/woocommerce/status'));}
+    catch(e){if(e instanceof StorefrontApiError&&e.status===404)return {connected:false};throw e;}
+  },
+  wooConnect: async (body) => normalizeWoo(await one<WooStatus>(
+    '/api/v1/integrations/woocommerce/connect',
+    {method:'POST',json:{url:body.siteUrl,consumerKey:body.consumerKey,consumerSecret:body.consumerSecret}})),
+  wooSync: async () => {await call('/api/v1/integrations/woocommerce/sync',{method:'POST',json:{page:1}});},
+  wooEvents: async () => (await many<WooEvent>('/api/v1/integrations/woocommerce/events')).map(normalizeWooEvent),
 };
