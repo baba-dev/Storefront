@@ -53,7 +53,7 @@ sales.get('/register-sessions/active',async c=>{
 });
 sales.get('/register-sessions/:id/summary',async c=>{
  const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
- const session=await c.env.DB.prepare('SELECT id,opening_cash_minor AS openingCashMinor,closed_at AS closedAt,closing_cash_minor AS closingCashMinor,expected_cash_at_close_minor AS expectedCashAtCloseMinor,cash_variance_at_close_minor AS cashVarianceAtCloseMinor FROM register_sessions WHERE id=? AND organization_id=?').bind(sessionId,p.organizationId).first();
+ const session=await c.env.DB.prepare('SELECT id,opening_cash_minor AS openingCashMinor,closed_at AS closedAt,closing_cash_minor AS closingCashMinor,expected_cash_at_close_minor AS expectedCashAtCloseMinor,cash_variance_at_close_minor AS cashVarianceAtCloseMinor,closed_by AS closedBy FROM register_sessions WHERE id=? AND organization_id=?').bind(sessionId,p.organizationId).first();
  if(!session)fail('NOT_FOUND','Register session not found.',404);
  const byMethod=await c.env.DB.prepare(`SELECT pay.method,COUNT(*) AS transactions,COALESCE(SUM(pay.amount_minor),0) AS amountMinor
  FROM order_payments pay JOIN orders o ON o.id=pay.order_id
@@ -69,6 +69,9 @@ sales.get('/register-sessions/:id/summary',async c=>{
    movementCount:number;amountMinor:number;cashInMinor:number;cashOutMinor:number
   }>();
  const refunds=await c.env.DB.prepare(`SELECT COALESCE(SUM(rf.amount_minor),0) AS amountMinor FROM refunds rf JOIN orders o ON o.id=rf.order_id WHERE rf.organization_id=? AND (rf.cash_session_id=? OR (rf.cash_session_id IS NULL AND o.register_session_id=?)) AND rf.method='cash'`).bind(p.organizationId,sessionId,sessionId).first<{amountMinor:number}>();
+ const audit=await c.env.DB.prepare(`SELECT COUNT(*) AS closeAuditCount
+  FROM audit_log WHERE organization_id=? AND action='register.closed' AND target_id=?`)
+  .bind(p.organizationId,sessionId).first<{closeAuditCount:number}>();
  const expected=Number(session.openingCashMinor)+Number(cash?.amountMinor??0)+Number(movements?.amountMinor??0)-Number(refunds?.amountMinor??0);
  const snapped=session.closedAt!==null && session.expectedCashAtCloseMinor!==null;
  return c.json(asData({session,payments:byMethod.results,
@@ -77,6 +80,7 @@ sales.get('/register-sessions/:id/summary',async c=>{
   cashOutMinor:Number(movements?.cashOutMinor??0),
   cashRefundMinor:Number(refunds?.amountMinor??0),
   cashMovementCount:Number(movements?.movementCount??0),
+  closeAuditCount:Number(audit?.closeAuditCount??0),
   expectedCashMinor:snapped?Number(session.expectedCashAtCloseMinor):expected,
   cashDifferenceMinor:snapped?Number(session.cashVarianceAtCloseMinor):
    session.closingCashMinor===null?null:Number(session.closingCashMinor)-expected}));
@@ -108,6 +112,7 @@ sales.get('/register-sessions/:id/cash-movements',async c=>{
    cm.created_at AS createdAt,req.request_key AS idempotencyKey
   FROM cash_movements cm
    LEFT JOIN cash_movement_request_keys req ON req.movement_id=cm.id
+    AND req.organization_id=cm.organization_id AND req.register_session_id=cm.register_session_id
   WHERE cm.organization_id=? AND cm.register_session_id=?${range}
   ORDER BY cm.created_at DESC,cm.id DESC LIMIT ?
  `).bind(...params).all<{
