@@ -1,5 +1,5 @@
 import {expect,request as newRequest,test} from '@playwright/test';
-import {get,openRegister,post,registerMerchant} from './support';
+import {checkoutPayload,createStockedVariant,get,openRegister,post,registerMerchant} from './support';
 
 type Receipt={data:{id:string;amountMinor:number;reason:string}};
 type Summary={data:{expectedCashMinor:number;cashDifferenceMinor:number;session:{closedAt:number|null}}};
@@ -92,6 +92,79 @@ test.describe('PR-H register cash integrity — real Worker + D1',()=>{
   const retry=await post<{data:{id:string;closedAt:number;closingCashMinor:number}}>(
    request,'/register-sessions/'+shift+'/close',closing,m,200,closeKey);
   expect(retry.data.closingCashMinor).toBe(10000);
+ });
+
+
+ test('cash refund must not overdraw the same drawer after a bank drop',async({request})=>{
+  const m=await registerMerchant(request,'Refund Liquidity');
+  const v=await createStockedVariant(request,m,1),shift=await openRegister(request,m,0);
+  const saleBody=checkoutPayload(shift,v),sold=await post<{data:{id:string}}>(
+   request,'/checkout',saleBody,m,201,saleBody.idempotencyKey);
+  const saleDetails=await get<{data:{items:Array<{id:string}>}}>(request,'/orders/'+sold.data.id);
+  const lineId=saleDetails.data.items[0]!.id;
+  const bankDrop=keyBody(-1000,'Deposit proceeds at bank');
+  await post(request,path(shift),bankDrop,m,201,bankDrop.idempotencyKey);
+  const attemptKey=crypto.randomUUID(),cashRefund={
+   idempotencyKey:attemptKey,registerSessionId:shift,method:'cash',
+   reason:'Customer returned the product',
+   items:[{orderItemId:lineId,quantity:1,restock:true}]
+  };
+  const blocked=await post<{error:{code:string}}>(request,
+   '/orders/'+sold.data.id+'/returns',cashRefund,m,409,attemptKey);
+  expect(blocked.error.code).toBe('INSUFFICIENT_DRAWER_CASH');
+  const unmodified=await get<{data:{status:string;items:Array<{returnedQuantity:number}>}}>(
+   request,'/orders/'+sold.data.id);
+  expect(unmodified.data.status).toBe('completed');
+  expect(unmodified.data.items[0]!.returnedQuantity).toBe(0);
+  const before=await get<Summary>(request,'/register-sessions/'+shift+'/summary');
+  expect(before.data.expectedCashMinor).toBe(1500);
+  const cashIn=keyBody(1000,'Refund cash float supplied');
+  await post(request,path(shift),cashIn,m,201,cashIn.idempotencyKey);
+  await post(request,'/orders/'+sold.data.id+'/returns',cashRefund,m,201,attemptKey);
+  const after=await get<Summary>(request,'/register-sessions/'+shift+'/summary');
+  expect(after.data.expectedCashMinor).toBe(0);
+ });
+
+ test('parallel cash refund and bank deposit cannot together overdraw the drawer',async({request})=>{
+  const m=await registerMerchant(request,'Refund Cash Race');
+  const v=await createStockedVariant(request,m,1),shift=await openRegister(request,m,1000);
+  const body=checkoutPayload(shift,v),sold=await post<{data:{id:string}}>(
+   request,'/checkout',body,m,201,body.idempotencyKey);
+  const detail=await get<{data:{items:Array<{id:string}>}}>(request,'/orders/'+sold.data.id);
+  const refundKey=crypto.randomUUID(),refund={
+   idempotencyKey:refundKey,registerSessionId:shift,method:'cash',
+   reason:'Customer refund against drawer',
+   items:[{orderItemId:detail.data.items[0]!.id,quantity:1,restock:true}]
+  };
+  const drop=keyBody(-2000,'Simultaneous bank deposit');
+  const [a,b]=await Promise.all([
+   request.post('/api/v1/orders/'+sold.data.id+'/returns',{
+    data:refund,headers:{'x-csrf-token':m.csrfToken,'idempotency-key':refundKey}
+   }),
+   request.post('/api/v1'+path(shift),{
+    data:drop,headers:{'x-csrf-token':m.csrfToken,'idempotency-key':drop.idempotencyKey}
+   })
+  ]);
+  expect([a.status(),b.status()].sort()).toEqual([201,409]);
+  const rejected=a.status()===409?a:b;
+  expect((await rejected.json()).error.code).toBe('INSUFFICIENT_DRAWER_CASH');
+  const summary=await get<Summary>(request,'/register-sessions/'+shift+'/summary');
+  expect([1000,1500]).toContain(summary.data.expectedCashMinor);
+ });
+
+ test('parallel requests with the same cash key create just one ledger movement',async({request})=>{
+  const m=await registerMerchant(request,'Parallel Duplicate Cash'),shift=await openRegister(request,m,100);
+  const body=keyBody(500,'Manager authorized float');
+  const send=()=>request.post('/api/v1'+path(shift),{
+   data:body,headers:{'x-csrf-token':m.csrfToken,'idempotency-key':body.idempotencyKey}
+  });
+  const [a,b]=await Promise.all([send(),send()]);
+  expect([a.status(),b.status()].sort()).toEqual([200,201]);
+  const receipts=await Promise.all([a.json(),b.json()]);
+  expect(receipts[0].data.id).toBe(receipts[1].data.id);
+  const sum=await get<Summary>(request,'/register-sessions/'+shift+'/summary');
+  expect(sum.data.expectedCashMinor).toBe(600);
+  expect(sum.data.cashMovementCount).toBe(1);
  });
 
  test('cash key and register scope are tenant-isolated',async({request})=>{
