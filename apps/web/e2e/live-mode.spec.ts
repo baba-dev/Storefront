@@ -89,6 +89,25 @@ test.describe('live mode against the real client (API mocked at the network edge
     expect(dump).not.toContain('storefront-demo-db');
   });
 
+  test('live merchants cannot accept provisional cash while disconnected by default', async ({ page, context }) => {
+    const api = createMockApi({ hasOrg: true }); await api.install(page);
+    await page.goto('/signin');
+    await page.getByLabel('Email').fill('owner@example.test');
+    await page.getByLabel('Password').fill('correct horse battery');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.goto('/pos');
+    await page.getByLabel('Register').selectOption({ index: 1 });
+    await page.getByRole('button', { name: 'Open shift' }).click();
+    await page.getByRole('button', { name: /Mock mug/ }).click();
+    await context.setOffline(true);
+    await page.getByTestId('pay').click();
+    await expect(page.getByText(/Offline checkout is disabled for this merchant/)).toBeVisible();
+    await expect(page.getByTestId('charge')).toBeDisabled();
+    await expect(page.getByRole('checkbox', { name: /I have received this cash/ })).toHaveCount(0);
+    expect(api.state.orders).toHaveLength(0);
+    await context.setOffline(false);
+  });
+
   test('a lost checkout response is recovered with the SAME Idempotency-Key — no duplicate order', async ({ page }) => {
     const api = createMockApi({ hasOrg: true }); await api.install(page);
     await page.goto('/signin');
@@ -110,6 +129,36 @@ test.describe('live mode against the real client (API mocked at the network edge
     expect(new Set(keys).size).toBe(1);
     expect(api.state.orders).toHaveLength(1);
     expect(api.state.stock.get('00000000-0000-4000-8000-000000000600')).toBe(19);
+  });
+
+  test('a committed checkout with a failed receipt GET stays unconfirmed, then recovers by original key', async ({ page }) => {
+    const api = createMockApi({ hasOrg: true }); await api.install(page);
+    await page.goto('/signin');
+    await page.getByLabel('Email').fill('owner@example.test');
+    await page.getByLabel('Password').fill('correct horse battery');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.goto('/pos');
+    await page.getByLabel('Register').selectOption({ index: 1 });
+    await page.getByRole('button', { name: 'Open shift' }).click();
+    await page.getByRole('button', { name: /Mock mug/ }).click();
+    let failReceiptOnce = true;
+    await page.route('**/api/v1/orders/*/receipt', async (route) => {
+      if (failReceiptOnce) {
+        failReceiptOnce = false;
+        await route.fulfill({ status: 503, contentType: 'application/json',
+          body: JSON.stringify({error:{code:'RECEIPT_TEMPORARILY_UNAVAILABLE',message:'Receipt not ready'}}) });
+      } else await route.fallback();
+    });
+    await page.getByTestId('pay').click();
+    await page.getByTestId('charge').click();
+    await expect(page.getByRole('heading', { name: 'Payment not confirmed' })).toBeVisible();
+    expect(api.state.orders).toHaveLength(1); // the server DID record the sale
+    await page.getByRole('button', { name: 'Retry safely' }).click();
+    await expect(page.getByRole('heading', { name: 'Payment recorded' })).toBeVisible();
+    const keys = api.state.requests.filter((r) => r.path === '/checkout').map((r) => r.headers['idempotency-key']);
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(1);
+    expect(api.state.orders).toHaveLength(1);
   });
 
   test('session expiry mid-use returns to sign-in without losing the cart', async ({ page }) => {
@@ -143,8 +192,13 @@ test.describe('live mode against the real client (API mocked at the network edge
     // sign-out is blocked while a sale is unconfirmed
     await page.getByRole('button', { name: 'Account menu' }).click();
     await page.getByRole('menuitem', { name: 'Sign out' }).click();
-    await expect(page.getByRole('dialog', { name: 'Unsynced sales on this device' })).toBeVisible();
-    await page.getByRole('button', { name: 'Discard and sign out' }).click();
+    await expect(page.getByRole('dialog', { name: 'Recover payments before signing out' })).toBeVisible();
+    await page.getByRole('button', { name: 'Return to point of sale' }).click();
+    await expect(page).toHaveURL(/\/pos/);
+    // Session expiration may force a new user to sign in, but cannot erase the
+    // original account's unresolved payment journal on this shared device.
+    a.state.loggedIn = false;
+    await page.reload();
     await expect(page).toHaveURL(/\/signin/);
     // a different user on the same device
     const b = createMockApi({ hasOrg: true, user: { id: '00000000-0000-4000-8000-000000000999', email: 'second@example.test', password: 'another long passphrase', name: 'Sam Second' } });
@@ -158,6 +212,7 @@ test.describe('live mode against the real client (API mocked at the network edge
     await expect(page.getByTestId('cart-line')).toHaveCount(0);
     await expect(page.getByText(/not confirmed by the server/)).toHaveCount(0);
     const rows = await page.evaluate(async () => new Promise<number>((res) => { const r = indexedDB.open('storefront-offline'); r.onsuccess = () => { const db = r.result; const t = db.transaction(['drafts', 'pendingSales']); let n = 0; for (const name of ['drafts', 'pendingSales']) { t.objectStore(name).getAll().onsuccess = (e) => { n += ((e.target as IDBRequest).result as { accountId: string }[]).filter((x) => x.accountId === '00000000-0000-4000-8000-000000000900').length; }; } t.oncomplete = () => res(n); }; }));
-    expect(rows).toBe(0);
+    // Retained for the ORIGINAL owner, never displayed to the second user.
+    expect(rows).toBeGreaterThan(0);
   });
 });

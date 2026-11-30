@@ -40,6 +40,19 @@ test.describe('installable PWA + offline shell', () => {
     await expect(page.getByRole('searchbox', { name: /Search products/ })).toBeVisible();
     await page.getByRole('button', { name: /Notebook/ }).click();
     await expect(page.getByTestId('cart-line')).toHaveCount(1);
+    // Confirm the async IndexedDB save has COMMITTED before simulating a
+    // hard offline browser restart; DOM rendering is not a storage barrier.
+    await expect.poll(()=>page.evaluate(()=>new Promise<boolean>(resolve=>{
+      const open=indexedDB.open('storefront-offline');
+      open.onsuccess=()=>{
+        const tx=open.result.transaction('drafts','readonly');
+        const get=tx.objectStore('drafts').getAll();
+        get.onsuccess=()=>resolve((get.result as Array<{kind?:string;dataJson?:string}>)
+          .some(row=>row.kind==='current'&&String(row.dataJson).includes('Notebook')));
+        get.onerror=()=>resolve(false);
+      };
+      open.onerror=()=>resolve(false);
+    })),{timeout:8000}).toBe(true);
     await context.setOffline(true);
     await page.reload();
     // Demo API is offline-aware; session/catalog fall back to what was cached on this device.

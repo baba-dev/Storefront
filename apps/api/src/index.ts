@@ -8,6 +8,7 @@ import { woo, webhook } from './woocommerce';
 import billing from './billing';
 import media from './media';
 import purchasing from './purchasing';
+import offlineRecovery from './offline-recovery';
 import {sweepWoo} from './woo-runner';
 
 const app = new Hono<AppEnv>();
@@ -39,6 +40,7 @@ commerce.route('/',woo);
 commerce.route('/',billing);
 commerce.route('/',media);
 commerce.route('/',purchasing);
+commerce.route('/',offlineRecovery);
 app.route('/api/v1',commerce);
 
 app.onError((error,c)=>{

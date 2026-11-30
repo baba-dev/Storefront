@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [merchant, contracts, recovery, integrity, roles, transfers, auth, money, woo]
+        suite: [merchant, contracts, recovery, integrity, roles, transfers, auth, money, woo, offline]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -27,7 +27,11 @@ jobs:
         with:
           node-version: '24'
       - run: pnpm install --no-frozen-lockfile
-      - run: pnpm build
+      # The isolated offline suite deliberately opts in; normal builds stay off.
+      - name: 'Build (offline suite: test-only provisional cash)'
+        run: pnpm build
+        env:
+          VITE_PROVISIONAL_QUEUE: ${{ matrix.suite == 'offline' && 'true' || 'false' }}
       - run: pnpm db:local
       - name: Disposable Woo provider fixture schema
         run: pnpm --filter @storefront/api exec wrangler d1 execute storefront-dev --local --file ../../tests/fixtures/woo.sql

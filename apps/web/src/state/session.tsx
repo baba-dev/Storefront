@@ -86,7 +86,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { void boot(); }, [boot]);
   // Verify an offline-restored identity as soon as the server is reachable again (a 401 then signs the user out).
-  const reachable = useConnectivity((s) => s.browserOnline);
+  // navigator.onLine can be true during an API outage. Wait for the health probe
+  // rather than re-running authentication in a tight loop while offline.
+  const reachable = useConnectivity((s) => s.browserOnline && s.serviceReachable);
   useEffect(() => { if (offlineSession && reachable) void boot(); }, [offlineSession, reachable, boot]);
 
   // A 401 from any authenticated request ends the session UI-side without touching local unsynced sales.
@@ -123,7 +125,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     signOut: async (opts) => {
       const acct = accountId;
       const unsynced = (await listPendingSales(acct)).length;
-      if (unsynced > 0 && !opts?.discardUnsynced) return { blocked: unsynced };
+      // Real money obligations must never be erased by a logout option.
+      // Demo fixtures can still be explicitly discarded.
+      if (unsynced > 0 && (apiRef.current.mode === 'live' || !opts?.discardUnsynced))
+        return { blocked: unsynced };
       try { await apiRef.current.logout(); } catch { /* server session may already be gone; local cleanup still proceeds */ }
       await purgeOfflineAccount(acct);
       try { localStorage.removeItem(wsKey(acct)); sessionStorage.removeItem(DEMO_FLAG_KEY); sessionStorage.removeItem('storefront-demo-db-v1'); } catch { /* ignore */ }
