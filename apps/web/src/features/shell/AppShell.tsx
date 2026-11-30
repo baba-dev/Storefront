@@ -195,7 +195,7 @@ export function AppShell() {
               <Dropdown triggerClassName="sf-icon-btn" trigger={<><span className="avatar" aria-hidden="true">{initials || '?'}</span><span className="sf-sr-only">Account menu</span></>} entries={userEntries} />
             </div>
           </header>
-          {offlineSession ? <div style={{ padding: '12px 24px 0' }}><Banner tone="warn" title="Offline — using your last signed-in session.">Your sign-in will be verified when the connection returns. Cash sales are kept on this device as provisional until the server accepts them.</Banner></div> : null}
+          {offlineSession ? <div style={{ padding: '12px 24px 0' }}><Banner tone="warn" title="Offline — using your last signed-in session.">Your sign-in will be verified when the connection returns. Checkout requires reconnection unless this merchant's offline-cash pilot is explicitly enabled. Any saved payment attempts stay unconfirmed until the server verifies them.</Banner></div> : null}
           {me && !me.user.emailVerified && mode === 'live' ? <div style={{ padding: '12px 24px 0' }}><VerifyBanner email={me.user.email} /></div> : null}
           <main id="main" ref={mainRef} tabIndex={-1} style={{ outline: 'none' }}>
             <Outlet />
