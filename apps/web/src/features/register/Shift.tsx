@@ -5,7 +5,7 @@ import { newId } from '../../lib/format';
 import { Banknote } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Banner, Button, Dialog, EmptyState, Field, Input, NumericKeypad, Select, StatusBadge } from '@storefront/ui';
-import type { Register, RegisterSession } from '../../api';
+import type { CashMovement, Register, RegisterSession } from '../../api';
 import { useSession } from '../../state/session';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { digitsToMinor, minorDigits, parseMajor } from '../../lib/money';
@@ -84,6 +84,32 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [report, setReport] = useState<RegisterSession | null>(null);
+  const [movementLedger,setMovementLedger]=useState<CashMovement[]>([]);
+  const [ledgerCursor,setLedgerCursor]=useState<string|null>(null);
+  const [ledgerLoading,setLedgerLoading]=useState(false);
+  const [ledgerError,setLedgerError]=useState(false);
+  useEffect(()=>{
+    if(!report)return;
+    let disposed=false;setLedgerLoading(true);setLedgerError(false);
+    void api.listCashMovements(session.id).then(page=>{
+      if(disposed)return;
+      setMovementLedger(page.data);setLedgerCursor(page.page.cursor);
+    }).catch(()=>{
+      if(!disposed)setLedgerError(true);
+    }).finally(()=>{
+      if(!disposed)setLedgerLoading(false);
+    });
+    return ()=>{disposed=true};
+  },[api,report,session.id]);
+  const loadMoreMovements=async()=>{
+    if(!ledgerCursor||ledgerLoading)return;
+    setLedgerLoading(true);setLedgerError(false);
+    try{
+      const page=await api.listCashMovements(session.id,ledgerCursor);
+      setMovementLedger(current=>[...current,...page.data]);setLedgerCursor(page.page.cursor);
+    }catch{setLedgerError(true);}
+    finally{setLedgerLoading(false);}
+  };
   const [pendingClose, setPendingClose] = useState<PendingDrawerClose|null>(()=>readDrawerPending<PendingDrawerClose>('close',scope));
   const [unknownClose, setUnknownClose] = useState(()=>Boolean(readDrawerPending<PendingDrawerClose>('close',scope)));
   const [unresolvedCash,setUnresolvedCash]=useState(()=>Boolean(readDrawerPending<PendingDrawerMovement>('movement',scope)));
@@ -149,6 +175,21 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
               <li><span>Drawer movements</span><strong>{report.summary.cashMovementCount??0}</strong></li>
             </> : null}
           </ul>
+          <div className="stack" data-testid="cash-movement-ledger">
+            <h3>Cash movement history</h3>
+            <p className="muted">Server-recorded drawer adjustments, newest first. Use these references when investigating discrepancies.</p>
+            {ledgerError ? <Banner tone="warn" title="Cash movements unavailable">The shift has closed successfully, but the movement history could not be loaded. Reopen the report when connected. Do not record replacement adjustments.</Banner> : null}
+            {movementLedger.length>0 ? <ul className="list">
+              {movementLedger.map(m=><li key={m.id}>
+                <span>{m.reason}
+                  <small className="muted"> · {m.id.slice(0,8)}{m.createdAt?' · '+formatDateTime(new Date(m.createdAt*1000).toISOString(),locale):''}</small>
+                </span>
+                <strong className="mono">{m.amountMinor>=0?'+':'−'}{fmt(Math.abs(m.amountMinor))}</strong>
+              </li>)}
+            </ul> : !ledgerLoading && !ledgerError ? <p className="muted">No separate drawer adjustments were recorded.</p> : null}
+            {ledgerLoading ? <p className="muted">Loading cash movement history…</p> : null}
+            {ledgerCursor ? <Button variant="secondary" disabled={ledgerLoading} onClick={loadMoreMovements}>Load older cash movements</Button> : null}
+          </div>
           <Button variant="secondary" onClick={() => window.print()}>Print shift report</Button>
         </div>
       ) : (
