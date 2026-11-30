@@ -1,0 +1,158 @@
+name: Staging D1 migration (manual, backup and restore gated)
+on:
+  workflow_dispatch:
+    inputs:
+      expected_main_sha:
+        description: Full current main commit SHA; no stale workflow runs
+        required: true
+        type: string
+      change_ticket:
+        description: Approved change/incident reference for audit trail
+        required: true
+        type: string
+      confirm:
+        description: Type APPLY_STAGING_D1_AFTER_BACKUP to authorize remote schema mutation
+        required: true
+        type: string
+      traffic_quiescence:
+        description: Type STAGING_TRAFFIC_PAUSED only after enforcing Cloudflare staging maintenance/Access
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: staging-d1-and-deploy
+  cancel-in-progress: false
+jobs:
+  stage-migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: staging-db-change
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      STAGING_BACKUP_BUCKET: ${{ vars.STAGING_D1_BACKUP_R2_BUCKET }}
+      CHANGE_ENABLED: ${{ vars.D1_CHANGE_CONTROL_ENABLED }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Explicit human approval, exact SHA and environment gates
+        env:
+          EXPECTED: ${{ inputs.expected_main_sha }}
+          CONFIRM: ${{ inputs.confirm }}
+          QUIESCENT: ${{ inputs.traffic_quiescence }}
+          TICKET: ${{ inputs.change_ticket }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$EXPECTED" = "$GITHUB_SHA"
+          CURRENT_MAIN="$(git ls-remote origin refs/heads/main | cut -f1)"
+          test "$CURRENT_MAIN" = "$GITHUB_SHA"
+          test "$CONFIRM" = 'APPLY_STAGING_D1_AFTER_BACKUP'
+          test "$QUIESCENT" = 'STAGING_TRAFFIC_PAUSED'
+          test "$CHANGE_ENABLED" = 'enabled'
+          [[ "$TICKET" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$ ]]
+          [[ "$STAGING_BACKUP_BUCKET" =~ ^[a-z0-9][a-z0-9-]{2,62}$ ]]
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test -n "$CLOUDFLARE_API_TOKEN"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.29.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pnpm install --no-frozen-lockfile
+      - name: Record applied migrations and exact pending file hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command 'SELECT name FROM d1_migrations ORDER BY id' > "$RUNNER_TEMP/remote-history.json"
+          node tests/d1-ops.mjs check "$RUNNER_TEMP/remote-history.json" \
+            --allow-pending --out "$RUNNER_TEMP/migration-plan.json"
+      - name: Refuse migration while a register shift is open
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command 'SELECT COUNT(*) AS openSessions FROM register_sessions WHERE closed_at IS NULL' > "$RUNNER_TEMP/active-registers.json"
+          node tests/staging-quiescence.mjs "$RUNNER_TEMP/active-registers.json"
+      - name: Export remote staging D1 and rehearse restoring all data
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 export storefront-staging \
+            --remote --config wrangler.staging.jsonc --output "$RUNNER_TEMP/staging-before.sql"
+          python3 tests/d1-restore-drill.py --sql "$RUNNER_TEMP/staging-before.sql" \
+            --plan "$RUNNER_TEMP/migration-plan.json" --evidence "$RUNNER_TEMP/restore-evidence.json"
+      - name: Persist backup to private remote R2 and verify downloaded bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY="staging-d1/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA}.sql"
+          OBJECT="${STAGING_BACKUP_BUCKET}/${KEY}"
+          pnpm --filter @storefront/api exec wrangler r2 object put "$OBJECT" \
+            --remote --file "$RUNNER_TEMP/staging-before.sql" --content-type application/sql
+          pnpm --filter @storefront/api exec wrangler r2 object get "$OBJECT" \
+            --remote --file "$RUNNER_TEMP/staging-readback.sql"
+          cmp "$RUNNER_TEMP/staging-before.sql" "$RUNNER_TEMP/staging-readback.sql"
+          echo "Verified private R2 backup object: $OBJECT" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum "$RUNNER_TEMP/staging-before.sql" | cut -d' ' -f1 >> "$GITHUB_STEP_SUMMARY"
+      - name: Capture pre-change D1 Time Travel bookmark (independent recovery path)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 time-travel info storefront-staging \
+            > "$RUNNER_TEMP/d1-prechange-bookmark.txt"
+          BOOKMARK="$(grep -Eo '[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}' \
+            "$RUNNER_TEMP/d1-prechange-bookmark.txt" | head -n 1)"
+          test -n "$BOOKMARK"
+          echo "Pre-change D1 Time Travel bookmark: \`$BOOKMARK\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Final fresh-main and quiescence recheck immediately before the remote write
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          CURRENT_MAIN="$(git ls-remote origin refs/heads/main | cut -f1)"
+          test "$CURRENT_MAIN" = "$GITHUB_SHA"
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command 'SELECT COUNT(*) AS openSessions FROM register_sessions WHERE closed_at IS NULL' > "$RUNNER_TEMP/active-registers-final.json"
+          node tests/staging-quiescence.mjs "$RUNNER_TEMP/active-registers-final.json"
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command 'SELECT name FROM d1_migrations ORDER BY id' > "$RUNNER_TEMP/history-final.json"
+          node tests/d1-ops.mjs check "$RUNNER_TEMP/history-final.json" --allow-pending
+      - name: Apply reviewed migrations to remote staging D1
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Last-second safety recheck belongs to the SAME step as the write.
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          pnpm --filter @storefront/api exec wrangler d1 migrations apply storefront-staging \
+            --remote --config wrangler.staging.jsonc
+      - name: Verify final D1 schema migration inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command 'SELECT name FROM d1_migrations ORDER BY id' > "$RUNNER_TEMP/post-migration.json"
+          node tests/d1-ops.mjs check "$RUNNER_TEMP/post-migration.json"
+          echo 'D1 migration completed; rerun Deploy staging (pos.bababuilds.com) from main.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload NON-SENSITIVE restore evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-d1-restore-evidence
+          path: ${{ runner.temp }}/restore-evidence.json
+          retention-days: 14
+          if-no-files-found: ignore

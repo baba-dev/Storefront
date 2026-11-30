@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
         with:
           version: 11.29.0
@@ -27,6 +29,30 @@ jobs:
         run: node --test tests/woo-egress.test.mjs
       - name: Full API authorization inventory
         run: node tests/verify-route-policy.mjs
+      - name: Validate deployment workflows (actionlint v1.7.12, pinned SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --proto '=https' --tlsv1.2 \
+            'https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz' \
+            -o "$RUNNER_TEMP/actionlint.tgz"
+          printf '%s  %s\n' \
+            '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8' \
+            "$RUNNER_TEMP/actionlint.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= \
+            .github/workflows/deploy-staging.yml \
+            .github/workflows/deploy-d1-backup.yml \
+            .github/workflows/staging-d1-migrate.yml \
+            .github/workflows/staging-acceptance.yml \
+            .github/workflows/staging-ops-monitor.yml
+      - name: Staging operation gates, fault injection and workflow safety
+        run: |
+          node --test tests/d1-ops.test.mjs tests/staging-health.test.mjs tests/ops-metrics.test.mjs tests/staging-workflows.test.mjs tests/migration-immutability.test.mjs tests/staging-quiescence.test.mjs
+          python3 -m unittest discover -s tests -p 'test_d1_restore_drill.py'
+      - name: Reject rewrites or deletions of previously merged migrations
+        if: github.event_name == 'pull_request'
+        run: node tests/migration-immutability.mjs "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}"
       - name: Typecheck
         run: pnpm typecheck
       - name: Unit tests
@@ -35,6 +61,14 @@ jobs:
         run: pnpm build
       - name: Apply local D1 migrations
         run: pnpm db:local
+      - name: Export and restore actual Wrangler LOCAL D1 database (no remote access)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 export storefront-dev \
+            --local --output "$RUNNER_TEMP/storefront-local-d1.sql"
+          python3 tests/d1-restore-drill.py --sql "$RUNNER_TEMP/storefront-local-d1.sql"
       - name: Populated WooCommerce 1.x migration rehearsal
         run: node tests/woo-migration-smoke.mjs
       - name: Runtime commerce API smoke + Workers Free CPU budget (local Wrangler + D1)

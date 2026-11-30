@@ -1,0 +1,62 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=p=>readFileSync('.github/workflows/'+p,'utf8');
+test('ordinary staging code deploy cannot run remote migrations or alternate branches',()=>{
+ const d=read('deploy-staging.yml');
+ assert.match(d,/branches:\s*\[main\]/);
+ assert.doesNotMatch(d,/wrangler d1 migrations apply/);
+ assert.match(d,/d1-ops\.mjs check/);
+ assert.match(d,/refs\/heads\/main/);
+});
+test('schema mutations are separate, manually approved, backed up and verified',()=>{
+ const m=read('staging-d1-migrate.yml');
+ assert.match(m,/workflow_dispatch:/);
+ assert.doesNotMatch(m,/on:\s*\n\s*push:/);
+ for(const phrase of ['staging-db-change','APPLY_STAGING_D1_AFTER_BACKUP',
+  'D1_CHANGE_CONTROL_ENABLED','expected_main_sha','STAGING_TRAFFIC_PAUSED','staging-quiescence.mjs','git ls-remote origin refs/heads/main','d1 export',
+  'd1-restore-drill.py','r2 object put','r2 object get','cmp ',
+  'wrangler d1 migrations apply','d1-ops.mjs check']){
+  assert.ok(m.includes(phrase),'Missing mandatory migration gate '+phrase);
+ }
+});
+test('daily backup stores only private R2 copy; never artifact-upload raw merchant SQL',()=>{
+ const b=read('deploy-d1-backup.yml');
+ assert.match(b,/r2 object put/);
+ assert.match(b,/r2 object get/);
+ assert.match(b,/d1-restore-drill.py/);
+ assert.doesNotMatch(b,/d1-staging-export/);
+ assert.match(b,/backup-evidence\.json/);
+});
+test('financial probes are opt-in on main and only use dedicated tenant secrets',()=>{
+ const a=read('staging-acceptance.yml');
+ assert.match(a,/staging-synthetic/);
+ assert.match(a,/STAGING_FINANCIAL_PROBES_ENABLED/);
+ assert.match(a,/EXPLICIT_SYNTHETIC_STAGING_CASH_ONLY/);
+ assert.match(a,/refs\/heads\/main/);
+});
+
+test('backups cannot auto-export active merchant D1 or leak counts',()=>{
+ const b=read('deploy-d1-backup.yml');
+ assert.match(b,/STAGING_D1_EXPORT_WINDOW_ACK/);
+ assert.match(b,/staging-quiescence\.mjs/);
+ assert.match(read('staging-d1-migrate.yml'),/history-final\.json/);
+ const acceptance=read('staging-acceptance.yml');
+ assert.match(acceptance,/group: staging-d1-and-deploy/);
+ assert.match(acceptance,/git ls-remote origin refs\/heads\/main/);
+});
+
+test('CI rehearses actual Wrangler local D1 export and SQL restore without remote credentials',()=>{
+ const c=read('ci.yml');
+ assert.match(c,/wrangler d1 export storefront-dev/);
+ assert.match(c,/--local --output/);
+ assert.match(c,/python3 tests\/d1-restore-drill\.py/);
+});
+
+test('manual migration captures D1 Time Travel recovery bookmark before mutation',()=>{
+ const file=read('staging-d1-migrate.yml');
+ const info=file.indexOf('wrangler d1 time-travel info');
+ const apply=file.indexOf('wrangler d1 migrations apply');
+ assert.ok(info>=0&&apply>info);
+ assert.match(file,/Pre-change D1 Time Travel bookmark/);
+});
