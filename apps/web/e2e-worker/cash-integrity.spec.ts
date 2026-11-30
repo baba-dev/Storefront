@@ -1,5 +1,20 @@
-import {expect,request as newRequest,test} from '@playwright/test';
+import {expect,request as newRequest,test as baseTest,type APIRequestContext} from '@playwright/test';
 import {checkoutPayload,createStockedVariant,get,openRegister,post,registerMerchant} from './support';
+
+// This suite provisions several distinct disposable merchants. Give each test
+// request context a synthetic LOCAL client IP so the actual signup anti-abuse
+// limit (6 signups/15 min/IP) stays enabled and is not weakened for testing.
+// These headers are used only against the isolated localhost Wrangler Worker.
+const test=baseTest.extend<{request:APIRequestContext}>({
+ request:async({},use)=>{
+  const sample=crypto.randomUUID().replaceAll('-','');
+  const ip='198.18.'+Number.parseInt(sample.slice(0,2),16)+'.'+Number.parseInt(sample.slice(2,4),16);
+  const context=await newRequest.newContext({
+   baseURL:'http://localhost:8787',extraHTTPHeaders:{'cf-connecting-ip':ip}
+  });
+  try{await use(context);}finally{await context.dispose();}
+ }
+});
 
 type Receipt={data:{id:string;amountMinor:number;reason:string}};
 type Summary={data:{expectedCashMinor:number;cashDifferenceMinor:number;session:{closedAt:number|null}}};
