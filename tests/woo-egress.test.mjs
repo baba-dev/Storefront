@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {publicAddress,wooOrigin,validRoute,transport} from '../apps/woo-egress/server.mjs';
 test('blocks private, metadata, reserved and IPv4-mapped destinations',()=>{
  for(const ip of ['127.0.0.1','10.1.1.1','172.16.0.10','192.168.1.2','169.254.169.254',
-  '100.64.0.1','0.0.0.0','198.18.0.1','203.0.113.2','::1','fc00::1','fe80::1','::ffff:127.0.0.1','2001:db8::1'])
+  '100.64.0.1','0.0.0.0','198.18.0.1','203.0.113.2','::1','fc00::1','fe80::1','::ffff:127.0.0.1','2001:db8::1','2002:c0a8:0101::1','2001::1','2001:20::1','3fff::1'])
   assert.equal(publicAddress(ip),false,ip);
  assert.equal(publicAddress('8.8.8.8'),true);
  assert.equal(publicAddress('2606:4700:4700::1111'),true);
