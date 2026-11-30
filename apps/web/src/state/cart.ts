@@ -3,7 +3,7 @@ import { calculateCart } from '@storefront/domain';
 import type { Scope } from '../lib/offline-db';
 
 export type CartLine = {
-  variantId: string; name: string; sku: string; unitPriceMinor: number; taxRateBps: number; quantity: number;
+  variantId: string; name: string; sku: string; unitPriceMinor: number; taxRateBps: number; taxMode?:'exclusive'|'inclusive'; quantity: number;
   /** Absolute line discount in minor units (cashier-entered; the server validates and may refuse). */
   discountMinor: number; trackStock: boolean;
 };
@@ -81,6 +81,6 @@ export function effectiveLineDiscounts(state: CartState): number[] {
 export function estimateTotals(state: CartState) {
   if (state.lines.length === 0) return { subtotalMinor: 0, discountMinor: 0, taxMinor: 0, totalMinor: 0 };
   const discounts = effectiveLineDiscounts(state);
-  return calculateCart(state.lines.map((l, i) => ({ variantId: l.variantId, quantity: l.quantity, unitPriceMinor: l.unitPriceMinor, discountMinor: discounts[i], taxRateBps: l.taxRateBps })));
+  return calculateCart(state.lines.map((l, i) => ({ variantId: l.variantId, quantity: l.quantity, unitPriceMinor: l.unitPriceMinor, discountMinor: discounts[i], taxRateBps: l.taxRateBps, taxMode:l.taxMode??'exclusive' })));
 }
 export const cartItemCount = (lines: readonly CartLine[]) => lines.reduce((a, l) => a + l.quantity, 0);
