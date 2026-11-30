@@ -15,6 +15,7 @@ const Orders = lazy(() => import('./features/merchant/Orders').then((m) => ({ de
 const OrderDetail = lazy(() => import('./features/merchant/Orders').then((m) => ({ default: m.OrderDetail })));
 const Products = lazy(() => import('./features/merchant/Products').then((m) => ({ default: m.Products })));
 const Inventory = lazy(() => import('./features/merchant/Inventory').then((m) => ({ default: m.Inventory })));
+const Purchasing = lazy(() => import('./features/merchant/Purchasing').then((m) => ({ default: m.Purchasing })));
 const Customers = lazy(() => import('./features/merchant/Customers').then((m) => ({ default: m.Customers })));
 const Reports = lazy(() => import('./features/merchant/Reports').then((m) => ({ default: m.Reports })));
 const Integrations = lazy(() => import('./features/merchant/Integrations').then((m) => ({ default: m.Integrations })));
@@ -68,6 +69,7 @@ export function App() {
         <Route path="orders/:id" element={page('orders', <OrderDetail />)} />
         <Route path="products" element={page('products', <Products />)} />
         <Route path="inventory" element={page('inventory', <Inventory />)} />
+        <Route path="purchasing" element={page('purchasing', <Purchasing />)} />
         <Route path="customers" element={page('customers', <Customers />)} />
         <Route path="reports" element={page('reports', <Reports />)} />
         <Route path="integrations" element={page('integrations', <Integrations />)} />

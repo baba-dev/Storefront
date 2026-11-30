@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImagePlus, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, SearchInput, Select, StatusBadge, Switch, Textarea, useToast } from '@storefront/ui';
@@ -33,13 +33,38 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
   const parsed = variants.map((v) => ({ price: parseMajor(v.price, currency, locale), tax: v.taxPct === '' ? undefined : Math.round(Number(v.taxPct) * 100) }));
   const invalid = !name.trim() || variants.some((v, i) => !v.sku.trim() || !v.name.trim() || parsed[i]!.price === null || (parsed[i]!.tax !== undefined && !(parsed[i]!.tax! >= 0 && parsed[i]!.tax! <= 10000)));
 
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [currentImage, setCurrentImage] = useState<string | null>(product?.imageUrl ?? null);
+  const photoInput = useRef<HTMLInputElement>(null);
+  useEffect(() => () => { if (photoPreview) URL.revokeObjectURL(photoPreview); }, [photoPreview]);
+  const choosePhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setPhotoError(null);
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { setPhotoError('Use a PNG, JPEG or WebP image.'); return; }
+    if (file.size > 2 * 1024 * 1024) { setPhotoError('Photos can be up to 2 MB. Choose a smaller image.'); return; }
+    if (!product) { setPhoto(file); setPhotoPreview(URL.createObjectURL(file)); return; } // uploaded right after the product is created
+    setPhotoBusy(true);
+    try { const updated = await api.uploadProductImage(product.id, file); setCurrentImage(updated.imageUrl ?? null); await qc.invalidateQueries({ queryKey: ['products'] }); await qc.invalidateQueries({ queryKey: ['catalog'] }); toast.show('Photo updated'); }
+    catch (e) { setPhotoError(describeError(e).message); } finally { setPhotoBusy(false); }
+  };
+  const removePhoto = async () => {
+    if (!product) { setPhoto(null); setPhotoPreview(null); return; }
+    setPhotoBusy(true); setPhotoError(null);
+    try { await api.removeProductImage(product.id); setCurrentImage(null); await qc.invalidateQueries({ queryKey: ['products'] }); await qc.invalidateQueries({ queryKey: ['catalog'] }); toast.show('Photo removed'); }
+    catch (e) { setPhotoError(describeError(e).message); } finally { setPhotoBusy(false); }
+  };
   const save = async () => {
     setBusy(true); setError(null);
+    let createdId: string | null = null;
     try {
       if (!product) {
         if(!canPrice) throw new Error('Only owners or managers can create priced products.');
-        await api.createProduct({ name: name.trim(), categoryId: categoryId || null, description: description.trim() || undefined,
+        const created = await api.createProduct({ name: name.trim(), categoryId: categoryId || null, description: description.trim() || undefined,
           variants: variants.map((v, i) => ({ name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, priceMinor: parsed[i]!.price!, currency, taxRateBps: parsed[i]!.tax ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode, trackStock: v.trackStock })) });
+        createdId = created.id;
       } else {
         await api.updateProduct(product.id, { name: name.trim(), categoryId: categoryId || null, description: description.trim(), active });
         for (const [i, v] of variants.entries()) {
@@ -52,6 +77,10 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
               priceMinor:parsed[i]!.price!,taxRateBps:parsed[i]!.tax ?? 0,taxMode:v.taxMode });
           }
         }
+      }
+      if (!product && photo) {
+        try { await api.uploadProductImage(createdId!, photo); }
+        catch (e) { toast.show(`Product created, but the photo could not be uploaded: ${describeError(e).message}`, 'danger'); }
       }
       await qc.invalidateQueries({ queryKey: ['products'] }); await qc.invalidateQueries({ queryKey: ['catalog'] });
       toast.show(product ? 'Product updated' : 'Product created'); onClose();
@@ -68,7 +97,21 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
         <Field label="Name" required><Input value={name} disabled={readOnly} onChange={(e) => setName(e.target.value)} data-autofocus /></Field>
         <Field label="Category"><Select value={categoryId} disabled={readOnly} onChange={(e) => setCategoryId(e.target.value)}><option value="">Uncategorised</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
         <Field label="Description"><Textarea value={description} disabled={readOnly} onChange={(e) => setDescription(e.target.value)} style={{ minHeight: 72 }} /></Field>
-        <div className="row-between"><span className="muted"><ImagePlus size={16} aria-hidden style={{ verticalAlign: -3 }} /> Product photos need the media-upload API (R2) — not available yet.</span></div>
+        <div className="stack" style={{ gap: 8 }}>
+          <span className="sf-label">Photo</span>
+          <div className="photo-row">
+            <div className="photo-preview"><ProductArtwork name={name || 'Product'} variantId={product?.variants[0]?.id} imageUrl={photoPreview ?? currentImage} /></div>
+            <div className="stack" style={{ gap: 8 }}>
+              <input ref={photoInput} type="file" accept="image/png,image/jpeg,image/webp" className="sf-sr-only" aria-label="Choose a product photo" tabIndex={-1} onChange={(e) => { void choosePhoto(e.target.files?.[0]); e.target.value = ''; }} />
+              <div className="row">
+                <Button variant="secondary" size="sm" icon={<ImagePlus size={16} aria-hidden />} loading={photoBusy} disabled={readOnly} onClick={() => photoInput.current?.click()}>{currentImage || photo ? 'Replace photo' : 'Upload photo'}</Button>
+                {(currentImage || photo) && !readOnly ? <Button variant="ghost" size="sm" disabled={photoBusy} onClick={() => void removePhoto()}>Remove</Button> : null}
+              </div>
+              <span className="sf-hint">PNG, JPEG or WebP, up to 2 MB.{!product ? ' It is uploaded when you create the product.' : ''}</span>
+              {photoError ? <span className="sf-error-text" role="alert">{photoError}</span> : null}
+            </div>
+          </div>
+        </div>
         {product ? <Switch checked={active} disabled={readOnly} onChange={(e) => setActive(e.target.checked)} label={active ? 'Active — sellable at the register' : 'Inactive — hidden from the register'} /> : null}
         <h3>Variants & pricing</h3>
         {variants.map((v, i) => (

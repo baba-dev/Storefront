@@ -10,7 +10,7 @@ type Variant = { id: string; productId: string; name: string; sku: string; barco
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 export const GOOD_TOKEN = 'g'.repeat(40);
-export type MockOptions = { twoStores?: boolean; unverified?: boolean; plan?: { stores: number; registers: number; products: number };
+export type MockOptions = { noStorage?: boolean; twoStores?: boolean; unverified?: boolean; plan?: { stores: number; registers: number; products: number };
   user?: { id: string; email: string; password: string; name: string }; status501?: boolean; hasOrg?: boolean; /** Registered business with no store yet (what real sign-up produces before onboarding). */ orgOnly?: boolean };
 export function createMockApi(opts: MockOptions = {}) {
   const user = opts.user ?? { id: u(900), email: 'owner@example.test', password: 'correct horse battery', name: 'Olive Owner' };
@@ -25,6 +25,8 @@ export function createMockApi(opts: MockOptions = {}) {
     idem: new Map<string, { hash: string; orderId: string }>(),
     stock: new Map<string, number>(),
     requests: [] as { method: string; path: string; headers: Record<string, string>; body: unknown }[],
+    media: new Map<string, { contentType: string; bytes: number }>(), mediaUploads: [] as { contentType: string; size: number }[],
+    suppliers: [] as Record<string, any>[], pos: [] as Record<string, any>[], receipts: new Map<string, string>(), dropNextReceiveResponse: false,
     transfers: [] as Record<string, any>[], cashMovements: [] as { sessionId: string; amountMinor: number; reason: string }[],
     checkoutCalls: 0, dropNextCheckoutResponse: false, seq: 100,
   };
@@ -83,6 +85,44 @@ export function createMockApi(opts: MockOptions = {}) {
       if (body?.dryRun) return json(route, 200, { data: { valid: true, count: body.rows.length, errors: [] } });
       const created = body.rows.map((r: { name: string; sku: string; barcode?: string; priceMinor: number }) => { addProduct(r.name, r.sku, r.barcode ?? '', r.priceMinor); return { productId: s.products[s.products.length - 1]!.id }; });
       return json(route, 200, { data: { valid: true, created } });
+    }
+    if (path === '/media' && method === 'POST') {
+      if (opts.noStorage) return err(route, 503, 'STORAGE_UNAVAILABLE', 'Media storage has not been configured.');
+      const ct = (req.headers()['content-type'] ?? '').split(';')[0]!; const size = req.postDataBuffer()?.length ?? 0;
+      s.mediaUploads.push({ contentType: ct, size });
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(ct)) return err(route, 422, 'INVALID_MEDIA_TYPE', 'Use PNG, JPEG or WebP.');
+      const id = u(7000 + s.media.size); s.media.set(id, { contentType: ct, bytes: size });
+      return json(route, 201, { data: { id, mimeType: ct, size, url: '/api/v1/media/' + id } });
+    }
+    const mm = path.match(/^\/media\/([^/]+)$/);
+    if (mm && method === 'GET') { const m = s.media.get(mm[1]!); if (!m) return err(route, 404, 'NOT_FOUND', 'Media not found.'); return route.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') }); }
+    const pm = path.match(/^\/products\/([^/]+)$/);
+    if (pm && (method === 'GET' || method === 'PATCH')) {
+      const prod = s.products.find((x) => x.id === pm[1]); if (!prod) return err(route, 404, 'NOT_FOUND', 'Product not found.');
+      if (method === 'PATCH' && body && 'imageAssetId' in body) (prod as any).imageAssetId = body.imageAssetId;
+      return json(route, 200, { data: prod });
+    }
+    if (path === '/suppliers' && method === 'GET') return json(route, 200, { data: s.suppliers });
+    if (path === '/suppliers' && method === 'POST') { if (String(body?.name ?? '').trim().length < 2) return err(route, 422, 'VALIDATION_ERROR', 'Invalid supplier'); const x = { id: u(8000 + s.suppliers.length), createdAt: Math.floor(Date.now() / 1000), email: null, phone: null, ...body }; s.suppliers.push(x); return json(route, 201, { data: x }); }
+    const sp = path.match(/^\/suppliers\/([^/]+)$/);
+    if (sp && method === 'PATCH') { const x = s.suppliers.find((y) => y.id === sp[1]); if (!x) return err(route, 404, 'NOT_FOUND', 'Supplier not found.'); Object.assign(x, body); return json(route, 200, { data: x }); }
+    if (path === '/purchase-orders' && method === 'GET') return json(route, 200, { data: s.pos.map((po) => ({ id: po.id, storeId: po.storeId, supplierId: po.supplierId, supplierName: s.suppliers.find((x) => x.id === po.supplierId)?.name, status: po.status, createdAt: po.createdAt, updatedAt: po.createdAt })) });
+    if (path === '/purchase-orders' && method === 'POST') {
+      const po = { id: u(9000 + s.pos.length), storeId: body.storeId, supplierId: body.supplierId, status: 'ordered', createdAt: Math.floor(Date.now() / 1000), items: body.items.map((i: any, n: number) => ({ id: u(9500 + s.pos.length * 10 + n), variantId: i.variantId, quantity: i.quantity, unitCostMinor: i.unitCostMinor, receivedQuantity: 0 })) };
+      s.pos.unshift(po); return json(route, 201, { data: { id: po.id, storeId: po.storeId, supplierId: po.supplierId, status: 'ordered', items: po.items.map(({ receivedQuantity, ...r }: any) => r) } });
+    }
+    const pod = path.match(/^\/purchase-orders\/([^/]+)(\/receive)?$/);
+    if (pod) {
+      const po = s.pos.find((x) => x.id === pod[1]); if (!po) return err(route, 404, 'NOT_FOUND', 'Purchase order not found.');
+      if (!pod[2]) return json(route, 200, { data: { ...po, items: po.items.map((i: any) => ({ ...i, name: s.products.flatMap((p) => p.variants).find((v) => v.id === i.variantId)?.sku })) } });
+      const key = req.headers()['idempotency-key'];
+      if (!key || key !== body.idempotencyKey) return err(route, 422, 'IDEMPOTENCY_REQUIRED', 'Idempotency header must match request.');
+      const drop = () => (s.dropNextReceiveResponse ? ((s.dropNextReceiveResponse = false), route.abort('connectionreset')) : null);
+      if (s.receipts.has(key)) return drop() ?? json(route, 200, { data: { id: s.receipts.get(key), purchaseOrderId: po.id, replayed: true } });
+      for (const r of body.items) { const l = po.items.find((i: any) => i.id === r.itemId); if (!l) return err(route, 404, 'NOT_FOUND', 'Purchase-order line not found.'); if (l.receivedQuantity + r.quantity > l.quantity) return err(route, 409, 'PURCHASE_OVER_RECEIPT', 'Receipt exceeds remaining ordered quantity.'); }
+      for (const r of body.items) { const l = po.items.find((i: any) => i.id === r.itemId); l.receivedQuantity += r.quantity; s.stock.set(l.variantId, (s.stock.get(l.variantId) ?? 0) + r.quantity); }
+      po.status = po.items.every((i: any) => i.receivedQuantity >= i.quantity) ? 'received' : 'partial'; s.receipts.set(key, u(9900 + s.receipts.size));
+      return drop() ?? json(route, 201, { data: { id: s.receipts.get(key), purchaseOrderId: po.id } });
     }
     if (path === '/inventory/transfers' && method === 'GET') return json(route, 200, { data: s.transfers });
     if (path === '/inventory/transfers' && method === 'POST') {

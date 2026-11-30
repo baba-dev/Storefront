@@ -8,7 +8,7 @@ import { calculateCart, can, type StorefrontRole } from '@storefront/domain';
 import { StorefrontApiError } from '../../lib/api';
 import type {
   Api, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
-  RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TenderMethod, Transfer, Variant, WooEvent, WooStatus, CashMovement,
+  RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TenderMethod, Transfer, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
 
@@ -16,7 +16,7 @@ type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
   inventory: InventoryItem[]; movements: InventoryMovement[]; sessions: RegisterSession[]; orders: Order[]; customers: Customer[];
   idem: Record<string, { hash: string; orderId: string }>; seq: number; role: StorefrontRole; woo: { connected: boolean; siteUrl?: string; lastSyncAt?: string | null };
-  imports: Record<string, { csv: string }>; transfers?: Transfer[]; cashMovements?: Record<string, number>;
+  imports: Record<string, { csv: string }>; transfers?: Transfer[]; cashMovements?: Record<string, number>; suppliers?: Supplier[]; purchaseOrders?: PurchaseOrderDetail[]; receipts?: Record<string, string>;
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -307,6 +307,41 @@ export const demoApi: Api = {
   wooStatus: () => run((): WooStatus => ({ ...db.woo, pendingOutbox: 0, lastError: null, fieldOwnership: db.woo.connected ? { price: 'storefront', stock: 'storefront', catalog: 'storefront' } : undefined }), 'integrations:manage'),
   wooConnect: (body) => run((): WooStatus => { if (!/^https:\/\//.test(body.siteUrl)) fail(422, 'VALIDATION_ERROR', 'Site URL must start with https://', [{ path: ['siteUrl'], message: 'Use an https:// URL' }]); db.woo = { connected: true, siteUrl: body.siteUrl, lastSyncAt: null }; return { ...db.woo }; }, 'integrations:manage'),
   wooSync: () => run(() => { if (!db.woo.connected) fail(409, 'NOT_CONNECTED', 'Connect a store first'); db.woo.lastSyncAt = new Date().toISOString(); }, 'integrations:manage'),
+  uploadProductImage: (productId, file) => new Promise<Product>((resolve, reject) => {
+    // Demo images live in sessionStorage, so they are capped small; the live API allows 2 MB.
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return reject(new StorefrontApiError('INVALID_MEDIA_TYPE', 'Use a PNG, JPEG or WebP image.', 422));
+    if (file.size > 150 * 1024) return reject(new StorefrontApiError('FILE_TOO_LARGE', 'Demo photos are limited to 150 KB (the live limit is 2 MB).', 422));
+    const reader = new FileReader();
+    reader.onerror = () => reject(new StorefrontApiError('READ_FAILED', 'Could not read that file.', 422));
+    reader.onload = () => { run(() => { const p = db.products.find((x) => x.id === productId) ?? fail(404, 'NOT_FOUND', 'Product not found'); p.imageUrl = String(reader.result); return p; }, 'catalog:write').then(resolve, reject); };
+    reader.readAsDataURL(file);
+  }),
+  removeProductImage: (productId) => run(() => { const p = db.products.find((x) => x.id === productId) ?? fail(404, 'NOT_FOUND', 'Product not found'); p.imageUrl = null; return p; }, 'catalog:write'),
+  listSuppliers: () => run(() => db.suppliers ?? [], 'purchasing:read'),
+  createSupplier: (body) => run(() => {
+    if (body.name.trim().length < 2) fail(422, 'VALIDATION_ERROR', 'Name must be at least 2 characters.', [{ path: ['name'], message: 'Name must be at least 2 characters.' }]);
+    db.suppliers ??= []; const x: Supplier = { id: uid(), name: body.name.trim(), email: body.email ?? null, phone: body.phone ?? null, createdAt: new Date().toISOString() }; db.suppliers.push(x); return x;
+  }, 'inventory:write'),
+  updateSupplier: (id, body) => run(() => { const x = (db.suppliers ?? []).find((y) => y.id === id) ?? fail(404, 'NOT_FOUND', 'Supplier not found.'); Object.assign(x, body); return x; }, 'inventory:write'),
+  listPurchaseOrders: () => run((): PurchaseOrderSummary[] => (db.purchaseOrders ?? []).map((po) => ({ id: po.id, storeId: po.storeId, supplierId: po.supplierId, supplierName: (db.suppliers ?? []).find((s) => s.id === po.supplierId)?.name ?? 'Supplier', status: po.status, createdAt: po.createdAt })), 'purchasing:read'),
+  getPurchaseOrder: (id) => run(() => (db.purchaseOrders ?? []).find((p) => p.id === id) ?? fail(404, 'NOT_FOUND', 'Purchase order not found.'), 'purchasing:read'),
+  createPurchaseOrder: (body) => run(() => {
+    if (!(db.suppliers ?? []).some((s) => s.id === body.supplierId) || !db.stores.some((s) => s.id === body.storeId)) fail(404, 'NOT_FOUND', 'Store or supplier not found.');
+    if (new Set(body.items.map((i) => i.variantId)).size !== body.items.length) fail(422, 'DUPLICATE_VARIANT', 'Duplicate purchase-order item.');
+    db.purchaseOrders ??= [];
+    const po: PurchaseOrderDetail = { id: uid(), storeId: body.storeId, supplierId: body.supplierId, status: 'ordered', createdAt: new Date().toISOString(), items: body.items.map((i) => ({ id: uid(), variantId: i.variantId, name: findVariant(i.variantId)?.p.name ?? 'Item', quantity: i.quantity, receivedQuantity: 0, unitCostMinor: i.unitCostMinor })) };
+    db.purchaseOrders.unshift(po); return po;
+  }, 'inventory:write'),
+  receivePurchaseOrder: (id, body, key) => run(() => {
+    db.receipts ??= {};
+    if (db.receipts[key]) return;
+    const po = (db.purchaseOrders ?? []).find((p) => p.id === id) ?? fail(404, 'NOT_FOUND', 'Purchase order not found.');
+    if (!['ordered', 'partial'].includes(po.status)) fail(409, 'INVALID_PURCHASE_STATE', 'Purchase order cannot receive items.');
+    for (const r of body.items) { const l = po.items.find((i) => i.id === r.itemId) ?? fail(404, 'NOT_FOUND', 'Purchase-order line not found.'); if (l.receivedQuantity + r.quantity > l.quantity) fail(409, 'PURCHASE_OVER_RECEIPT', 'Receipt exceeds remaining ordered quantity.'); }
+    for (const r of body.items) { const l = po.items.find((i) => i.id === r.itemId)!; l.receivedQuantity += r.quantity; move(po.storeId, l.variantId, r.quantity, 'purchase_receipt', po.id.slice(0, 8)); }
+    po.status = po.items.every((i) => i.receivedQuantity >= i.quantity) ? 'received' : 'partial';
+    db.receipts[key] = po.id;
+  }, 'inventory:write'),
   listTransfers: () => run(() => db.transfers ?? [], 'inventory:read'),
   addCashMovement: (sessionId, body) => run((): CashMovement => {
     const s = db.sessions.find((x) => x.id === sessionId && !x.closedAt) ?? fail(409, 'SESSION_CLOSED', 'No open register session');

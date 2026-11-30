@@ -37,9 +37,11 @@ export function normalizeVariant(raw: ServerVariant | Variant): Variant {
     taxRateBps:raw.taxRateBps ?? 0,taxMode:raw.taxMode??'exclusive',trackStock:!!raw.trackStock,
   };
 }
+/** Product photos are private, same-origin and authenticated: the browser sends the session cookie with the <img> request. */
+export const mediaUrl=(assetId?:string|null):string|null=>assetId?'/api/v1/media/'+encodeURIComponent(assetId):null;
 export function normalizeProduct(raw: ServerProduct | (Product & {status?:string}), variants: Variant[] = []): Product {
   if ('variants' in raw && Array.isArray(raw.variants)) {
-    return {...raw,active:raw.active,
+    return {...raw,active:raw.active,imageUrl:mediaUrl((raw as {imageAssetId?:string|null}).imageAssetId) ?? raw.imageUrl ?? null,
       variants:raw.variants.map(normalizeVariant)};
   }
   const p=raw as ServerProduct;
@@ -48,7 +50,7 @@ export function normalizeProduct(raw: ServerProduct | (Product & {status?:string
     barcode:p.barcode,priceMinor:p.priceMinor,currency:p.currency ?? 'INR',
     taxRateBps:p.taxRateBps??0,taxMode:p.taxMode??'exclusive',trackStock:true,costMinor:0,
   }):null;
-  return {id:p.id,name:p.name,categoryId:p.categoryId,active:p.status==='active',
+  return {id:p.id,name:p.name,categoryId:p.categoryId,active:p.status==='active',imageUrl:mediaUrl((p as {imageAssetId?:string|null}).imageAssetId),
     variants:variants.length?variants:first?[first]:[]};
 }
 export function normalizeInventory(raw: StockBalance | InventoryItem): InventoryItem {
