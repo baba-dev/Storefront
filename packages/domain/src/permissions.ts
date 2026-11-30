@@ -1,7 +1,7 @@
 export const roles = ['owner', 'manager', 'cashier', 'inventory'] as const;
 export type StorefrontRole = (typeof roles)[number];
 export const permissions = [
-  'catalog:read', 'catalog:write',
+  'catalog:read', 'catalog:write', 'catalog:price',
   'inventory:read', 'inventory:write',
   'sales:read', 'sales:create', 'sales:refund',
   'register:open', 'register:close',
