@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { productInputSchema } from '@storefront/contracts';
+import { sha256 } from './security';
 import type { AppEnv, ApiContext } from './types';
 import { asData,apiId,now,fail,jsonBody,pageLimit,parseBody,principal,requirePermission,sqlError } from './types';
 
@@ -195,22 +196,44 @@ catalog.get('/inventory/transfers',async c=>{
 catalog.post('/inventory/transfers',async c=>{
  const p=requirePermission(c,'inventory:write');
  const body=parseBody(await jsonBody(c),z.object({
-  fromStoreId:id,toStoreId:id,variantId:id,quantity:z.number().int().positive().max(1000000)
+  idempotencyKey:id,fromStoreId:id,toStoreId:id,variantId:id,quantity:z.number().int().positive().max(1000000)
  }));
+ if(c.req.header('Idempotency-Key')!==body.idempotencyKey)
+  fail('IDEMPOTENCY_REQUIRED','Transfer requires matching Idempotency-Key header and body.',422);
+ const hash=await sha256(JSON.stringify(body));
+ const loadPrior=()=>c.env.DB.prepare(
+  'SELECT request_hash AS hash,response_json AS response FROM transfer_request_keys WHERE organization_id=? AND key=?'
+ ).bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
+ const prior=await loadPrior();
+ if(prior){
+  if(prior.hash!==hash)fail('DUPLICATE_IDEMPOTENCY_CONFLICT','Transfer reference was used for another request.',409);
+  return c.json(JSON.parse(prior.response));
+ }
  if(body.fromStoreId===body.toStoreId)fail('INVALID_TRANSFER','Source and destination must differ.',422);
  await belongsToStore(c,body.fromStoreId);await belongsToStore(c,body.toStoreId);
  const variant=await c.env.DB.prepare('SELECT 1 FROM variants WHERE id=? AND organization_id=?').bind(body.variantId,p.organizationId).first();
  if(!variant)fail('NOT_FOUND','Variant not found.',404);
- const transferId=apiId(),ts=now();
+ const transferId=apiId(),ts=now(),response=asData({id:transferId,
+  fromStoreId:body.fromStoreId,toStoreId:body.toStoreId,
+  variantId:body.variantId,quantity:body.quantity,status:'sent'});
  try{await c.env.DB.batch([
   c.env.DB.prepare('INSERT INTO transfers(id,organization_id,from_store_id,to_store_id,variant_id,quantity,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
    .bind(transferId,p.organizationId,body.fromStoreId,body.toStoreId,body.variantId,body.quantity,'sent',p.userId,ts),
   c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,created_at) VALUES(?,?,?,?,?,?,?,?)')
    .bind(apiId(),p.organizationId,body.fromStoreId,body.variantId,-body.quantity,'transfer_sent',transferId,ts),
+  c.env.DB.prepare('INSERT INTO transfer_request_keys(organization_id,key,request_hash,transfer_id,response_json,created_at) VALUES(?,?,?,?,?,?)')
+   .bind(p.organizationId,body.idempotencyKey,hash,transferId,JSON.stringify(response),ts),
   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)')
    .bind(apiId(),p.organizationId,p.userId,'inventory.transfer_sent',transferId,ts)
- ]);}catch(error){sqlError(error);}
- return c.json(asData({id:transferId,...body,status:'sent'}),201);
+ ]);}catch(error){
+  const competing=await loadPrior();
+  if(competing){
+   if(competing.hash===hash)return c.json(JSON.parse(competing.response));
+   fail('DUPLICATE_IDEMPOTENCY_CONFLICT','Transfer reference was used for another request.',409);
+  }
+  sqlError(error);
+ }
+ return c.json(response,201);
 });
 catalog.post('/inventory/transfers/:id/receive',async c=>{
  const p=requirePermission(c,'inventory:write'),transferId=c.req.param('id');
