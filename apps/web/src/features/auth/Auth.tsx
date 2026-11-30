@@ -1,9 +1,10 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Boxes, FlaskConical, ShieldCheck } from 'lucide-react';
 import { Banner, Button, Field, Input, Panel } from '@storefront/ui';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { useSession } from '../../state/session';
+import { liveApi } from '../../api';
 
 export function Brand() {
   return <span className="brand"><span className="brand-mark"><Boxes size={21} aria-hidden /></span><strong>Storefront</strong></span>;
@@ -107,12 +108,76 @@ export function Recover() {
         <Banner tone="success" title="Check your inbox" role="status">If an account exists for that email, reset instructions are on their way.</Banner>
       ) : (
         <form className="stack" onSubmit={form.onSubmit} noValidate>
-          {form.error ? <Banner tone={form.error.kind === 'unavailable' ? 'warn' : 'danger'} title={form.error.title}>{form.error.kind === 'unavailable' ? 'Password recovery is not enabled on this server yet. Contact your account owner.' : form.error.message}</Banner> : null}
+          {form.error ? <Banner tone={form.error.kind === 'unavailable' ? 'warn' : 'danger'} title={form.error.title}>{form.error.message}</Banner> : null}
           <Field label="Email" required><Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} data-autofocus /></Field>
           <Button type="submit" loading={form.busy} block disabled={!email}>Send reset link</Button>
         </form>
       )}
       <p className="auth-links"><Link className="link" to="/signin">Back to sign in</Link></p>
+    </AuthLayout>
+  );
+}
+
+/** Reads the one-time token + email from the emailed link, then removes them from the address bar / history. */
+function useEmailLink(): { token: string; email: string } {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [link] = useState(() => ({ token: params.get('token') ?? '', email: params.get('email') ?? '' }));
+  useEffect(() => { if (location.search) navigate(location.pathname, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return link;
+}
+
+export function ResetPassword() {
+  const link = useEmailLink();
+  const [pw, setPw] = useState(''); const [again, setAgain] = useState('');
+  const [done, setDone] = useState(false);
+  const mismatch = again.length > 0 && pw !== again;
+  const short = pw.length > 0 && pw.length < 12;
+  const form = useForm(async () => { await liveApi.resetPassword({ email: link.email, token: link.token, newPassword: pw }); setDone(true); setPw(''); setAgain(''); });
+  const broken = !link.token || !link.email;
+  return (
+    <AuthLayout title="Choose a new password" subtitle={link.email ? `For ${link.email}` : 'Use the link from your reset email.'}>
+      {done ? (
+        <><Banner tone="success" title="Password updated." role="status">All other sessions were signed out. Sign in with your new password.</Banner><Link className="sf-btn sf-btn-primary" to="/signin">Go to sign in</Link></>
+      ) : broken ? (
+        <><Banner tone="warn" title="This reset link is incomplete.">Open the link from your email again, or request a new one.</Banner><Link className="link" to="/recover">Request a new link</Link></>
+      ) : (
+        <form className="stack" onSubmit={form.onSubmit} noValidate>
+          {form.error ? <Banner tone="danger" title={form.error.kind === 'rate' ? form.error.title : 'Could not reset password'}>{form.error.kind === 'rate' ? form.error.message : 'This link may have expired or already been used. Request a new reset link.'}</Banner> : null}
+          <Field label="New password" hint="At least 12 characters." error={short ? 'Use at least 12 characters.' : undefined} required><Input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} data-autofocus /></Field>
+          <Field label="Confirm new password" error={mismatch ? 'Passwords do not match.' : undefined} required><Input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} /></Field>
+          <Button type="submit" loading={form.busy} block disabled={pw.length < 12 || pw !== again}>Update password</Button>
+          <p className="auth-links"><Link className="link" to="/recover">Request a new link</Link></p>
+        </form>
+      )}
+    </AuthLayout>
+  );
+}
+
+export function VerifyEmail() {
+  const link = useEmailLink();
+  const [state, setState] = useState<'working' | 'ok' | 'failed' | 'incomplete'>(link.token && link.email ? 'working' : 'incomplete');
+  const [error, setError] = useState<FriendlyError | null>(null);
+  const [resent, setResent] = useState(false);
+  const started = useRef(false);
+  useEffect(() => {
+    if (state !== 'working' || started.current) return;
+    started.current = true;
+    liveApi.verifyEmail({ email: link.email, token: link.token }).then(() => setState('ok')).catch((e) => { setError(describeError(e)); setState('failed'); });
+  }, [state, link.email, link.token]);
+  return (
+    <AuthLayout title="Verify your email" subtitle={link.email || 'Use the link from your verification email.'}>
+      {state === 'working' ? <div role="status" className="row"><span className="sf-spinner" aria-hidden />Verifying…</div> : null}
+      {state === 'ok' ? <><Banner tone="success" title="Email verified." role="status">Thanks! You can sign in now.</Banner><Link className="sf-btn sf-btn-primary" to="/signin">Go to sign in</Link></> : null}
+      {state === 'failed' || state === 'incomplete' ? (
+        <div className="stack">
+          <Banner tone="danger" title="We couldn't verify this link.">{error?.kind === 'rate' ? error.message : 'It may have expired or already been used.'}</Banner>
+          {link.email ? (resent
+            ? <Banner tone="success" title="Sent." role="status">If the account still needs verification, a new link is on its way.</Banner>
+            : <Button variant="secondary" onClick={async () => { try { await liveApi.resendVerification(link.email); setResent(true); } catch (e) { setError(describeError(e)); } }}>Send a new verification email</Button>) : <Link className="link" to="/signin">Back to sign in</Link>}
+        </div>
+      ) : null}
     </AuthLayout>
   );
 }

@@ -170,6 +170,39 @@ function Team() {
   );
 }
 
+function Meter({ label, used, limit }: { label: string; used: number; limit: number }) {
+  const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  const tone = used >= limit ? 'danger' : pct >= 80 ? 'warn' : 'success';
+  return (
+    <li style={{ display: 'block' }}>
+      <div className="row-between"><span>{label}</span><span className="mono"><strong>{used}</strong> of {limit} <StatusBadge tone={tone}>{used >= limit ? 'At limit' : pct >= 80 ? 'Almost full' : 'OK'}</StatusBadge></span></div>
+      <div className="hbar" role="progressbar" aria-label={`${label} used`} aria-valuemin={0} aria-valuemax={limit} aria-valuenow={Math.min(used, limit)} style={{ marginTop: 8 }}><span style={{ width: `${pct}%`, background: tone === 'danger' ? 'var(--danger)' : tone === 'warn' ? 'var(--warn)' : undefined }} /></div>
+    </li>
+  );
+}
+
+function PlanTab() {
+  const { api, can } = useSession();
+  const plan = useQuery({ queryKey: ['plan'], queryFn: () => api.getPlan(), enabled: can('billing:manage'), retry: false });
+  if (!can('billing:manage')) return <Panel title="Plan & billing"><Banner tone="info" title="Only the account owner can view billing.">Ask the owner if you need to know your plan limits.</Banner></Panel>;
+  return (
+    <Panel title="Plan & billing" description="Your plan's limits and current usage.">
+      <QueryBoundary query={plan} rows={3}>{(p) => (
+        <div className="stack">
+          <div className="row"><StatusBadge tone="info">{p.plan[0]!.toUpperCase() + p.plan.slice(1)} plan</StatusBadge></div>
+          <ul className="list" aria-label="Plan usage">
+            <Meter label="Stores" used={p.usage.stores} limit={p.limits.stores} />
+            <Meter label="Registers" used={p.usage.registers} limit={p.limits.registers} />
+            <Meter label="Products" used={p.usage.products} limit={p.limits.products} />
+          </ul>
+          {Object.entries(p.usage).some(([k, v]) => v >= p.limits[k as keyof typeof p.limits]) ? <Banner tone="warn" title="You've reached a plan limit.">Creating more of that item is blocked until your plan allows it.</Banner> : null}
+          <Banner tone="info" title="Payments aren't connected yet.">{p.providerConnected ? 'A billing provider is connected.' : 'Plan changes are made by Storefront support for now. No payment details are collected here.'}</Banner>
+        </div>
+      )}</QueryBoundary>
+    </Panel>
+  );
+}
+
 function Appearance() {
   const { theme, setTheme, scannerMode, setScannerMode } = usePrefs();
   const { accountId, mode } = useSession();
@@ -221,7 +254,7 @@ export function Settings() {
         { id: 'receipt', label: 'Receipts', panel: <ReceiptSettings /> },
         { id: 'stores', label: 'Stores & registers', panel: <Stores /> },
         { id: 'team', label: 'Team', panel: <Team /> },
-        { id: 'plan', label: 'Plan', panel: <Panel title="Plan & billing"><div className="stack"><div className="row"><StatusBadge tone="info">{org.plan ?? 'No plan information'}</StatusBadge></div><Banner tone="info" title="Billing isn't enabled in this release.">No payment details are collected here. Subscription management arrives with the billing API.</Banner></div></Panel> },
+        { id: 'plan', label: 'Plan', panel: <PlanTab /> },
         { id: 'audit', label: 'Audit log', panel: <Panel title="Operational audit"><EmptyState title="Audit log isn't available yet">Stock adjustments are already traceable in Inventory → History. A full audit endpoint is needed from the backend track to list all staff actions here.</EmptyState></Panel> },
         { id: 'prefs', label: 'Appearance & device', panel: <Appearance /> },
         ...(mode === 'demo' ? [{ id: 'demo', label: 'Demo tools', panel: <DemoTools /> }] : []),
