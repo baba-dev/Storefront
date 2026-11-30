@@ -259,7 +259,11 @@ export const liveApi: Api = {
   getPurchaseOrder: async (id) => { const d=await one<PurchaseOrderDetail & {createdAt:number|string}>('/api/v1/purchase-orders/'+id); return {...d,createdAt:iso(d.createdAt)}; },
   createPurchaseOrder: async (body) => { const d=await one<PurchaseOrderDetail>('/api/v1/purchase-orders',{method:'POST',json:body}); return {...d,createdAt:new Date().toISOString(),items:d.items.map((i)=>({...i,receivedQuantity:0}))}; },
   receivePurchaseOrder: async (id,body,idempotencyKey) => { await call('/api/v1/purchase-orders/'+id+'/receive',{method:'POST',json:{idempotencyKey,items:body.items},idempotencyKey}); },
-  addCashMovement: (sessionId,body) => one<CashMovement>('/api/v1/register-sessions/'+sessionId+'/cash-movements',{method:'POST',json:body}),
+  listCashMovements: (sessionId,cursor) => call<Page<CashMovement>>(
+    '/api/v1/register-sessions/'+sessionId+'/cash-movements'+qs({limit:30,cursor})),
+  addCashMovement: (sessionId,body) => one<CashMovement>(
+    '/api/v1/register-sessions/'+sessionId+'/cash-movements',
+    {method:'POST',json:body,idempotencyKey:body.idempotencyKey,signal:AbortSignal.timeout(25000)}),
   openSession: async (body) => {
     const opened=await one<RegisterSession>('/api/v1/register-sessions/open',{method:'POST',json:body});
     const registers=await many<Register>('/api/v1/registers');
@@ -279,17 +283,24 @@ export const liveApi: Api = {
   closeSession: async (id,body) => {
     const closed=await one<{id:string;closedAt:number;closingCashMinor:number}>(
       '/api/v1/register-sessions/'+id+'/close',
-      {method:'POST',json:{closingCashMinor:body.countedCashMinor,notes:body.notes}});
+      {method:'POST',json:{closingCashMinor:body.countedCashMinor,notes:body.notes,
+        ...(body.idempotencyKey?{idempotencyKey:body.idempotencyKey}:{})},
+       idempotencyKey:body.idempotencyKey,signal:AbortSignal.timeout(25000)});
     const summary=await one<{session:{openingCashMinor:number};expectedCashMinor:number;cashDifferenceMinor:number|null;
-      payments:Array<{method:'cash'|'external_card'|'manual_upi';transactions:number;amountMinor:number}>}>(
-      '/api/v1/register-sessions/'+id+'/summary');
+      payments:Array<{method:'cash'|'external_card'|'manual_upi';transactions:number;amountMinor:number}>;
+      cashSalesMinor:number;cashInMinor:number;cashOutMinor:number;cashRefundMinor:number;cashMovementCount:number;closeAuditCount:number;cashSnapshotDriftMinor:number}>(
+      '/api/v1/register-sessions/'+id+'/summary',{signal:AbortSignal.timeout(15000)});
     return {id,registerId:'',storeId:'',openedAt:'',
       openingCashMinor:summary.session.openingCashMinor,closedAt:iso(closed.closedAt),
       countedCashMinor:closed.closingCashMinor,expectedCashMinor:summary.expectedCashMinor,
       varianceMinor:summary.cashDifferenceMinor??0,
       summary:{orderCount:summary.payments.reduce((n,t)=>n+t.transactions,0),
         totalMinor:summary.payments.reduce((n,t)=>n+t.amountMinor,0),
-        byTender:summary.payments.map(t=>({method:t.method,amountMinor:t.amountMinor}))}};
+        byTender:summary.payments.map(t=>({method:t.method,amountMinor:t.amountMinor})),
+        cashSalesMinor:summary.cashSalesMinor,cashInMinor:summary.cashInMinor,
+        cashOutMinor:summary.cashOutMinor,cashRefundMinor:summary.cashRefundMinor,
+        cashMovementCount:summary.cashMovementCount,closeAuditCount:summary.closeAuditCount,
+        cashSnapshotDriftMinor:summary.cashSnapshotDriftMinor}};
   },
   checkout: async (body:CheckoutBody) => {
     checkoutRequestSchema.parse(body);

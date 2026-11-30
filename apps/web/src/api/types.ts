@@ -54,7 +54,7 @@ export type RegisterSession = {
   id: Id; registerId: Id; storeId: Id; openedAt: string; closedAt?: string | null; openingCashMinor: Money;
   /** Present when closed. */
   expectedCashMinor?: Money; countedCashMinor?: Money; varianceMinor?: Money;
-  summary?: { orderCount: number; totalMinor: Money; byTender: { method: TenderMethod; amountMinor: Money }[] };
+  summary?: { orderCount: number; totalMinor: Money; byTender: { method: TenderMethod; amountMinor: Money }[]; cashSalesMinor?: Money; cashInMinor?: Money; cashOutMinor?: Money; cashRefundMinor?: Money; cashMovementCount?: number; closeAuditCount?: number; cashSnapshotDriftMinor?: Money };
 };
 export type OrderLine = { id: Id; variantId: Id; name: string; sku: string; quantity: number; unitPriceMinor: Money; discountMinor: Money; taxMinor: Money; totalMinor: Money; taxMode?:'exclusive'|'inclusive'; taxableMinor?:Money; returnedQuantity?: number };
 export type Payment = { id: Id; method: TenderMethod; amountMinor: Money; changeMinor?: Money; reference?: string | null; confirmedBy?: 'cashier' | 'gateway'; attestedByUserId?:Id|null };
@@ -103,7 +103,7 @@ export type ImportPreview = {
 };
 
 export type Transfer = { id: Id; fromStoreId: Id; toStoreId: Id; status: 'in_transit' | 'received'; lines: { variantId: Id; quantity: number }[]; createdAt: string; receivedAt?: string | null };
-export type CashMovement = { id: Id; amountMinor: Money; reason: string };
+export type CashMovement = { id: Id; amountMinor: Money; reason: string; createdAt?: number; actorId?: Id; idempotencyKey?: Id | null };
 
 export type PlanSummary = { plan: 'free' | 'pro' | 'business'; limits: { stores: number; registers: number; products: number }; usage: { stores: number; registers: number; products: number }; providerConnected: boolean };
 
@@ -166,10 +166,11 @@ export interface Api {
   getPurchaseOrder(id: Id): Promise<PurchaseOrderDetail>;
   createPurchaseOrder(body: { storeId: Id; supplierId: Id; items: { variantId: Id; quantity: number; unitCostMinor: Money }[] }): Promise<PurchaseOrderDetail>;
   receivePurchaseOrder(id: Id, body: { items: { itemId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<void>;
-  addCashMovement(sessionId: Id, body: { amountMinor: Money; reason: string }): Promise<CashMovement>;
+  listCashMovements(sessionId: Id, cursor?: string | null): Promise<Page<CashMovement>>;
+  addCashMovement(sessionId: Id, body: { idempotencyKey: Id; amountMinor: Money; reason: string }): Promise<CashMovement>;
   openSession(body: { registerId: Id; openingCashMinor: Money }): Promise<RegisterSession>;
   activeSession(registerId: Id): Promise<RegisterSession | null>;
-  closeSession(id: Id, body: { countedCashMinor: Money; notes?: string }): Promise<RegisterSession>;
+  closeSession(id: Id, body: { countedCashMinor: Money; notes?: string; idempotencyKey?: Id }): Promise<RegisterSession>;
   checkout(body: CheckoutBody): Promise<Receipt>;
   listOrders(params: { storeId: Id; from?: string; to?: string }): Promise<Order[]>;
   getOrder(id: Id): Promise<Order>;

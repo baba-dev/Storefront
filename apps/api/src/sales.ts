@@ -53,48 +53,179 @@ sales.get('/register-sessions/active',async c=>{
 });
 sales.get('/register-sessions/:id/summary',async c=>{
  const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
- const session=await c.env.DB.prepare('SELECT id,opening_cash_minor AS openingCashMinor,closed_at AS closedAt,closing_cash_minor AS closingCashMinor,expected_cash_at_close_minor AS expectedCashAtCloseMinor,cash_variance_at_close_minor AS cashVarianceAtCloseMinor FROM register_sessions WHERE id=? AND organization_id=?').bind(sessionId,p.organizationId).first();
+ const session=await c.env.DB.prepare('SELECT id,opening_cash_minor AS openingCashMinor,closed_at AS closedAt,closing_cash_minor AS closingCashMinor,expected_cash_at_close_minor AS expectedCashAtCloseMinor,cash_variance_at_close_minor AS cashVarianceAtCloseMinor,closed_by AS closedBy FROM register_sessions WHERE id=? AND organization_id=?').bind(sessionId,p.organizationId).first();
  if(!session)fail('NOT_FOUND','Register session not found.',404);
  const byMethod=await c.env.DB.prepare(`SELECT pay.method,COUNT(*) AS transactions,COALESCE(SUM(pay.amount_minor),0) AS amountMinor
  FROM order_payments pay JOIN orders o ON o.id=pay.order_id
  WHERE o.organization_id=? AND o.register_session_id=? AND o.status IN ('completed','partially_returned','returned')
  GROUP BY pay.method`).bind(p.organizationId,sessionId).all();
  const cash=byMethod.results.find(x=>x.method==='cash');
- const movements=await c.env.DB.prepare('SELECT COALESCE(SUM(amount_minor),0) AS amountMinor FROM cash_movements WHERE organization_id=? AND register_session_id=?').bind(p.organizationId,sessionId).first<{amountMinor:number}>();
+ const movements=await c.env.DB.prepare(`SELECT COUNT(*) AS movementCount,
+  COALESCE(SUM(amount_minor),0) AS amountMinor,
+  COALESCE(SUM(CASE WHEN amount_minor>0 THEN amount_minor ELSE 0 END),0) AS cashInMinor,
+  -COALESCE(SUM(CASE WHEN amount_minor<0 THEN amount_minor ELSE 0 END),0) AS cashOutMinor
+  FROM cash_movements WHERE organization_id=? AND register_session_id=?`)
+  .bind(p.organizationId,sessionId).first<{
+   movementCount:number;amountMinor:number;cashInMinor:number;cashOutMinor:number
+  }>();
  const refunds=await c.env.DB.prepare(`SELECT COALESCE(SUM(rf.amount_minor),0) AS amountMinor FROM refunds rf JOIN orders o ON o.id=rf.order_id WHERE rf.organization_id=? AND (rf.cash_session_id=? OR (rf.cash_session_id IS NULL AND o.register_session_id=?)) AND rf.method='cash'`).bind(p.organizationId,sessionId,sessionId).first<{amountMinor:number}>();
+ const audit=await c.env.DB.prepare(`SELECT COUNT(*) AS closeAuditCount
+  FROM audit_log WHERE organization_id=? AND action='register.closed' AND target_id=?`)
+  .bind(p.organizationId,sessionId).first<{closeAuditCount:number}>();
  const expected=Number(session.openingCashMinor)+Number(cash?.amountMinor??0)+Number(movements?.amountMinor??0)-Number(refunds?.amountMinor??0);
  const snapped=session.closedAt!==null && session.expectedCashAtCloseMinor!==null;
- return c.json(asData({session,payments:byMethod.results,expectedCashMinor:snapped?Number(session.expectedCashAtCloseMinor):expected,cashDifferenceMinor:snapped?Number(session.cashVarianceAtCloseMinor):session.closingCashMinor===null?null:Number(session.closingCashMinor)-expected}));
+ return c.json(asData({session,payments:byMethod.results,
+  cashSalesMinor:Number(cash?.amountMinor??0),
+  cashInMinor:Number(movements?.cashInMinor??0),
+  cashOutMinor:Number(movements?.cashOutMinor??0),
+  cashRefundMinor:Number(refunds?.amountMinor??0),
+  cashMovementCount:Number(movements?.movementCount??0),
+  closeAuditCount:Number(audit?.closeAuditCount??0),
+  cashSnapshotDriftMinor:snapped?expected-Number(session.expectedCashAtCloseMinor):0,
+  expectedCashMinor:snapped?Number(session.expectedCashAtCloseMinor):expected,
+  cashDifferenceMinor:snapped?Number(session.cashVarianceAtCloseMinor):
+   session.closingCashMinor===null?null:Number(session.closingCashMinor)-expected}));
+});
+// Server ledger for manager reconciliation. Cursor is a stable timestamp+UUID
+// pair so movements created in the same second never disappear between pages.
+sales.get('/register-sessions/:id/cash-movements',async c=>{
+ const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
+ if(!id.safeParse(sessionId).success)fail('VALIDATION_ERROR','Invalid shift ID.',422);
+ const belongs=await c.env.DB.prepare(
+  'SELECT 1 FROM register_sessions WHERE id=? AND organization_id=?'
+ ).bind(sessionId,p.organizationId).first();
+ if(!belongs)fail('NOT_FOUND','Register session not found.',404);
+ const limit=pageLimit(c.req.query('limit'));
+ const cursor=c.req.query('cursor')??'';
+ let beforeAt=0,beforeId='';
+ if(cursor){
+  const [time,entryId,...extra]=cursor.split(':');
+  beforeAt=Number(time);beforeId=entryId??'';
+  if(extra.length||!Number.isSafeInteger(beforeAt)||beforeAt<0||!id.safeParse(beforeId).success)
+   fail('VALIDATION_ERROR','Invalid cash ledger cursor.',422);
+ }
+ const range=cursor?' AND (cm.created_at<? OR (cm.created_at=? AND cm.id<?))':'';
+ const params:unknown[]=[p.organizationId,sessionId];
+ if(cursor)params.push(beforeAt,beforeAt,beforeId);
+ params.push(limit+1);
+ const rows=await c.env.DB.prepare(`
+  SELECT cm.id,cm.amount_minor AS amountMinor,cm.reason,cm.actor_id AS actorId,
+   cm.created_at AS createdAt,req.request_key AS idempotencyKey
+  FROM cash_movements cm
+   LEFT JOIN cash_movement_request_keys req ON req.movement_id=cm.id
+    AND req.organization_id=cm.organization_id AND req.register_session_id=cm.register_session_id
+  WHERE cm.organization_id=? AND cm.register_session_id=?${range}
+  ORDER BY cm.created_at DESC,cm.id DESC LIMIT ?
+ `).bind(...params).all<{
+  id:string;amountMinor:number;reason:string;actorId:string;createdAt:number;
+  idempotencyKey:string|null
+ }>();
+ const items=rows.results.slice(0,limit);
+ const last=items.at(-1);
+ return c.json({data:items,page:{
+  cursor:rows.results.length>limit && last?`${last.createdAt}:${last.id}`:null
+ }});
 });
 sales.post('/register-sessions/:id/cash-movements',async c=>{
- const p=requirePermission(c,'register:close'),session=await activeSession(c,c.req.param('id'));
- const body=parseBody(await jsonBody(c),z.object({amountMinor:z.number().int().safe().refine(x=>x!==0),reason:z.string().trim().min(3).max(180)}));
- const rowId=apiId();
- try{await c.env.DB.batch([
-  c.env.DB.prepare('INSERT INTO cash_movements(id,organization_id,register_session_id,actor_id,amount_minor,reason,created_at) VALUES(?,?,?,?,?,?,?)')
-  .bind(rowId,p.organizationId,session.id,p.userId,body.amountMinor,body.reason,now()),
-  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
-  .bind(apiId(),p.organizationId,p.userId,'cash.movement',session.id,JSON.stringify(body),now())
- ]);}catch(err){sqlError(err);}
- return c.json(asData({id:rowId,...body}),201);
+ const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
+ const body=parseBody(await jsonBody(c),z.object({
+  idempotencyKey:id,amountMinor:z.number().int().safe().refine(x=>x!==0),
+  reason:z.string().trim().min(3).max(180)
+ }));
+ if(c.req.header('Idempotency-Key')!==body.idempotencyKey)
+  fail('IDEMPOTENCY_REQUIRED','Cash movement requires matching Idempotency-Key header and body.',422);
+ const hash=await sha256(JSON.stringify({sessionId,amountMinor:body.amountMinor,reason:body.reason}));
+ const loadPrior=()=>c.env.DB.prepare(`SELECT request_hash AS hash,response_json AS response
+  FROM cash_movement_request_keys WHERE organization_id=? AND request_key=?`)
+  .bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
+ const replay=(prior:{hash:string;response:string})=>{
+  if(prior.hash!==hash)fail('DUPLICATE_IDEMPOTENCY_CONFLICT',
+   'This cash movement reference was already used for a different request.',409);
+  return c.json(JSON.parse(prior.response));
+ };
+ const prior=await loadPrior();
+ if(prior)return replay(prior);
+ const session=await activeSession(c,sessionId);
+ const rowId=apiId(),timestamp=now();
+ const receipt=asData({id:rowId,amountMinor:body.amountMinor,reason:body.reason,createdAt:timestamp});
+ try{
+  await c.env.DB.batch([
+   c.env.DB.prepare('INSERT INTO cash_movements(id,organization_id,register_session_id,actor_id,amount_minor,reason,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind(rowId,p.organizationId,session.id,p.userId,body.amountMinor,body.reason,timestamp),
+   c.env.DB.prepare(`INSERT INTO cash_movement_request_keys
+    (organization_id,request_key,register_session_id,request_hash,movement_id,response_json,created_at)
+    VALUES(?,?,?,?,?,?,?)`)
+    .bind(p.organizationId,body.idempotencyKey,session.id,hash,rowId,JSON.stringify(receipt),timestamp),
+   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind(apiId(),p.organizationId,p.userId,'cash.movement',rowId,
+     JSON.stringify({sessionId,amountMinor:body.amountMinor,reason:body.reason,
+      idempotencyKey:body.idempotencyKey}),timestamp)
+  ]);
+ }catch(err){
+  // A racing request may have committed the exact same key before this batch.
+  const committed=await loadPrior();
+  if(committed)return replay(committed);
+  sqlError(err);
+ }
+ return c.json(receipt,201);
 });
 sales.post('/register-sessions/:id/close',async c=>{
- const p=requirePermission(c,'register:close'),body=parseBody(await jsonBody(c),z.object({closingCashMinor:minor,notes:z.string().max(400).optional()}));
- const session=await activeSession(c,c.req.param('id'));
+ const p=requirePermission(c,'register:close'),sessionId=c.req.param('id');
+ const body=parseBody(await jsonBody(c),z.object({
+  closingCashMinor:minor,notes:z.string().trim().max(400).optional(),
+  // Optional for legacy clients; upgraded clients always supply a stable key.
+  idempotencyKey:id.optional()
+ }));
+ const requestKey=body.idempotencyKey??null;
+ const header=c.req.header('Idempotency-Key')??null;
+ if(header!==requestKey)fail('IDEMPOTENCY_REQUIRED',
+  'Close reference must match the Idempotency-Key header and request body.',422);
+ const hash=requestKey?await sha256(JSON.stringify({
+  sessionId,closingCashMinor:body.closingCashMinor,notes:body.notes??null
+ })):null;
+ type CloseRow={id:string;closedAt:number|null;closingCashMinor:number|null;
+  closeRequestKey:string|null;closeRequestHash:string|null};
+ const load=()=>c.env.DB.prepare(`SELECT id,closed_at AS closedAt,closing_cash_minor AS closingCashMinor,
+  close_request_key AS closeRequestKey,close_request_hash AS closeRequestHash
+  FROM register_sessions WHERE id=? AND organization_id=?`)
+  .bind(sessionId,p.organizationId).first<CloseRow>();
+ const accepted=(row:CloseRow|null)=>{
+  if(!row)fail('NOT_FOUND','Register session not found.',404);
+  if(row.closedAt===null)return null;
+  if(requestKey&&row.closeRequestKey===requestKey){
+   if(row.closeRequestHash!==hash)fail('DUPLICATE_IDEMPOTENCY_CONFLICT',
+    'This close reference has different counted cash or notes.',409);
+   return c.json(asData({id:sessionId,closedAt:row.closedAt,
+    closingCashMinor:row.closingCashMinor}));
+  }
+  fail('SESSION_CLOSED','This register session was already closed.',409);
+ };
+ const earlier=await load();
+ const completed=accepted(earlier);
+ if(completed)return completed;
  const timestamp=now();
  try{
-  const results=await c.env.DB.batch([
-   c.env.DB.prepare(`UPDATE register_sessions
+  const changed=await c.env.DB.prepare(`UPDATE register_sessions
     SET closed_at=?,closing_cash_minor=?,expected_cash_at_close_minor=${expectedCashSql},
-    cash_variance_at_close_minor=?-${expectedCashSql}
+    cash_variance_at_close_minor=?-${expectedCashSql},
+    closed_by=?,close_request_key=?,close_request_hash=?,close_notes=?
     WHERE id=? AND organization_id=? AND closed_at IS NULL`)
-   .bind(timestamp,body.closingCashMinor,body.closingCashMinor,session.id,p.organizationId),
-   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
-   .bind(apiId(),p.organizationId,p.userId,'register.closed',session.id,JSON.stringify(body),timestamp)
-  ]);
-  if((results[0]?.meta.changes??0)!==1)fail('SESSION_CLOSED','Session already closed.',409);
- }catch(err){sqlError(err);}
- return c.json(asData({id:session.id,closedAt:timestamp,closingCashMinor:body.closingCashMinor}));
+   .bind(timestamp,body.closingCashMinor,body.closingCashMinor,p.userId,
+    requestKey,hash,body.notes??null,sessionId,p.organizationId).run();
+  // D1 metadata may count the AFTER UPDATE audit-trigger INSERT as a
+  // separate change. A successful close is one updated session plus one audit.
+  // Only a zero-change UPDATE lost the close race.
+  if((changed.meta.changes??0)<1){
+   const race=accepted(await load());
+   if(race)return race;
+   fail('SESSION_CLOSED','Register closed concurrently.',409);
+  }
+ }catch(err){
+  const race=accepted(await load());
+  if(race)return race;
+  sqlError(err);
+ }
+ return c.json(asData({id:sessionId,closedAt:timestamp,closingCashMinor:body.closingCashMinor}));
 });
 sales.post('/checkout',async c=>{
  const p=requirePermission(c,'sales:create');

@@ -36,7 +36,7 @@ export const routePolicy=Object.fromEntries(Object.entries({
  'sales:refund':['POST /orders/:id/returns','POST /offline-recovery/reviews'],
  'register:open':['POST /register-sessions/open','GET /register-sessions/active'],
  'register:close':[
-  'GET /register-sessions/:id/summary','POST /register-sessions/:id/cash-movements',
+  'GET /register-sessions/:id/summary','GET /register-sessions/:id/cash-movements','POST /register-sessions/:id/cash-movements',
   'POST /register-sessions/:id/close'
  ],
  'reports:read':['GET /reports/summary','GET /reports/products'],

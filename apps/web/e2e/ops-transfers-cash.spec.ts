@@ -35,6 +35,61 @@ test.describe('inventory transfers (server list)', () => {
 });
 
 test.describe('cash in / out', () => {
+  test('lost cash and close responses recover with original request keys, never duplicating ledger entries', async ({ page }) => {
+    const api = await signIn(page);
+    await page.goto('/pos');
+    await page.getByLabel('Register').selectOption({ index: 1 });
+    await page.getByRole('button', { name: 'Open shift' }).click();
+    await page.getByRole('button', { name: /shift options/ }).click();
+    await page.getByRole('menuitem', { name: 'Cash in / out…' }).click();
+    await page.getByLabel(/Amount/).fill('10');
+    await page.getByLabel('Reason').fill('Added change float');
+    api.state.dropNextCashMovementResponse=true;
+    await page.getByRole('button', { name: /^Record/ }).click();
+    await expect(page.getByText('Outcome unknown — retry same reference')).toBeVisible();
+    // The tab refresh must not discard the original reference or offer a second
+    // independent movement. This is a live-mode UI with network mocks only.
+    await page.reload();
+    await page.getByRole('button',{name:/shift options/}).click();
+    await page.getByRole('menuitem',{name:'Close shift…'}).click();
+    await expect(page.getByText('Resolve cash in/out first')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Close shift'})).toBeDisabled();
+    await page.getByRole('button',{name:'Cancel'}).click();
+    await page.getByRole('button',{name:/shift options/}).click();
+    await page.getByRole('menuitem',{name:'Cash in / out…'}).click();
+    await expect(page.getByText('Outcome unknown — retry same reference')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Retry original reference'})).toBeEnabled();
+    expect(api.state.cashMovements).toHaveLength(1); // the server actually recorded the movement
+    await page.getByRole('button',{name:'Retry original reference'}).click();
+    await expect(page.getByText('Recorded by the server.')).toBeVisible();
+    expect(api.state.cashMovements).toHaveLength(1);
+    const moneyRequests=api.state.requests.filter(x=>x.path.includes('/cash-movements')&&x.method==='POST');
+    expect(moneyRequests).toHaveLength(2);
+    expect(new Set(moneyRequests.map(x=>x.headers['idempotency-key'])).size).toBe(1);
+    expect(moneyRequests[0]?.headers['idempotency-key']).toBe((moneyRequests[0]?.body as {idempotencyKey:string}).idempotencyKey);
+    await page.getByRole('button',{name:'Done'}).click();
+
+    await page.getByRole('button', { name: /shift options/ }).click();
+    await page.getByRole('menuitem', { name: 'Close shift…' }).click();
+    await page.getByLabel(/Counted cash/).fill('10');
+    api.state.dropNextCloseResponse=true;
+    await page.getByRole('button', { name: 'Close shift' }).click();
+    await expect(page.getByText('Shift-close outcome unknown')).toBeVisible();
+    // The server already closed this shift, so after refresh there is no
+    // active shift dialog. OpenShift must offer recovery by the same key.
+    await page.reload();
+    await expect(page.getByRole('button',{name:'Open shift'})).toBeVisible();
+    await page.getByLabel('Register').selectOption({index:1});
+    await expect(page.getByText('Unconfirmed previous shift close')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Open shift'})).toBeDisabled();
+    await page.getByRole('button', { name: 'Recover original close' }).click();
+    await expect(page.getByText('Previous shift close confirmed')).toBeVisible();
+    const closeRequests=api.state.requests.filter(x=>x.path.endsWith('/close')&&x.method==='POST');
+    expect(closeRequests).toHaveLength(2);
+    expect(new Set(closeRequests.map(x=>x.headers['idempotency-key'])).size).toBe(1);
+    expect(api.state.sessions).toHaveLength(1);
+  });
+
   test('records a pay-out, validates input and the server includes it in expected cash', async ({ page }) => {
     const api = await signIn(page);
     await page.goto('/pos');
@@ -58,5 +113,6 @@ test.describe('cash in / out', () => {
     await page.getByLabel(/Counted cash/).fill('80');
     await page.getByRole('button', { name: 'Close shift' }).click();
     await expect(page.getByTestId('shift-report')).toContainText('Cash balanced');
+    await expect(page.getByTestId('cash-movement-ledger')).toContainText('Bank drop');
   });
 });
