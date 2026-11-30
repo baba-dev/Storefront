@@ -102,7 +102,8 @@ export type ImportPreview = {
   validCount: number; errorCount: number;
 };
 
-export type Transfer = { id: Id; fromStoreId: Id; toStoreId: Id; status: 'in_transit' | 'received'; lines: { variantId: Id; quantity: number }[]; createdAt: string };
+export type Transfer = { id: Id; fromStoreId: Id; toStoreId: Id; status: 'in_transit' | 'received'; lines: { variantId: Id; quantity: number }[]; createdAt: string; receivedAt?: string | null };
+export type CashMovement = { id: Id; amountMinor: Money; reason: string };
 
 export type PlanSummary = { plan: 'free' | 'pro' | 'business'; limits: { stores: number; registers: number; products: number }; usage: { stores: number; registers: number; products: number }; providerConnected: boolean };
 
@@ -149,6 +150,8 @@ export interface Api {
   adjustInventory(body: { storeId: Id; variantId: Id; delta: number; reason: string; note?: string }, idempotencyKey: Id): Promise<InventoryItem>;
   createTransfer(body: { fromStoreId: Id; toStoreId: Id; lines: { variantId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<Transfer>;
   receiveTransfer(id: Id): Promise<Transfer>;
+  listTransfers(): Promise<Transfer[]>;
+  addCashMovement(sessionId: Id, body: { amountMinor: Money; reason: string }): Promise<CashMovement>;
   openSession(body: { registerId: Id; openingCashMinor: Money }): Promise<RegisterSession>;
   activeSession(registerId: Id): Promise<RegisterSession | null>;
   closeSession(id: Id, body: { countedCashMinor: Money; notes?: string }): Promise<RegisterSession>;

@@ -16,14 +16,14 @@ import { ErrorPanel } from '../../components/QueryBoundary';
 import type { Category, Register, RegisterSession } from '../../api';
 import { useCatalog, useStock, type Sellable } from './catalog';
 import { CartPanel } from './Cart';
-import { CloseShift, OpenShift } from './Shift';
+import { CashMovementDialog, CloseShift, OpenShift } from './Shift';
 import { PayDialog } from './PayDialog';
 import { UnsyncedSales } from './Unsynced';
+import { ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { useScanner } from './useScanner';
 import type { Receipt } from '../../api';
 
-const initials = (name: string) => name.replace(/[^\p{L}\p{N} ]/gu, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '•';
 const isEditableTarget = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
 
 export function Register() {
@@ -158,6 +158,7 @@ export function Register() {
   const [payOpen, setPayOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [cashOpen, setCashOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [stockConflict, setStockConflict] = useState<unknown>(null);
@@ -202,6 +203,7 @@ export function Register() {
           {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
           <Dropdown triggerClassName="sf-btn sf-btn-secondary" trigger={<><Clock size={18} aria-hidden />{registerName}<span className="sf-sr-only"> shift options</span></>} entries={[
             { type: 'label', id: 'l', label: `Opened ${formatDateTime(session.openedAt)}` },
+            { id: 'cash', label: 'Cash in / out…', onSelect: () => setCashOpen(true) },
             { id: 'close', label: 'Close shift…', onSelect: () => setCloseOpen(true) },
             { id: 'switch', label: 'Switch register', onSelect: () => setRegister(null) },
           ]} />
@@ -227,7 +229,7 @@ export function Register() {
                 return (
                   <li key={p.variantId}>
                     <button type="button" className="product-card" style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
-                      <span className="product-art" aria-hidden>{initials(p.productName)}</span>
+                      <ProductArtwork name={p.productName} variantId={p.variantId} imageUrl={p.imageUrl} />
                       <span className="product-body">
                         <strong>{p.productName}</strong>
                         <small>{p.variantName && p.variantName !== 'Default' ? p.variantName : p.sku}</small>
@@ -271,6 +273,7 @@ export function Register() {
       </Dialog>
 
       <Dialog wide open={!!receipt} onClose={() => setReceipt(null)} title="Receipt" footer={<Button onClick={() => setReceipt(null)}>Close</Button>}>{receipt ? <ReceiptActions receipt={receipt} /> : null}</Dialog>
+      <CashMovementDialog open={cashOpen} sessionId={session.id} onClose={() => setCashOpen(false)} />
       <CloseShift open={closeOpen} session={session} onClose={() => setCloseOpen(false)} onClosed={() => { setCloseOpen(false); void qc.invalidateQueries({ queryKey: ['session', validRegisterId] }); if (scope) void import('../../lib/offline-db').then((m) => m.clearCachedSession(scope)); }} />
     </div>
   );

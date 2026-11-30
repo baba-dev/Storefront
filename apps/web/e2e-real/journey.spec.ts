@@ -31,7 +31,7 @@ test('real Worker: sign up → register → product → stock → open shift →
   await sheet.getByLabel(/^Name/).fill('Real LED Lamp');
   await sheet.getByLabel('SKU').fill(`LAMP-${trace}`);
   await sheet.getByLabel('Barcode').fill(`89${Date.now().toString().slice(-11)}`);
-  await sheet.getByLabel(/Price/).fill('499.00');
+  await sheet.getByLabel(/^Price \(/).fill('499.00');
   await sheet.getByLabel(/Tax rate/).fill('18');
   await sheet.getByRole('button', { name: 'Create product' }).click();
   await expect(page.getByRole('cell', { name: /Real LED Lamp/ }).first()).toBeVisible();
@@ -75,7 +75,31 @@ test('real Worker: sign up → register → product → stock → open shift →
   await page.goto('/inventory');
   await expect(page.getByRole('cell', { name: '9', exact: true })).toBeVisible();
 
+  // 6b. cash in against the real drawer, transfers tab without a second store, Woo recovery hint
+  await page.goto('/pos');
+  await page.getByRole('button', { name: /shift options/ }).click();
+  await page.getByRole('menuitem', { name: 'Cash in / out…' }).click();
+  await page.getByLabel(/Amount/).fill('50');
+  await page.getByLabel('Reason').fill('Float top-up');
+  await page.getByRole('button', { name: /^Record/ }).click();
+  await expect(page.getByText('Recorded by the server.')).toBeVisible();
+  await page.getByRole('button', { name: 'Done' }).click();
+
+  await page.goto('/inventory');
+  await page.getByRole('tab', { name: 'Transfers' }).click();
+  await expect(page.getByText('Add a second store to transfer stock.')).toBeVisible();
+  await expect(page.getByText('No transfers yet')).toBeVisible();
+
+  await page.goto('/integrations');
+  await page.getByLabel(/Store URL/).fill('https://woo-unreachable.invalid');
+  await page.getByLabel(/Consumer key/).fill('ck_fake');
+  await page.getByLabel(/Consumer secret/).fill('cs_fake');
+  await page.getByRole('button', { name: 'Connect store' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: /check the details|could not reach|rejected|temporarily unavailable|not permitted/i }).first()).toBeVisible();
+  await expect(page.getByLabel(/Consumer secret/)).toHaveValue('');
+
   // 7. close shift (server-computed report)
+  await page.goto('/pos');
   await page.goto('/pos');
   await page.getByRole('button', { name: /shift options/ }).click();
   await page.getByRole('menuitem', { name: 'Close shift…' }).click();

@@ -1,17 +1,22 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { Boxes, FlaskConical, ShieldCheck } from 'lucide-react';
+import { Store, FlaskConical, ShieldCheck } from 'lucide-react';
 import { Banner, Button, Field, Input, Panel } from '@storefront/ui';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { useSession } from '../../state/session';
 import { liveApi } from '../../api';
 
 export function Brand() {
-  return <span className="brand"><span className="brand-mark"><Boxes size={21} aria-hidden /></span><strong>Storefront</strong></span>;
+  return <span className="brand"><span className="brand-mark"><Store size={21} aria-hidden /></span><strong>Storefront</strong></span>;
 }
 function AuthLayout({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
-    <main className="auth-wrap" id="main">
+    <main className="auth-wrap auth-layout" id="main">
+      <aside className="auth-story" aria-label="Retail, beautifully run">
+        <img className="auth-artwork" src="/artwork/boutique-v1.webp" alt="" width="900" height="1350" fetchPriority="high" />
+        <div className="auth-story-copy"><span className="auth-kicker">A little shop. A big ambition.</span><h2>Retail,<br />beautifully run.</h2><p>From your first customer to your next location. Make room for what you love.</p></div>
+        <span className="auth-story-foot">YOUR COUNTER. YOUR CATALOG. YOUR STOREFRONT.</span>
+      </aside>
       <div className="sf-panel auth-card">
         <Brand />
         <div><h1>{title}</h1><p className="muted" style={{ marginTop: 6 }}>{subtitle}</p></div>

@@ -1,7 +1,7 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import type {
   Api, Category, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
-  ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus, PlanSummary,
+  ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus, PlanSummary, CashMovement,
 } from './types';
 import { checkoutRequestSchema, type AuthSession as ServerSession, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
 import { parseCatalogCsv, type CatalogRow } from './catalog-import';
@@ -58,9 +58,9 @@ const unsupported = (feature: string): never => {
 
 
 type ArrayTransfer={id:string;fromStoreId:string;toStoreId:string;variantId:string;quantity:number;status:string;createdAt:number};
-const asTransfer=(r:ArrayTransfer):Transfer=>({id:r.id,fromStoreId:r.fromStoreId,toStoreId:r.toStoreId,
+const asTransfer=(r:ArrayTransfer & {receivedAt?:number|null}):Transfer=>({id:r.id,fromStoreId:r.fromStoreId,toStoreId:r.toStoreId,
   lines:[{variantId:r.variantId,quantity:r.quantity}],status:r.status==='received'?'received':'in_transit',
-  createdAt:iso(r.createdAt)});
+  createdAt:iso(r.createdAt),receivedAt:r.receivedAt?iso(r.receivedAt):null});
 const importCache=new Map<string,{rows:CatalogRow[];storeId?:string}>();
 const reportQuery=(p:{storeId?:string;from?:string;to?:string})=>{
   const parse=(day:string)=>{const ms=Date.parse(day+'T00:00:00Z');if(!Number.isFinite(ms))throw new Error('Invalid report date.');return Math.floor(ms/1000);};
@@ -232,6 +232,8 @@ export const liveApi: Api = {
     if(!record)throw new StorefrontApiError('RELOAD_REQUIRED','Transfer received. Refresh transfers to view it.',409);
     return asTransfer(record);
   },
+  listTransfers: async () => (await many<ArrayTransfer & {receivedAt?:number|null}>('/api/v1/inventory/transfers')).map(asTransfer),
+  addCashMovement: (sessionId,body) => one<CashMovement>('/api/v1/register-sessions/'+sessionId+'/cash-movements',{method:'POST',json:body}),
   openSession: async (body) => {
     const opened=await one<RegisterSession>('/api/v1/register-sessions/open',{method:'POST',json:body});
     const registers=await many<Register>('/api/v1/registers');

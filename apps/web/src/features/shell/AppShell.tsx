@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
   BarChart3, Boxes, Check, ChevronDown, Command, LayoutDashboard, LogOut, Menu, Monitor, Moon, Package, PlugZap, ScanBarcode, Search,
-  Settings2, ShoppingBag, Sun, Users, Wifi, WifiOff,
+  Settings2, ShoppingBag, Store, Sun, Users, Wifi, WifiOff,
 } from 'lucide-react';
 import { Banner, Button, ConfirmDialog, Dialog, Dropdown, IconButton, SearchInput, useAnnounce, useToast, type MenuEntry } from '@storefront/ui';
 import { useSession } from '../../state/session';
@@ -170,7 +170,7 @@ export function AppShell() {
       <div className="app">
         {navOpen ? <button className="scrim" aria-label="Close menu" onClick={() => setNavOpen(false)} /> : null}
         <aside className="sidebar sf-no-print" data-open={navOpen} aria-label="Primary">
-          <Link to="/" className="brand" aria-label="Storefront home"><span className="brand-mark"><Boxes size={20} aria-hidden /></span><strong>Storefront</strong></Link>
+          <Link to="/" className="brand" aria-label="Storefront home"><span className="brand-mark"><Store size={20} aria-hidden /></span><strong>Storefront</strong></Link>
           <nav className="nav" aria-label="Main navigation">
             {allowed.map((g) => (
               <div key={g.title} role="group" aria-label={g.title}>

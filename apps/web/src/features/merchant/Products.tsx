@@ -5,6 +5,7 @@ import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, Search
 import type { Category, ImportPreview, Product, Variant } from '../../api';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
+import { ProductArtwork } from '../../components/ProductArtwork';
 import { PageHead } from '../../components/PageHead';
 import { QueryBoundary } from '../../components/QueryBoundary';
 import { describeError, type FriendlyError } from '../../lib/errors';
@@ -185,7 +186,7 @@ export function Products() {
             footer={<span>{rows.length} product{rows.length === 1 ? '' : 's'}</span>}
             columns={[
               ...(canWrite ? [{ key: 'sel', header: 'Select', render: (p: Product) => <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><Checkbox aria-label={`Select ${p.name}`} label={<span className="sf-sr-only">Select {p.name}</span>} checked={selected.has(p.id)} onChange={() => toggle(p.id)} /></span> }] : []),
-              { key: 'n', header: 'Product', sortValue: (p) => p.name, render: (p) => <><span className="cell-strong">{p.name}</span><span className="cell-sub">{p.variants.length} variant{p.variants.length === 1 ? '' : 's'} · {p.variants.map((v) => v.sku).join(', ')}</span></> },
+              { key: 'n', header: 'Product', sortValue: (p) => p.name, render: (p) => <div className="catalog-product"><ProductArtwork compact name={p.name} variantId={p.variants[0]?.id} imageUrl={p.imageUrl} /><div><span className="cell-strong">{p.name}</span><span className="cell-sub">{p.variants.length} variant{p.variants.length === 1 ? '' : 's'} · {p.variants.map((v) => v.sku).join(', ')}</span></div></div> },
               { key: 'c', header: 'Category', sortValue: (p) => catName.get(p.categoryId ?? '') ?? '', render: (p) => catName.get(p.categoryId ?? '') ?? <span className="muted">Uncategorised</span> },
               { key: 'p', header: 'Price', align: 'right', sortValue: (p) => Math.min(...p.variants.map((v) => v.priceMinor)), render: (p) => { const ps = p.variants.map((v) => v.priceMinor); const lo = Math.min(...ps); const hi = Math.max(...ps); return lo === hi ? fmt(lo) : `${fmt(lo)} – ${fmt(hi)}`; } },
               { key: 's', header: 'Status', render: (p) => <StatusBadge tone={p.active ? 'success' : 'neutral'}>{p.active ? 'Active' : 'Inactive'}</StatusBadge> },

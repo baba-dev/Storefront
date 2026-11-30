@@ -7,6 +7,7 @@ import { useSession } from '../../state/session';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { digitsToMinor, minorDigits, parseMajor } from '../../lib/money';
 import { useMoney } from '../../components/useMoney';
+import { isOutcomeUnknown } from '../../state/sales-queue';
 import { tenderLabel } from '../../lib/receipt-text';
 import { formatDateTime } from '../../lib/format';
 
@@ -81,6 +82,49 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
           <Field label={`Counted cash (${currency})`} error={counted && minor === null ? 'Enter an amount like 1250.00' : undefined}><Input inputMode="decimal" value={counted} onChange={(e) => setCounted(e.target.value)} data-autofocus /></Field>
           <Field label="Notes (optional)"><Input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
           <StatusBadge tone="info">Closing ends this register session. Open a new one to keep selling.</StatusBadge>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+/** Pay-in / pay-out for the open drawer. The endpoint has no idempotency key, so an unknown outcome is never auto-retried. */
+export function CashMovementDialog({ open, sessionId, onClose }: { open: boolean; sessionId: string; onClose: () => void }) {
+  const { api } = useSession();
+  const { fmt, currency, locale } = useMoney();
+  const [dir, setDir] = useState<'in' | 'out'>('in');
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<FriendlyError | null>(null);
+  const [unknown, setUnknown] = useState(false);
+  const [done, setDone] = useState<number | null>(null);
+  const minor = parseMajor(amount, currency, locale);
+  const valid = minor !== null && minor > 0 && reason.trim().length >= 3;
+
+  const submit = async () => {
+    if (!valid || minor === null) return;
+    setBusy(true); setError(null);
+    try { await api.addCashMovement(sessionId, { amountMinor: dir === 'in' ? minor : -minor, reason: reason.trim() }); setDone(dir === 'in' ? minor : -minor); }
+    catch (e) { setError(describeError(e)); if (isOutcomeUnknown(e)) setUnknown(true); }
+    finally { setBusy(false); }
+  };
+  const close = () => { setDone(null); setAmount(''); setReason(''); setError(null); setUnknown(false); onClose(); };
+
+  return (
+    <Dialog open={open} onClose={close} title="Cash in / out" description="Record money added to or taken from the drawer outside of sales (float top-up, bank drop, petty cash)." dismissible={!busy}
+      footer={done !== null ? <Button onClick={close}>Done</Button> : <><Button variant="secondary" onClick={close} disabled={busy}>Cancel</Button><Button loading={busy} disabled={!valid || unknown} onClick={submit}>{valid && minor !== null ? `Record ${dir === 'in' ? '+' : '−'}${fmt(minor)}` : 'Record'}</Button></>}>
+      {done !== null ? (
+        <Banner tone="success" title="Recorded by the server." role="status">{done > 0 ? 'Cash in' : 'Cash out'} of {fmt(Math.abs(done))}. It will be included in the expected cash when you close the shift.</Banner>
+      ) : (
+        <div className="stack">
+          {error ? <Banner tone="danger" title={unknown ? 'Not confirmed — do not repeat this yet.' : error.title}>{unknown ? 'We could not confirm whether this was recorded. Check the shift report before trying again, so the drawer is not adjusted twice.' : error.message}</Banner> : null}
+          <div role="radiogroup" aria-label="Direction" className="method-tabs" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+            <button type="button" role="radio" aria-checked={dir === 'in'} className="method" onClick={() => setDir('in')} disabled={unknown}>Cash in</button>
+            <button type="button" role="radio" aria-checked={dir === 'out'} className="method" onClick={() => setDir('out')} disabled={unknown}>Cash out</button>
+          </div>
+          <Field label={`Amount (${currency})`} error={amount && (minor === null || minor <= 0) ? 'Enter an amount above 0' : undefined}><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={unknown} data-autofocus /></Field>
+          <Field label="Reason" hint="At least 3 characters. Shown in the audit trail." error={reason && reason.trim().length < 3 ? 'Add a short reason' : undefined}><Input value={reason} maxLength={180} onChange={(e) => setReason(e.target.value)} disabled={unknown} /></Field>
         </div>
       )}
     </Dialog>
