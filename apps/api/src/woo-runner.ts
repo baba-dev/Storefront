@@ -21,18 +21,21 @@ async function claim(env:Bindings,table:'woo_jobs'|'sync_inbox'|'woo_outbox'):Pr
   `SELECT j.id,j.connection_id AS connectionId,j.kind,j.target_id AS targetId,
   j.payload_json AS payloadJson,j.attempts FROM woo_jobs j
   JOIN woo_settings s ON s.connection_id=j.connection_id
+  JOIN integration_connections c ON c.id=j.connection_id AND c.state='connected'
   WHERE ((j.state IN ('pending','retry') AND j.next_attempt_at<=?) OR
    (j.state='leased' AND j.lease_until<?)) ${allowed}
   ORDER BY j.next_attempt_at,j.created_at LIMIT 1`:
   table==='sync_inbox'?
   `SELECT j.id,j.connection_id AS connectionId,j.event_type AS eventType,j.payload_json AS payloadJson,j.attempts
   FROM sync_inbox j JOIN woo_settings s ON s.connection_id=j.connection_id
+  JOIN integration_connections c ON c.id=j.connection_id AND c.state='connected'
   WHERE ((j.state IN ('pending','retry') AND j.next_attempt_at<=?) OR
    (j.state='processing' AND j.lease_until<?)) ${allowed}
   ORDER BY j.created_at LIMIT 1`:
   `SELECT j.id,j.connection_id AS connectionId,j.mapping_id AS mappingId,j.store_id AS storeId,
   j.desired_quantity AS desiredQuantity,j.local_stock_version AS localStockVersion,j.attempts
   FROM woo_outbox j JOIN woo_settings s ON s.connection_id=j.connection_id
+  JOIN integration_connections c ON c.id=j.connection_id AND c.state='connected'
   WHERE ((j.state IN ('pending','retry') AND j.next_attempt_at<=?) OR
    (j.state='leased' AND j.lease_until<?)) ${allowed}
   ORDER BY j.next_attempt_at,j.created_at LIMIT 1`;

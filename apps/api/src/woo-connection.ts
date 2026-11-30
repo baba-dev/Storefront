@@ -36,6 +36,16 @@ export async function loadWoo(env:Bindings,id:string):Promise<WooConnection>{
   config:JSON.parse(row.configJson) as WooConfig,storeId:row.storeId,cutoverAt:row.cutoverAt};
 }
 export async function remote(env:Bindings,conn:WooConnection,input:WooRequest):Promise<Response>{
+ // A leased worker may hold stale settings after a pause/reconnect. Recheck
+ // before network I/O; D1 triggers also fence subsequent mutations.
+ const live=await env.DB.prepare(`SELECT s.state AS syncState
+  FROM integration_connections c JOIN woo_settings s ON s.connection_id=c.id
+  WHERE c.id=? AND c.organization_id=? AND c.provider='woocommerce' AND c.state='connected'`)
+  .bind(conn.id,conn.organizationId).first<{syncState:string}>();
+ if(!live)throw new WooFault('WOO_CONNECTION_SUPERSEDED',false);
+ if(live.syncState==='quarantined'||(live.syncState!=='active'&&
+    (input.method==='PUT'||input.kind==='orders'||input.kind==='refunds')))
+  throw new WooFault('WOO_CONNECTION_PAUSED',false);
  if(conn.state==='quarantined'||(conn.state!=='active'&&(input.method==='PUT'||input.kind==='orders'||input.kind==='refunds')))
   throw new WooFault('WOO_CONNECTION_PAUSED',false);
  const credential=JSON.parse(await decryptWoo(env,conn.config.cipher)) as WooCredentials;
