@@ -51,6 +51,11 @@ test.describe('cash in / out', () => {
     // independent movement. This is a live-mode UI with network mocks only.
     await page.reload();
     await page.getByRole('button',{name:/shift options/}).click();
+    await page.getByRole('menuitem',{name:'Close shift…'}).click();
+    await expect(page.getByText('Resolve cash in/out first')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Close shift'})).toBeDisabled();
+    await page.getByRole('button',{name:'Cancel'}).click();
+    await page.getByRole('button',{name:/shift options/}).click();
     await page.getByRole('menuitem',{name:'Cash in / out…'}).click();
     await expect(page.getByText('Outcome unknown — retry same reference')).toBeVisible();
     await expect(page.getByRole('button',{name:'Retry original reference'})).toBeEnabled();
@@ -108,5 +113,6 @@ test.describe('cash in / out', () => {
     await page.getByLabel(/Counted cash/).fill('80');
     await page.getByRole('button', { name: 'Close shift' }).click();
     await expect(page.getByTestId('shift-report')).toContainText('Cash balanced');
+    await expect(page.getByTestId('cash-movement-ledger')).toContainText('Bank drop');
   });
 });
