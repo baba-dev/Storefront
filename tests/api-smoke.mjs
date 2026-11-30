@@ -86,15 +86,18 @@ const detail=await req('GET','/orders/'+orderId,undefined,owner);
 assert.equal(detail.data.data.items.length,1);
 const sum=await req('GET','/reports/summary',undefined,owner);
 assert.equal(sum.data.data.orderCount,1);
-const refund=await req('POST','/orders/'+orderId+'/returns',{
+const refundKey=crypto.randomUUID();
+const originalRefund={idempotencyKey:refundKey,registerSessionId:shiftId,
  reason:'Customer returned the item',method:'cash',
- items:[{orderItemId:detail.data.data.items[0].id,quantity:1,restock:true}]
-},owner,201);
+ items:[{orderItemId:detail.data.data.items[0].id,quantity:1,restock:true}]};
+const refund=await req('POST','/orders/'+orderId+'/returns',originalRefund,owner,201,refundKey);
 assert.equal(refund.data.data.amountMinor,49900);
+const refundReplay=await req('POST','/orders/'+orderId+'/returns',originalRefund,owner,200,refundKey);
+assert.equal(refundReplay.data.data.id,refund.data.data.id,'Refund replay must preserve refund ID');
+const duplicateRefundKey=crypto.randomUUID();
 await req('POST','/orders/'+orderId+'/returns',{
- reason:'Duplicate return',method:'cash',
- items:[{orderItemId:detail.data.data.items[0].id,quantity:1,restock:true}]
-},owner,409);
+ ...originalRefund,idempotencyKey:duplicateRefundKey,reason:'Duplicate return'
+},owner,409,duplicateRefundKey);
 const balance=await req('GET','/inventory?storeId='+owner.storeId,undefined,owner);
 assert.equal(balance.data.data[0].quantity,1,'Refund restocks the sold unit exactly once');
 const sessionSummary=await req('GET','/register-sessions/'+shiftId+'/summary',undefined,owner);

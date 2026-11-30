@@ -82,18 +82,22 @@ test.describe('real HTTP contract gates · local Wrangler + D1 (no network mocks
     const detail = await get<{data:{items:Array<{id:string}>}}>(request, '/orders/'+purchased.data.id);
     const itemId = detail.data.items[0]?.id;
     expect(itemId).toBeTruthy();
+    const key=crypto.randomUUID();
     const refundPayload = {
+      idempotencyKey:key,registerSessionId:shift,
       reason: 'One item returned by customer', method: 'cash',
       items: [{orderItemId:itemId,quantity:1,restock:true}],
     };
-    const firstRefund = await post<{data:{amountMinor:number;refundVerification:string}}>(
-      request, '/orders/'+purchased.data.id+'/returns', refundPayload, owner);
+    const firstRefund = await post<{data:{id:string;amountMinor:number;refundVerification:string}}>(
+      request, '/orders/'+purchased.data.id+'/returns', refundPayload, owner,201,key);
     expect(firstRefund.data.amountMinor).toBe(2500);
     expect(firstRefund.data.refundVerification).toBe('cashier_attested');
-
+    const replay = await post<{data:{id:string}}>(request, '/orders/'+purchased.data.id+'/returns',refundPayload,owner,200,key);
+    expect(replay.data.id).toBe(firstRefund.data.id);
+    const excessKey=crypto.randomUUID();
     const excess = await request.post('/api/v1/orders/'+purchased.data.id+'/returns', {
-      data:{...refundPayload,items:[{orderItemId:itemId,quantity:2,restock:true}]},
-      headers:{'x-csrf-token':owner.csrfToken},
+      data:{...refundPayload,idempotencyKey:excessKey,items:[{orderItemId:itemId,quantity:2,restock:true}]},
+      headers:{'x-csrf-token':owner.csrfToken,'idempotency-key':excessKey},
     });
     expect(excess.status()).toBe(409);
     const stock = await get<{data:Array<{variantId:string;quantity:number}>}>(

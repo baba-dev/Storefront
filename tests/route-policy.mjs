@@ -1,0 +1,50 @@
+/**
+ * Explicit source-of-truth audit inventory for HTTP authorization review.
+ * Enforcement is in Hono requirePermission/can(); this manifest is used to fail
+ * CI when a new route has not been reviewed and classified.
+ * 'session' = authenticated org context, 'public' = explicit endpoint-specific gates.
+ * GET /orders and GET /orders/:id/receipt additionally allow cashier-only own sales.
+ */
+export const routePolicy=Object.fromEntries(Object.entries({
+ public:[
+  'POST /auth/register','POST /auth/login','POST /auth/verification/resend',
+  'POST /auth/verify-email','POST /auth/forgot-password','POST /auth/reset-password',
+  'POST /auth/invitations/accept','POST /webhooks/woocommerce/:connectionId'
+ ],
+ session:[
+  'GET /auth/me','POST /auth/logout','POST /auth/select-organization',
+  'GET /organization','GET /stores','GET /registers'
+ ],
+ 'members:manage':[
+  'PATCH /organization','POST /stores','PATCH /stores/:id','POST /registers',
+  'GET /team','POST /team/invitations','GET /team/invitations',
+  'PATCH /team/:id','DELETE /team/:id'
+ ],
+ 'catalog:read':['GET /categories','GET /products','GET /products/:id','GET /variants','GET /media/:id'],
+ 'catalog:write':['POST /categories','PATCH /products/:id','PATCH /variants/:id','POST /media'],
+ 'catalog:price':['POST /products','POST /variants','POST /catalog/imports'],
+ 'inventory:read':[
+  'GET /inventory','GET /inventory/movements','GET /inventory/transfers',
+ ],
+ 'purchasing:read':['GET /suppliers','GET /purchase-orders','GET /purchase-orders/:id'],
+ 'inventory:write':[
+  'POST /inventory/adjustments','POST /inventory/transfers','POST /inventory/transfers/:id/receive',
+  'POST /suppliers','PATCH /suppliers/:id','POST /purchase-orders','POST /purchase-orders/:id/receive'
+ ],
+ 'sales:create':['POST /checkout','GET /customers','POST /customers','GET /customers/:id'],
+ 'sales:read':['PATCH /customers/:id','GET /orders','GET /orders/:id','GET /orders/:id/receipt'],
+ 'sales:refund':['POST /orders/:id/returns'],
+ 'register:open':['POST /register-sessions/open','GET /register-sessions/active'],
+ 'register:close':[
+  'GET /register-sessions/:id/summary','POST /register-sessions/:id/cash-movements',
+  'POST /register-sessions/:id/close'
+ ],
+ 'reports:read':['GET /reports/summary','GET /reports/products'],
+ 'billing:manage':['GET /billing/plan'],
+ 'integrations:manage':[
+  'POST /integrations/woocommerce/connect','GET /integrations/woocommerce/status',
+  'POST /integrations/woocommerce/sync','GET /integrations/woocommerce/events',
+  'POST /integrations/woocommerce/sync-orders','GET /integrations/woocommerce/orders',
+  'POST /integrations/woocommerce/push-stock'
+ ],
+}).flatMap(([permission, routes])=>routes.map(route=>[route,permission])));

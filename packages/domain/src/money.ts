@@ -10,6 +10,7 @@ export type CartLine = Readonly<{
   unitPriceMinor: number;
   discountMinor?: number;
   taxRateBps?: number;
+  taxMode?: 'exclusive' | 'inclusive';
 }>;
 
 const assertMinor = (n: number, label: string): void => {
@@ -26,11 +27,15 @@ export function calculateLine(line: CartLine) {
   if (discountMinor > subtotalMinor) throw new RangeError('Discount cannot exceed subtotal');
   const taxRateBps = line.taxRateBps ?? 0;
   if (!Number.isSafeInteger(taxRateBps) || taxRateBps < 0 || taxRateBps > 10000) throw new RangeError('invalid taxRateBps');
-  const taxableMinor = subtotalMinor - discountMinor;
-  // Integer half-up rounding using BigInt avoids floating-point precision drift.
-  const taxMinor = Number((BigInt(taxableMinor) * BigInt(taxRateBps) + 5000n) / 10000n);
+  const discountedMinor = subtotalMinor - discountMinor;
+  const taxMode = line.taxMode ?? 'exclusive';
+  if (taxMode !== 'exclusive' && taxMode !== 'inclusive') throw new RangeError('invalid tax mode');
+  // Inclusive prices contain tax. Exclusive prices add it. All intermediate math is BigInt.
+  const rate=BigInt(taxRateBps), gross=BigInt(discountedMinor);
+  const base=taxMode==='inclusive' ? 10000n+rate : 10000n;
+  const taxMinor = Number((gross*rate + base/2n) / base);
   assertMinor(taxMinor, 'taxMinor');
-  const totalMinor = taxableMinor + taxMinor;
+  const totalMinor = taxMode==='inclusive' ? discountedMinor : discountedMinor + taxMinor;
   assertMinor(totalMinor, 'totalMinor');
   return { subtotalMinor, discountMinor, taxMinor, totalMinor };
 }

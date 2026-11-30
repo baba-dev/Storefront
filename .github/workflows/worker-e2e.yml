@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [merchant, contracts, recovery]
+        suite: [merchant, contracts, recovery, integrity, roles, transfers, auth, money]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +36,7 @@ jobs:
         run: pnpm --filter @storefront/web exec playwright test --config playwright.worker.config.ts e2e-worker/${{ matrix.suite }}.spec.ts
         env:
           CI: 'true'
+          STOREFRONT_TEST_PEPPER: ci-only-not-a-production-secret-1234567890abcdef
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

@@ -38,7 +38,7 @@ export type TeamMember = { id: Id; name: string; email: string; role: Storefront
 export type Category = { id: Id; name: string };
 export type Variant = {
   id: Id; productId: Id; name: string; sku: string; barcode?: string | null;
-  priceMinor: Money; currency: string; taxRateBps?: number; trackStock: boolean; allowBackorder?: boolean;
+  priceMinor: Money; currency: string; taxRateBps?: number; taxMode?:'exclusive'|'inclusive'; trackStock: boolean; allowBackorder?: boolean;
 };
 export type Product = {
   id: Id; name: string; categoryId?: Id | null; description?: string; imageUrl?: string | null; active: boolean;
@@ -56,8 +56,8 @@ export type RegisterSession = {
   expectedCashMinor?: Money; countedCashMinor?: Money; varianceMinor?: Money;
   summary?: { orderCount: number; totalMinor: Money; byTender: { method: TenderMethod; amountMinor: Money }[] };
 };
-export type OrderLine = { id: Id; variantId: Id; name: string; sku: string; quantity: number; unitPriceMinor: Money; discountMinor: Money; taxMinor: Money; totalMinor: Money; returnedQuantity?: number };
-export type Payment = { id: Id; method: TenderMethod; amountMinor: Money; changeMinor?: Money; reference?: string | null; confirmedBy?: 'cashier' | 'gateway' };
+export type OrderLine = { id: Id; variantId: Id; name: string; sku: string; quantity: number; unitPriceMinor: Money; discountMinor: Money; taxMinor: Money; totalMinor: Money; taxMode?:'exclusive'|'inclusive'; taxableMinor?:Money; returnedQuantity?: number };
+export type Payment = { id: Id; method: TenderMethod; amountMinor: Money; changeMinor?: Money; reference?: string | null; confirmedBy?: 'cashier' | 'gateway'; attestedByUserId?:Id|null };
 export type OrderStatus = 'completed' | 'partially_returned' | 'returned' | 'pending_payment' | 'voided';
 export type Order = {
   id: Id; number: string; storeId: Id; registerSessionId?: Id; createdAt: string; status: OrderStatus; currency: string;
@@ -74,12 +74,12 @@ export type Customer = { id: Id; name: string; email?: string | null; phone?: st
 export type CheckoutBody = {
   registerSessionId: Id; idempotencyKey: Id;
   lines: { variantId: Id; quantity: number; discountMinor?: number }[];
-  tender: { method: TenderMethod; amountMinor: Money };
+  tender: { method: TenderMethod; amountMinor: Money; attestedByCashier?:boolean };
   /** Assumed optional extension: link a customer. UI only sends when set. */
   customerId?: Id;
 };
 export type ReturnBody = {
-  idempotencyKey: Id; reason: string; restock: boolean;
+  idempotencyKey: Id; registerSessionId?: Id; attestedByCashier?:boolean; reason: string; restock: boolean;
   lines: { orderLineId: Id; quantity: number }[];
   refundTender: TenderMethod;
 };
@@ -132,7 +132,7 @@ export interface Api {
   createProduct(body: { name: string; categoryId?: Id | null; description?: string; variants: Omit<Variant, 'id' | 'productId'>[] }): Promise<Product>;
   updateProduct(id: Id, body: Partial<Pick<Product, 'name' | 'categoryId' | 'description' | 'active'>>): Promise<Product>;
   createVariant(body: { productId: Id } & Omit<Variant, 'id' | 'productId'>): Promise<Variant>;
-  updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'taxRateBps' | 'trackStock'>>): Promise<Variant>;
+  updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'taxRateBps' | 'taxMode' | 'trackStock'>>): Promise<Variant>;
   findVariantByCode(code: string): Promise<Variant | null>;
   previewImport(csv: string): Promise<ImportPreview>;
   commitImport(importId: Id): Promise<{ created: number }>;

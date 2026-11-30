@@ -67,7 +67,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     const body: CheckoutBody = {
       registerSessionId: sessionId, idempotencyKey: key,
       lines: cart.lines.map((l, i) => ({ variantId: l.variantId, quantity: l.quantity, ...(discounts[i] ? { discountMinor: discounts[i] } : {}) })),
-      tender: { method, amountMinor: tender }, ...(cart.customer ? { customerId: cart.customer.id } : {}),
+      tender: { method, amountMinor: tender, ...(method !== 'cash' ? {attestedByCashier:confirmed} : {}) }, ...(cart.customer ? { customerId: cart.customer.id } : {}),
     };
     const summary: SaleSummary = { estimatedTotalMinor: total, currency, itemCount: cartItemCount(cart.lines), lines: cart.lines.map((l) => ({ name: l.name, quantity: l.quantity })), method, createdLabel: new Date().toISOString() };
     const res = await submitCheckout({ api, scope, body, summary, online: isOnline(), provisionalEnabled: provisionalEnabledFor(mode) });

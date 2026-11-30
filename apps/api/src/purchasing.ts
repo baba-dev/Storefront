@@ -7,7 +7,7 @@ const purchasing=new Hono<AppEnv>();
 const id=z.string().uuid();
 const supplierInput=z.object({name:z.string().trim().min(2).max(180),email:z.string().email().max(254).nullish(),phone:z.string().max(40).nullish()});
 purchasing.get('/suppliers',async c=>{
- const p=requirePermission(c,'inventory:read');
+ const p=requirePermission(c,'purchasing:read');
  const rows=await c.env.DB.prepare('SELECT id,name,email,phone,created_at AS createdAt FROM suppliers WHERE organization_id=? ORDER BY name LIMIT 200')
  .bind(p.organizationId).all();
  return c.json(asData(rows.results));
@@ -57,7 +57,7 @@ purchasing.post('/purchase-orders',async c=>{
  return c.json(asData({id:purchaseOrderId,storeId:body.storeId,supplierId:body.supplierId,status:'ordered',items}),201);
 });
 purchasing.get('/purchase-orders',async c=>{
- const p=requirePermission(c,'inventory:read');
+ const p=requirePermission(c,'purchasing:read');
  const rows=await c.env.DB.prepare(`SELECT po.id,po.store_id AS storeId,po.supplier_id AS supplierId,s.name AS supplierName,
  po.status,po.created_at AS createdAt,po.updated_at AS updatedAt
  FROM purchase_orders po JOIN suppliers s ON s.id=po.supplier_id
@@ -65,7 +65,7 @@ purchasing.get('/purchase-orders',async c=>{
  return c.json(asData(rows.results));
 });
 purchasing.get('/purchase-orders/:id',async c=>{
- const p=requirePermission(c,'inventory:read');
+ const p=requirePermission(c,'purchasing:read');
  const po=await c.env.DB.prepare(`SELECT id,store_id AS storeId,supplier_id AS supplierId,status,created_at AS createdAt
  FROM purchase_orders WHERE id=? AND organization_id=?`).bind(c.req.param('id'),p.organizationId).first();
  if(!po)fail('NOT_FOUND','Purchase order not found.',404);

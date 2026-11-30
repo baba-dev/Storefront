@@ -117,7 +117,7 @@ export function Register() {
   const addItem = useCallback((item: Sellable) => {
     const avail = stockQ.data?.get(item.variantId);
     if (item.trackStock && !item.allowBackorder && avail !== undefined && avail <= 0) { toast.show(`${item.name} is out of stock at this store.`, 'danger'); announce(`${item.name} is out of stock`, true); return; }
-    cart.add({ variantId: item.variantId, name: item.name, sku: item.sku, unitPriceMinor: item.priceMinor, taxRateBps: item.taxRateBps, trackStock: item.trackStock });
+    cart.add({ variantId: item.variantId, name: item.name, sku: item.sku, unitPriceMinor: item.priceMinor, taxRateBps: item.taxRateBps, taxMode:item.taxMode??'exclusive', trackStock: item.trackStock });
     const qty = (useCart.getState().lines.find((l) => l.variantId === item.variantId)?.quantity ?? 1);
     announce(`${item.name} added. Quantity ${qty}.`);
   }, [cart, stockQ.data, toast, announce]);
@@ -130,7 +130,7 @@ export function Register() {
     if (online) {
       try {
         const v = await api.findVariantByCode(code);
-        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder }); setSearch(''); return; }
+        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder }); setSearch(''); return; }
       } catch { /* fall through to not-found message */ }
     }
     toast.show(`No product found for “${code}”.`, 'danger'); announce(`No product found for ${code}`, true);

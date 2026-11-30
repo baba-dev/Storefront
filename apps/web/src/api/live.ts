@@ -139,13 +139,13 @@ export const liveApi: Api = {
       name:body.name,categoryId:body.categoryId??null,sku:first.sku,
       barcode:first.barcode??undefined,variantName:first.name,
       priceMinor:first.priceMinor,currency:first.currency,
-      taxRateBps:first.taxRateBps??0,taxable:true,
+      taxRateBps:first.taxRateBps??0,taxMode:first.taxMode??'exclusive',taxable:true,
     }});
     if(first.trackStock===false)await one('/api/v1/variants/'+created.variantId,{method:'PATCH',json:{trackStock:false}});
     for (const variant of rest) await one('/api/v1/variants',{method:'POST',json:{
       productId:created.id,name:variant.name,sku:variant.sku,
       barcode:variant.barcode??undefined,priceMinor:variant.priceMinor,
-      costMinor:0,taxRateBps:variant.taxRateBps??0,trackStock:variant.trackStock,
+      costMinor:0,taxRateBps:variant.taxRateBps??0,taxMode:variant.taxMode??'exclusive',trackStock:variant.trackStock,
     }});
     return normalizeProduct(await one<Product>('/api/v1/products/'+created.id));
   },
@@ -158,7 +158,7 @@ export const liveApi: Api = {
   createVariant: async (body) => {
     const result=await one<{id:string}>('/api/v1/variants',{method:'POST',json:{
       productId:body.productId,name:body.name,sku:body.sku,barcode:body.barcode,
-      priceMinor:body.priceMinor,costMinor:0,taxRateBps:body.taxRateBps??0,trackStock:body.trackStock,
+      priceMinor:body.priceMinor,costMinor:0,taxRateBps:body.taxRateBps??0,taxMode:body.taxMode??'exclusive',trackStock:body.trackStock,
     }});
     const all=await allPages<ServerVariant>('/api/v1/variants',{productId:body.productId});
     const match=all.find(v=>v.id===result.id);
@@ -215,7 +215,7 @@ export const liveApi: Api = {
     const line=body.lines[0]!;
     const created=await one<{id:string}>('/api/v1/inventory/transfers',{
       method:'POST',json:{fromStoreId:body.fromStoreId,toStoreId:body.toStoreId,
-        variantId:line.variantId,quantity:line.quantity},idempotencyKey:key});
+        variantId:line.variantId,quantity:line.quantity,idempotencyKey:key},idempotencyKey:key});
     const rows=await many<ArrayTransfer>('/api/v1/inventory/transfers');
     const record=rows.find(t=>t.id===created.id);
     if(!record)throw new StorefrontApiError('RELOAD_REQUIRED','Transfer created. Refresh transfers to view it.',409);
@@ -280,8 +280,9 @@ export const liveApi: Api = {
   getOrder: async (id) => normalizeOrder(await one<Order>('/api/v1/orders/'+id)),
   getReceipt: async (id) => normalizeReceipt(await one<Receipt>('/api/v1/orders/'+id+'/receipt')),
   returnOrder: async (id,body:ReturnBody) => {
-    await one('/api/v1/orders/'+id+'/returns',{method:'POST',json:{
-      reason:body.reason,method:body.refundTender,
+    await one('/api/v1/orders/'+id+'/returns',{method:'POST',idempotencyKey:body.idempotencyKey,json:{
+      idempotencyKey:body.idempotencyKey,registerSessionId:body.registerSessionId,
+      reason:body.reason,method:body.refundTender,attestedByCashier:body.attestedByCashier,
       items:body.lines.map(line=>({orderItemId:line.orderLineId,quantity:line.quantity,restock:body.restock})),
     }});
     return normalizeOrder(await one<Order>('/api/v1/orders/'+id));
