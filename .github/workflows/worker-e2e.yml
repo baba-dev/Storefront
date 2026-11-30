@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [merchant, contracts, recovery, integrity, roles, transfers, auth]
+        suite: [merchant, contracts, recovery, integrity, roles, transfers, auth, money]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
