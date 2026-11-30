@@ -5,6 +5,7 @@ import { Banner, Button, DataGrid, EmptyState, Field, Input, Panel, StatusBadge,
 import type { WooEvent } from '../../api';
 import { useSession } from '../../state/session';
 import { PageHead } from '../../components/PageHead';
+import { Woo2Workspace } from './Woo2Workspace';
 import { ErrorPanel } from '../../components/QueryBoundary';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { formatDateTime } from '../../lib/format';
@@ -59,6 +60,7 @@ export function Integrations() {
           <Panel title="Who owns what" description="Field ownership prevents WooCommerce and Storefront overwriting each other.">
             {s?.fieldOwnership ? <ul className="list">{(['catalog', 'price', 'stock'] as const).map((k) => <li key={k}><span style={{ textTransform: 'capitalize' }}>{k}</span><StatusBadge tone="info">{s.fieldOwnership?.[k] ? OWNERS[s.fieldOwnership[k]!] : 'Not reported'}</StatusBadge></li>)}</ul> : <p className="muted">Ownership rules are shown once a store is connected and the server reports them. Changing them requires the integrations settings API.</p>}
           </Panel>
+          {s?.connected ? <Woo2Workspace status={s}/> : null}
           {s?.connected ? (
             <Panel title="Sync activity" description="Recent webhook and sync events, with retries." flush>
               {events.isError ? <div style={{ padding: 16 }}><ErrorPanel error={events.error} onRetry={() => void events.refetch()} /></div> : (
