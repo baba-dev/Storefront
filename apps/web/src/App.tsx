@@ -4,7 +4,7 @@ import { EmptyState, LoadingBlock } from '@storefront/ui';
 import { ShieldAlert } from 'lucide-react';
 import { useSession } from './state/session';
 import { canAccess, type RouteKey } from './state/permissions';
-import { Recover, ServiceUnavailable, SignIn, SignUp, Splash } from './features/auth/Auth';
+import { Recover, ResetPassword, ServiceUnavailable, SignIn, SignUp, Splash, VerifyEmail } from './features/auth/Auth';
 import { AppShell } from './features/shell/AppShell';
 import { Overview } from './features/merchant/Overview';
 import { Setup } from './features/onboarding/Setup';
@@ -56,6 +56,8 @@ export function App() {
       <Route path="/signin" element={status === 'loading' ? <Splash /> : status === 'unavailable' ? <ServiceUnavailable /> : <SignIn />} />
       <Route path="/signup" element={<SignUp />} />
       <Route path="/recover" element={<Recover />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/verify-email" element={<VerifyEmail />} />
       <Route path="/demo" element={<Navigate to={mode === 'demo' ? '/pos' : '/signin'} replace />} />
       <Route path="/setup" element={<Protected><Setup /></Protected>} />
       <Route path="/gallery" element={<Suspense fallback={<Splash />}><Gallery /></Suspense>} />

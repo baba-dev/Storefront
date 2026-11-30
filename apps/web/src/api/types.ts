@@ -102,6 +102,8 @@ export type ImportPreview = {
 
 export type Transfer = { id: Id; fromStoreId: Id; toStoreId: Id; status: 'in_transit' | 'received'; lines: { variantId: Id; quantity: number }[]; createdAt: string };
 
+export type PlanSummary = { plan: 'free' | 'pro' | 'business'; limits: { stores: number; registers: number; products: number }; usage: { stores: number; registers: number; products: number }; providerConnected: boolean };
+
 export type ListParams = { cursor?: string | null; search?: string; categoryId?: string; storeId?: string; from?: string; to?: string };
 
 export type RegisterBootstrap = { products: Product[] };
@@ -114,6 +116,10 @@ export interface Api {
   register(body: { name: string; email: string; password: string; organizationName: string; currency?: string }): Promise<Me>;
   logout(): Promise<void>;
   requestPasswordReset(email: string): Promise<void>;
+  resetPassword(body: { email: string; token: string; newPassword: string }): Promise<void>;
+  verifyEmail(body: { email: string; token: string }): Promise<void>;
+  resendVerification(email: string): Promise<void>;
+  getPlan(): Promise<PlanSummary>;
   getOrganization(): Promise<Organization>;
   updateOrganization(body: Partial<Organization>): Promise<Organization>;
   listStores(): Promise<Store[]>;

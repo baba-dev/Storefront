@@ -9,7 +9,9 @@ export const CSRF = 'csrf-test-token';
 type Variant = { id: string; productId: string; name: string; sku: string; barcode: string; priceMinor: number; currency: string; taxRateBps: number; trackStock: boolean };
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
-export type MockOptions = { user?: { id: string; email: string; password: string; name: string }; status501?: boolean; hasOrg?: boolean; /** Registered business with no store yet (what real sign-up produces before onboarding). */ orgOnly?: boolean };
+export const GOOD_TOKEN = 'g'.repeat(40);
+export type MockOptions = { unverified?: boolean; plan?: { stores: number; registers: number; products: number };
+  user?: { id: string; email: string; password: string; name: string }; status501?: boolean; hasOrg?: boolean; /** Registered business with no store yet (what real sign-up produces before onboarding). */ orgOnly?: boolean };
 export function createMockApi(opts: MockOptions = {}) {
   const user = opts.user ?? { id: u(900), email: 'owner@example.test', password: 'correct horse battery', name: 'Olive Owner' };
   const s = {
@@ -32,7 +34,7 @@ export function createMockApi(opts: MockOptions = {}) {
     s.products.push({ id: pid, name, categoryId: null, active: true, variants: [{ id: vid, productId: pid, name: 'Default', sku, barcode, priceMinor, currency: 'USD', taxRateBps: 1000, trackStock: true }] });
     s.stock.set(vid, 20);
   }
-  const me = () => ({ data: { user: { id: user.id, email: user.email, name: user.name, emailVerified: true }, organization: s.org, role: 'owner', stores: s.stores, csrfToken: CSRF } });
+  const me = () => ({ data: { user: { id: user.id, email: user.email, name: user.name, emailVerified: !opts.unverified }, organization: s.org, role: 'owner', stores: s.stores, csrfToken: CSRF } });
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   const err = (route: Route, status: number, code: string, message: string, details: unknown[] = []) => json(route, status, { error: { code, message, details } });
 
@@ -50,6 +52,10 @@ export function createMockApi(opts: MockOptions = {}) {
       return err(route, 401, 'INVALID_CREDENTIALS', 'Invalid email or password');
     }
     if (method === 'POST' && path === '/auth/logout') { s.loggedIn = false; return json(route, 204, null); }
+    if (method === 'POST' && path === '/auth/forgot-password') return json(route, 202, { data: { sent: true } });
+    if (method === 'POST' && path === '/auth/verification/resend') return json(route, 202, { data: { sent: true } });
+    if (method === 'POST' && path === '/auth/reset-password') return body?.token === GOOD_TOKEN && body?.newPassword?.length >= 12 ? json(route, 200, { data: { reset: true } }) : err(route, 400, 'INVALID_TOKEN', 'Invalid or expired token');
+    if (method === 'POST' && path === '/auth/verify-email') return body?.token === GOOD_TOKEN ? json(route, 200, { data: { verified: true } }) : err(route, 400, 'INVALID_TOKEN', 'Invalid or expired token');
     if (!s.loggedIn) return err(route, 401, 'UNAUTHENTICATED', 'Sign in required');
     if (method !== 'GET' && req.headers()['x-csrf-token'] !== CSRF) return err(route, 403, 'CSRF', 'Missing CSRF token');
 
@@ -60,6 +66,7 @@ export function createMockApi(opts: MockOptions = {}) {
     if (path === '/stores' && method === 'POST') { const st = { id: u(10), active: true, ...body }; s.stores.push(st); return json(route, 201, { data: st }); }
     if (path === '/registers' && method === 'GET') return json(route, 200, { data: s.registers, page: { cursor: null } });
     if (path === '/registers' && method === 'POST') { const r = { id: u(20), active: true, ...body }; s.registers.push(r); return json(route, 201, { data: r }); }
+    if (path === '/billing/plan') return json(route, 200, { data: { plan: 'free', limits: { stores: 1, registers: 1, products: 500 }, usage: opts.plan ?? { stores: s.stores.length, registers: s.registers.length, products: s.products.length }, providerConnected: false } });
     if (path === '/categories') return json(route, 200, { data: [], page: { cursor: null } });
     if (path === '/products' && method === 'GET') { // two pages to prove cursor handling
       const cursor = url.searchParams.get('cursor');

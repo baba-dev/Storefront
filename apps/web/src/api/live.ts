@@ -1,7 +1,7 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import type {
   Api, Category, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
-  ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus,
+  ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus, PlanSummary,
 } from './types';
 import { checkoutRequestSchema, type AuthSession as ServerSession, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
 import { parseCatalogCsv, type CatalogRow } from './catalog-import';
@@ -83,8 +83,12 @@ export const liveApi: Api = {
     return adoptMe(await one<Me | ServerSession>('/api/v1/auth/me'));
   },
   logout: async () => { try { await call('/api/v1/auth/logout', { method: 'POST' }); } finally { csrfToken = undefined; } },
-  // No password-recovery endpoint exists in the v1 contract yet; this surfaces a truthful error instead of faking success.
+  // The Worker always answers 202 (it never reveals whether an account exists).
   requestPasswordReset: async (email) => { await call('/api/v1/auth/forgot-password', { method: 'POST', json: { email } }); },
+  resetPassword: async (body) => { await call('/api/v1/auth/reset-password', { method: 'POST', json: body }); },
+  verifyEmail: async (body) => { await call('/api/v1/auth/verify-email', { method: 'POST', json: body }); },
+  resendVerification: async (email) => { await call('/api/v1/auth/verification/resend', { method: 'POST', json: { email } }); },
+  getPlan: () => one<PlanSummary>('/api/v1/billing/plan'),
   getOrganization: async () => ({...(await one<Organization>('/api/v1/organization')),locale:'en-IN'}),
   updateOrganization: async (body) => {
     if (body.defaultTaxRateBps !== undefined || body.taxInclusive !== undefined ||

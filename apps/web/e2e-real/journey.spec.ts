@@ -36,6 +36,14 @@ test('real Worker: sign up → register → product → stock → open shift →
   await sheet.getByRole('button', { name: 'Create product' }).click();
   await expect(page.getByRole('cell', { name: /Real LED Lamp/ }).first()).toBeVisible();
 
+  // 3b. real plan usage (owner): 1 store, 1 register, 1 product on the free plan
+  await page.goto('/settings');
+  await page.getByRole('tab', { name: 'Plan' }).click();
+  await expect(page.getByRole('progressbar', { name: 'Stores used' })).toHaveAttribute('aria-valuenow', '1');
+  await expect(page.getByRole('progressbar', { name: 'Registers used' })).toHaveAttribute('aria-valuenow', '1');
+  await expect(page.getByRole('progressbar', { name: 'Products used' })).toHaveAttribute('aria-valuenow', '1');
+  await expect(page.getByText("You've reached a plan limit.")).toBeVisible();
+
   // 4. receive stock
   await page.goto('/inventory');
   await page.getByRole('button', { name: 'Adjust' }).first().click();
@@ -88,4 +96,21 @@ test('real Worker: sign up → register → product → stock → open shift →
   await expect(page.getByRole('heading', { name: /Good to see you/ })).toBeVisible();
   await page.goto('/products');
   await expect(page.getByText('Real LED Lamp')).toHaveCount(0);
+});
+
+test('real Worker: forgot-password is neutral, bad reset/verify tokens are rejected with friendly copy', async ({ page }) => {
+  await page.goto('/recover');
+  await page.getByLabel('Email').fill(`nobody-${trace}@storefront.test`);
+  await page.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(page.getByText('If an account exists for that email, reset instructions are on their way.')).toBeVisible();
+
+  await page.goto(`/reset-password?token=${'z'.repeat(40)}&email=nobody-${trace}%40storefront.test`);
+  await page.getByLabel(/^New password/).fill('a perfectly long passphrase');
+  await page.getByLabel(/^Confirm new password/).fill('a perfectly long passphrase');
+  await page.getByRole('button', { name: 'Update password' }).click();
+  await expect(page.getByText(/may have expired or already been used/)).toBeVisible();
+
+  await page.goto(`/verify-email?token=${'z'.repeat(40)}&email=nobody-${trace}%40storefront.test`);
+  await expect(page.getByText("We couldn't verify this link.")).toBeVisible();
+  await expect(page).toHaveURL(/\/verify-email$/);
 });

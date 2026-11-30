@@ -6,6 +6,8 @@ import {
 } from 'lucide-react';
 import { Banner, Button, ConfirmDialog, Dialog, Dropdown, IconButton, SearchInput, useAnnounce, useToast, type MenuEntry } from '@storefront/ui';
 import { useSession } from '../../state/session';
+import { liveApi } from '../../api';
+import { describeError } from '../../lib/errors';
 import { canAccess, type RouteKey } from '../../state/permissions';
 import { useConnectivity } from '../../state/connectivity';
 import { usePrefs, type ThemePref } from '../../state/prefs';
@@ -42,6 +44,21 @@ export function DemoBanner() {
       <span>DEMO MODE — sample data only. No real sales, payments or customers.</span>
       <Button size="sm" variant="secondary" onClick={async () => { await signOut({ discardUnsynced: true }); navigate('/signin'); }}>Exit demo</Button>
     </div>
+  );
+}
+
+function VerifyBanner({ email }: { email: string }) {
+  const toast = useToast();
+  const [cooldown, setCooldown] = useState(0);
+  useEffect(() => { if (cooldown <= 0) return; const t = window.setTimeout(() => setCooldown((c) => c - 1), 1000); return () => window.clearTimeout(t); }, [cooldown]);
+  return (
+    <Banner tone="info" title="Verify your email." actions={
+      <Button size="sm" variant="secondary" disabled={cooldown > 0} onClick={async () => {
+        try { await liveApi.resendVerification(email); toast.show('Verification email sent (if your account still needs it).'); setCooldown(60); }
+        catch (e) { toast.show(describeError(e).message, 'danger'); }
+      }}>{cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend email'}</Button>}>
+      We sent a verification link to {email}. You can keep working in the meantime.
+    </Banner>
   );
 }
 
@@ -179,7 +196,7 @@ export function AppShell() {
             </div>
           </header>
           {offlineSession ? <div style={{ padding: '12px 24px 0' }}><Banner tone="warn" title="Offline — using your last signed-in session.">Your sign-in will be verified when the connection returns. Cash sales are kept on this device as provisional until the server accepts them.</Banner></div> : null}
-          {me && !me.user.emailVerified && mode === 'live' ? <div style={{ padding: '12px 24px 0' }}><Banner tone="info" title="Verify your email.">We sent you a verification link. You can keep working in the meantime.</Banner></div> : null}
+          {me && !me.user.emailVerified && mode === 'live' ? <div style={{ padding: '12px 24px 0' }}><VerifyBanner email={me.user.email} /></div> : null}
           <main id="main" ref={mainRef} tabIndex={-1} style={{ outline: 'none' }}>
             <Outlet />
           </main>

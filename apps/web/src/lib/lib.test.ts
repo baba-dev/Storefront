@@ -59,6 +59,13 @@ describe('describeError', () => {
     expect(e(503).kind).toBe('unavailable');
     expect(e(501).kind).toBe('unavailable');
   });
+  it('names plan limits clearly and points to Settings → Plan', () => {
+    const f = e(403, 'FORBIDDEN');
+    expect(f.title).toBe('Not permitted');
+    const limit = describeError(new StorefrontApiError('FORBIDDEN', 'Register limit reached for this plan.', 403));
+    expect(limit.title).toBe('Plan limit reached');
+    expect(limit.message).toContain('Settings → Plan');
+  });
   it('extracts field errors without leaking internals', () => {
     expect(e(422, 'V', [{ path: ['tender', 'amountMinor'], message: 'bad' }]).fieldErrors).toEqual({ 'tender.amountMinor': 'bad' });
     expect(describeError(new Error('boom stack')).message).not.toContain('boom');
