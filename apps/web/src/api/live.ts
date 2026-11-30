@@ -259,6 +259,8 @@ export const liveApi: Api = {
   getPurchaseOrder: async (id) => { const d=await one<PurchaseOrderDetail & {createdAt:number|string}>('/api/v1/purchase-orders/'+id); return {...d,createdAt:iso(d.createdAt)}; },
   createPurchaseOrder: async (body) => { const d=await one<PurchaseOrderDetail>('/api/v1/purchase-orders',{method:'POST',json:body}); return {...d,createdAt:new Date().toISOString(),items:d.items.map((i)=>({...i,receivedQuantity:0}))}; },
   receivePurchaseOrder: async (id,body,idempotencyKey) => { await call('/api/v1/purchase-orders/'+id+'/receive',{method:'POST',json:{idempotencyKey,items:body.items},idempotencyKey}); },
+  listCashMovements: (sessionId,cursor) => call<Page<CashMovement>>(
+    '/api/v1/register-sessions/'+sessionId+'/cash-movements'+qs({limit:30,cursor})),
   addCashMovement: (sessionId,body) => one<CashMovement>(
     '/api/v1/register-sessions/'+sessionId+'/cash-movements',
     {method:'POST',json:body,idempotencyKey:body.idempotencyKey,signal:AbortSignal.timeout(25000)}),
