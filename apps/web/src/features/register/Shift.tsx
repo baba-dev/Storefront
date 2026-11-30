@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { StorefrontApiError } from '../../lib/api';
+import { clearDrawerPending, readDrawerPending, stageDrawerPending, type PendingDrawerMovement, type PendingDrawerClose } from '../../state/cash-requests';
 import { newId } from '../../lib/format';
 import { Banknote } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -47,31 +49,45 @@ export function OpenShift({ registers, registerId, onPick }: { registers: Regist
 }
 
 export function CloseShift({ open, session, onClose, onClosed }: { open: boolean; session: RegisterSession; onClose: () => void; onClosed: () => void }) {
-  const { api } = useSession();
+  const { api, accountId, organizationId } = useSession();
+  const scope={accountId,organizationId,sessionId:session.id};
   const { fmt, currency, locale } = useMoney();
   const [counted, setCounted] = useState('');
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [report, setReport] = useState<RegisterSession | null>(null);
-  const [pendingClose, setPendingClose] = useState<{countedCashMinor:number;notes?:string;idempotencyKey:string}|null>(null);
-  const [unknownClose, setUnknownClose] = useState(false);
+  const [pendingClose, setPendingClose] = useState<PendingDrawerClose|null>(()=>readDrawerPending<PendingDrawerClose>('close',scope));
+  const [unknownClose, setUnknownClose] = useState(()=>Boolean(readDrawerPending<PendingDrawerClose>('close',scope)));
+  useEffect(()=>{
+    const saved=readDrawerPending<PendingDrawerClose>('close',{accountId,organizationId,sessionId:session.id});
+    setPendingClose(saved);setUnknownClose(Boolean(saved));
+  },[accountId,organizationId,session.id]);
   const minor = parseMajor(counted, currency, locale);
 
   const submit = async () => {
     if (!pendingClose && minor === null) return;
     // Unknown outcomes always retry the ORIGINAL close key and body, not a new
     // count. D1 either returns the closed snapshot or rejects a competing close.
-    const body=pendingClose??{countedCashMinor:minor!,notes:notes.trim()||undefined,idempotencyKey:newId()};
+    const body=pendingClose??{countedCashMinor:minor!,notes:notes.trim()||undefined,idempotencyKey:newId(),sessionId:session.id};
+    try{stageDrawerPending('close',scope,body);}
+    catch{
+      setError(describeError(new StorefrontApiError('DRAWER_JOURNAL_UNAVAILABLE',
+       'Could not preserve this close reference locally. No request was sent. Resolve any previously pending close before retrying.',422)));
+      return;
+    }
     setPendingClose(body);
     setBusy(true); setError(null);
     try {
-      setReport(await api.closeSession(session.id, body));
+      setReport(await api.closeSession(session.id,{
+        countedCashMinor:body.countedCashMinor,notes:body.notes,idempotencyKey:body.idempotencyKey
+      }));
+      clearDrawerPending('close',scope);
       setPendingClose(null); setUnknownClose(false);
     }catch(e){
       setError(describeError(e));
       if(isOutcomeUnknown(e))setUnknownClose(true);
-      else{setPendingClose(null);setUnknownClose(false);}
+      else{clearDrawerPending('close',scope);setPendingClose(null);setUnknownClose(false);}
     }finally{setBusy(false);}
   };
   return (
@@ -90,7 +106,7 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
         </div>
       ) : (
         <div className="stack">
-          {error ? <Banner tone="danger" title={unknownClose ? 'Shift-close outcome unknown' : error.title}>{error.message} {unknownClose ? 'The close may already have committed. Retry the original reference to recover its exact snapshot; do not reopen the register or recount as a new close.' : null}</Banner> : null}
+          {unknownClose ? <Banner tone="warn" title="Shift-close outcome unknown">The close may already have committed. Retry the original reference to recover its exact snapshot; do not reopen this register or recount as a new close. {error?.message??''}</Banner> : error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
           <p className="muted">Count the cash in the drawer. Expected cash and any variance are calculated by the server after you confirm.</p>
           <Field label={`Counted cash (${currency})`} error={counted && minor === null ? 'Enter an amount like 1250.00' : undefined}><Input inputMode="decimal" value={counted} disabled={busy||unknownClose} onChange={(e) => setCounted(e.target.value)} data-autofocus /></Field>
           <Field label="Notes (optional)"><Input value={notes} disabled={busy||unknownClose} onChange={(e) => setNotes(e.target.value)} /></Field>
@@ -103,30 +119,43 @@ export function CloseShift({ open, session, onClose, onClosed }: { open: boolean
 
 /** Pay-in/out: explicit safe retries always preserve the original D1 idempotency UUID. */
 export function CashMovementDialog({ open, sessionId, onClose }: { open: boolean; sessionId: string; onClose: () => void }) {
-  const { api } = useSession();
+  const { api, accountId, organizationId } = useSession();
+  const scope={accountId,organizationId,sessionId};
   const { fmt, currency, locale } = useMoney();
   const [dir, setDir] = useState<'in' | 'out'>('in');
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FriendlyError | null>(null);
-  const [unknown, setUnknown] = useState(false);
+  const [unknown, setUnknown] = useState(()=>Boolean(readDrawerPending<PendingDrawerMovement>('movement',scope)));
   const [done, setDone] = useState<number | null>(null);
-  const [pending, setPending] = useState<{idempotencyKey:string;amountMinor:number;reason:string}|null>(null);
+  const [pending, setPending] = useState<PendingDrawerMovement|null>(()=>readDrawerPending<PendingDrawerMovement>('movement',scope));
+  useEffect(()=>{
+    const saved=readDrawerPending<PendingDrawerMovement>('movement',{accountId,organizationId,sessionId});
+    setPending(saved);setUnknown(Boolean(saved));
+  },[accountId,organizationId,sessionId]);
   const minor = parseMajor(amount, currency, locale);
   const valid = minor !== null && minor > 0 && reason.trim().length >= 3;
 
   const submit = async () => {
     if (!pending && (!valid || minor === null)) return;
-    const body=pending??{idempotencyKey:newId(),amountMinor:dir==='in'?minor!:-minor!,reason:reason.trim()};
+    const body=pending??{idempotencyKey:newId(),amountMinor:dir==='in'?minor!:-minor!,reason:reason.trim(),sessionId};
+    try{stageDrawerPending('movement',scope,body);}
+    catch{
+      setError(describeError(new StorefrontApiError('DRAWER_JOURNAL_UNAVAILABLE',
+       'Could not preserve the cash movement reference locally. No request was sent. Resolve an older pending movement or restore browser storage.',422)));
+      return;
+    }
     setPending(body);setBusy(true);setError(null);
     try {
-      await api.addCashMovement(sessionId,body);
+      await api.addCashMovement(sessionId,{idempotencyKey:body.idempotencyKey,
+       amountMinor:body.amountMinor,reason:body.reason});
+      clearDrawerPending('movement',scope);
       setDone(body.amountMinor);setPending(null);setUnknown(false);
     }catch(e){
       setError(describeError(e));
       if(isOutcomeUnknown(e))setUnknown(true);
-      else{setPending(null);setUnknown(false);}
+      else{clearDrawerPending('movement',scope);setPending(null);setUnknown(false);}
     }finally{setBusy(false);}
   };
   // Do not discard an unresolved reference on dismiss. Reopening this dialog
@@ -143,7 +172,7 @@ export function CashMovementDialog({ open, sessionId, onClose }: { open: boolean
         <Banner tone="success" title="Recorded by the server." role="status">{done > 0 ? 'Cash in' : 'Cash out'} of {fmt(Math.abs(done))}. It will be included in the expected cash when you close the shift.</Banner>
       ) : (
         <div className="stack">
-          {error ? <Banner tone="danger" title={unknown ? 'Outcome unknown — retry same reference' : error.title}>{unknown ? 'The server may have recorded this movement. Retry the original reference to confirm it without applying a second drawer adjustment. Do not create a new cash movement.' : error.message}</Banner> : null}
+          {unknown ? <Banner tone="warn" title="Outcome unknown — retry same reference">The server may have recorded this movement. Retry the original reference to confirm it without applying a second drawer adjustment, including after refreshing this page. {error?.message??''}</Banner> : error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
           <div role="radiogroup" aria-label="Direction" className="method-tabs" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
             <button type="button" role="radio" aria-checked={dir === 'in'} className="method" onClick={() => setDir('in')} disabled={busy||unknown}>Cash in</button>
             <button type="button" role="radio" aria-checked={dir === 'out'} className="method" onClick={() => setDir('out')} disabled={busy||unknown}>Cash out</button>
