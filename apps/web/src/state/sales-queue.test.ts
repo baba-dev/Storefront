@@ -67,10 +67,11 @@ describe('write-ahead payment integrity',()=>{
   });
   const result=await submitCheckout({api:apiWith(checkout),scope,body:body('writeback-storage'),
    summary,online:true,provisionalEnabled:false});
-  vi.restoreAllMocks();
+  // Assert BEFORE restoring Vitest spies: restoreAllMocks clears this spy's call history.
   expect(checkout).toHaveBeenCalledTimes(1);
   expect(result.kind).toBe('unconfirmed');
   if(result.kind==='unconfirmed')expect(result.error.code).toBe('OFFLINE_JOURNAL_UPDATE_FAILED');
+  vi.restoreAllMocks();
   const records=await listPendingSales('a1');
   expect(records).toHaveLength(1);
   expect(records[0]!.idempotencyKey).toBe('writeback-storage');
