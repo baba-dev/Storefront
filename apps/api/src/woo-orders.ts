@@ -6,7 +6,7 @@ import { conflict,remote,type WooConnection,WooFault } from './woo-connection';
 
 type OrderLineRow={
  id:string;remoteLineId:string;variantId:string|null;storeId:string|null;
- appliedQuantity:number;peakAppliedQuantity:number;restockApprovedQuantity:number;orderedQuantity:number;
+ appliedQuantity:number;grossAppliedQuantity:number;restockApprovedQuantity:number;orderedQuantity:number;
 };
 type ApprovedMapping={
  id:string;localVariantId:string;storeId:string|null;state:string;stockMode:string;
@@ -65,7 +65,7 @@ export async function reconcileOrder(env:Bindings,conn:WooConnection,id:number):
  FROM online_orders WHERE connection_id=? AND external_order_id=?`)
   .bind(conn.id,orderId).first<{id:string;stockState:string;status:string}>();
  const priorLines=await env.DB.prepare(`SELECT id,remote_line_id AS remoteLineId,variant_id AS variantId,
- store_id AS storeId,applied_quantity AS appliedQuantity,peak_applied_quantity AS peakAppliedQuantity,
+ store_id AS storeId,applied_quantity AS appliedQuantity,gross_applied_quantity AS grossAppliedQuantity,
  ordered_quantity AS orderedQuantity,
  restock_approved_quantity AS restockApprovedQuantity
  FROM woo_order_lines WHERE connection_id=? AND remote_order_id=?`)
@@ -132,15 +132,15 @@ export async function reconcileOrder(env:Bindings,conn:WooConnection,id:number):
    await conflict(env,conn,'RESTOCK_EXCEEDS_ORDER',{orderId,lineId:line.id},mapping.id,orderId);
    break;
   }
-  // Absolute lifetime stock committed (peak) is the stable basis for restock.
-  // Never repeatedly subtract approvals from the *net* applied count.
-  const peak=old?.peakAppliedQuantity??0;
-  const minimumRetained=Math.max(0,peak-approved);
+  // Gross physical deductions are monotonic even if an order was partly
+  // returned and the same Woo line later increased. Net/peak are not safe bases.
+  const gross=old?.grossAppliedQuantity??0;
+  const minimumRetained=Math.max(0,gross-approved);
   const requested=paid?desiredAppliedQuantity(order.status,line.quantity,approved):minimumRetained;
   if(requested<minimumRetained){
    state='stock_conflict';
    await conflict(env,conn,'ORDER_QUANTITY_REDUCED_REVIEW',
-    {orderId,lineId:line.id,peak,approved,requested},mapping.id,orderId);
+    {orderId,lineId:line.id,gross,approved,requested},mapping.id,orderId);
    break;
   }
   const desired=requested;

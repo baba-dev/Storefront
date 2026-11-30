@@ -342,7 +342,8 @@ woo.get('/integrations/woocommerce/orders/:id',async c=>{
  const lines=await c.env.DB.prepare(`SELECT remote_line_id AS remoteLineId,remote_product_id AS productId,
  remote_variation_id AS variationId,variant_id AS variantId,store_id AS storeId,
  ordered_quantity AS orderedQuantity,refunded_quantity AS refundedQuantity,
- applied_quantity AS appliedQuantity,restock_approved_quantity AS restockApprovedQuantity
+ applied_quantity AS appliedQuantity,restock_approved_quantity AS restockApprovedQuantity,
+ gross_applied_quantity AS grossAppliedQuantity
  FROM woo_order_lines WHERE organization_id=? AND connection_id=? AND remote_order_id=?`)
  .bind(p.organizationId,conn.id,c.req.param('id')).all();
  return c.json(asData(lines.results));
@@ -352,12 +353,12 @@ woo.post('/integrations/woocommerce/orders/:id/lines/:lineId/restock',async c=>{
  if(conn.state!=='active')fail('WOO_PAUSED','Activate integration to reconcile restock.',409);
  const body=parseBody(await jsonBody(c),z.object({quantity:z.number().int().min(0).max(100000)}));
  const row=await c.env.DB.prepare(`SELECT ordered_quantity AS orderedQuantity,applied_quantity AS appliedQuantity,
-   refunded_quantity AS refundedQuantity,peak_applied_quantity AS peakAppliedQuantity FROM woo_order_lines WHERE organization_id=? AND connection_id=? AND remote_order_id=? AND remote_line_id=?`)
+   refunded_quantity AS refundedQuantity,gross_applied_quantity AS grossAppliedQuantity FROM woo_order_lines WHERE organization_id=? AND connection_id=? AND remote_order_id=? AND remote_line_id=?`)
  .bind(p.organizationId,conn.id,c.req.param('id'),c.req.param('lineId'))
- .first<{orderedQuantity:number;appliedQuantity:number;refundedQuantity:number;peakAppliedQuantity:number}>();
+ .first<{orderedQuantity:number;appliedQuantity:number;refundedQuantity:number;grossAppliedQuantity:number}>();
  if(!row)fail('NOT_FOUND','Online order line not found.',404);
  if(body.quantity>row.orderedQuantity)fail('INVALID_RESTOCK','Restock cannot exceed purchased quantity.',422);
- if(body.quantity>row.peakAppliedQuantity)
+ if(body.quantity>row.grossAppliedQuantity)
   fail('RESTOCK_NOT_APPLIED','Cannot restock more than the originally deducted physical stock.',409);
  const remoteOrder=await c.env.DB.prepare('SELECT status FROM online_orders WHERE connection_id=? AND external_order_id=?')
   .bind(conn.id,c.req.param('id')).first<{status:string}>();

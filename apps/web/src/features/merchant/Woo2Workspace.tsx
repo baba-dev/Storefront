@@ -299,7 +299,7 @@ export function Woo2Workspace({status}:{status:WooStatus}){
      {lines.isPending?<span className="muted">Loading order lines…</span>:null}
      {lines.data?.map(l=><div className="stack" key={l.remoteLineId} style={{borderBottom:'1px solid var(--sf-border)',paddingBottom:12}}>
       <strong>Line #{l.remoteLineId} · Variation #{l.variationId}</strong>
-      <span className="muted">Ordered {l.orderedQuantity} · Refunded {l.refundedQuantity} · Stock allocated {l.appliedQuantity} · Approved for restock {l.restockApprovedQuantity}</span>
+      <span className="muted">Ordered {l.orderedQuantity} · Refunded {l.refundedQuantity} · Stock currently allocated {l.appliedQuantity} · Total physical deductions {l.grossAppliedQuantity} · Approved for restock {l.restockApprovedQuantity}</span>
       <div className="row" style={{alignItems:'end'}}>
        <Field label="Total approved restock quantity">
         <Input inputMode="numeric" value={restockByLine[l.remoteLineId]??String(l.restockApprovedQuantity)}

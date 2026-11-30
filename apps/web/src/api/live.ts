@@ -355,7 +355,7 @@ export type Woo2OnlineOrder={
 export type Woo2OrderLine={
  remoteLineId:string;productId:number;variationId:number;variantId:string|null;
  storeId:string|null;orderedQuantity:number;refundedQuantity:number;
- appliedQuantity:number;restockApprovedQuantity:number
+ appliedQuantity:number;grossAppliedQuantity:number;restockApprovedQuantity:number
 };
 const wooPath='/api/v1/integrations/woocommerce';
 export const woo2Api={
