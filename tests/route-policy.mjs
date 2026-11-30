@@ -25,8 +25,8 @@ export const routePolicy=Object.fromEntries(Object.entries({
  'catalog:price':['POST /products','POST /variants','POST /catalog/imports'],
  'inventory:read':[
   'GET /inventory','GET /inventory/movements','GET /inventory/transfers',
-  'GET /suppliers','GET /purchase-orders','GET /purchase-orders/:id'
  ],
+ 'purchasing:read':['GET /suppliers','GET /purchase-orders','GET /purchase-orders/:id'],
  'inventory:write':[
   'POST /inventory/adjustments','POST /inventory/transfers','POST /inventory/transfers/:id/receive',
   'POST /suppliers','PATCH /suppliers/:id','POST /purchase-orders','POST /purchase-orders/:id/receive'
