@@ -28,8 +28,8 @@ export function Setup() {
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
   const [biz, setBiz] = useState({ name: org?.name ?? '', currency: org?.currency ?? 'INR' });
-  const [tax, setTax] = useState({ pct: String((org?.defaultTaxRateBps ?? 0) / 100), inclusive: org?.taxInclusive ?? false });
-  const [storeF, setStoreF] = useState({ name: '', address: '' });
+  
+  const [storeF, setStoreF] = useState({ name: '' });
   const [regName, setRegName] = useState('Front counter');
   const [csv, setCsv] = useState('');
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -54,7 +54,7 @@ export function Setup() {
   return (
     <main className="wizard" id="main">
       <Brand />
-      <div><div className="eyebrow">Let's set up your store</div><h1>Welcome{me ? `, ${me.user.name.split(' ')[0]}` : ''}</h1><p className="muted" style={{ marginTop: 6 }}>Six quick steps. You can change everything later in Settings.</p></div>
+      <div><div className="eyebrow">Let's set up your store</div><h1>Welcome{me ? `, ${me.user.name.split(' ')[0]}` : ''}</h1><p className="muted" style={{ marginTop: 6 }}>Six steps to configure your register. Currency is set at registration; global tax defaults are not yet supported.</p></div>
       <ol className="steps" aria-label="Setup progress">
         {STEPS.map((s, i) => <li key={s} aria-current={i === step ? 'step' : undefined} data-done={done.has(i) || i < step}>{done.has(i) || i < step ? <Check size={14} aria-hidden /> : <span aria-hidden>{i + 1}</span>}{s}</li>)}
       </ol>
@@ -66,26 +66,25 @@ export function Setup() {
             <h2>Merchant identity</h2>
             <Field label="Business name" error={fe.name} required><Input value={biz.name} onChange={(e) => setBiz({ ...biz, name: e.target.value })} data-autofocus /></Field>
             <Field label="Currency" hint={`Prices are stored in ${minorDigits(biz.currency, locale) === 0 ? 'whole units' : 'minor units (e.g. cents)'}. Example: ${formatMoney(123456, biz.currency, locale)}`}>
-              <Select value={biz.currency} onChange={(e) => setBiz({ ...biz, currency: e.target.value })}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</Select>
+              <Select value={biz.currency} disabled aria-label="Currency (fixed after registration)">{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</Select>
             </Field>
             <Button type="submit" loading={busy} disabled={!biz.name.trim()}>Continue</Button>
           </form>
         )}
         {step === 1 && (
-          <form className="stack" onSubmit={(e) => { e.preventDefault(); const pct = Number(tax.pct); void run(async () => { if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw new Error('bad'); await api.updateOrganization({ defaultTaxRateBps: Math.round(pct * 100), taxInclusive: tax.inclusive }); await refresh(); }, 2); }}>
-            <h2>Tax</h2>
-            <Field label="Default tax rate (%)" hint="Applied to products without their own rate. The server calculates final tax on every sale."><Input inputMode="decimal" value={tax.pct} onChange={(e) => setTax({ ...tax, pct: e.target.value })} /></Field>
-            <Field label="Prices are"><Select value={tax.inclusive ? 'inc' : 'exc'} onChange={(e) => setTax({ ...tax, inclusive: e.target.value === 'inc' })}><option value="exc">Tax exclusive (tax added at checkout)</option><option value="inc">Tax inclusive</option></Select></Field>
-            <div className="row"><Button variant="secondary" onClick={() => setStep(0)}>Back</Button><Button type="submit" loading={busy}>Continue</Button></div>
-          </form>
+          <div className="stack">
+            <h2>Tax configuration</h2>
+            <Banner tone="info" title="Per-product tax rates">The current commerce API supports tax rates on individual products and variants. Organization-wide defaults and tax-inclusive pricing are not available yet. No settings will be stored at this step.</Banner>
+            <div className="row"><Button variant="secondary" onClick={() => setStep(0)}>Back</Button><Button onClick={() => setStep(2)}>Continue</Button></div>
+          </div>
         )}
         {step === 2 && (storeId ? (
           <div className="stack"><h2>Store</h2><Banner tone="success" title="Store ready.">{stores.data?.find((s) => s.id === storeId)?.name ?? 'Your store'} is set up.</Banner><div className="row"><Button variant="secondary" onClick={() => setStep(1)}>Back</Button><Button onClick={() => setStep(3)}>Continue</Button></div></div>
         ) : (
-          <form className="stack" onSubmit={(e) => { e.preventDefault(); void run(async () => { const s = await api.createStore({ name: storeF.name.trim(), address: storeF.address.trim() || undefined }); setCreatedStoreId(s.id); await qc.invalidateQueries({ queryKey: ['stores'] }); await refresh(); }, 3); }}>
+          <form className="stack" onSubmit={(e) => { e.preventDefault(); void run(async () => { const s = await api.createStore({ name: storeF.name.trim() }); setCreatedStoreId(s.id); await qc.invalidateQueries({ queryKey: ['stores'] }); await refresh(); }, 3); }}>
             <h2>Your first store</h2>
             <Field label="Store name" error={fe.name} required><Input value={storeF.name} onChange={(e) => setStoreF({ ...storeF, name: e.target.value })} data-autofocus /></Field>
-            <Field label="Address" hint="Shown on receipts."><Textarea value={storeF.address} onChange={(e) => setStoreF({ ...storeF, address: e.target.value })} style={{ minHeight: 72 }} /></Field>
+            <Banner tone="info">Store addresses are not yet persisted by the commerce API, so receipts currently display the store name only.</Banner>
             <div className="row"><Button variant="secondary" onClick={() => setStep(1)}>Back</Button><Button type="submit" loading={busy} disabled={!storeF.name.trim()}>Create store</Button></div>
           </form>
         ))}
@@ -105,7 +104,7 @@ export function Setup() {
             <Field label="CSV data"><Textarea value={csv} onChange={(e) => { setCsv(e.target.value); setPreview(null); }} placeholder={SAMPLE_CSV} style={{ fontFamily: 'ui-monospace, monospace', minHeight: 140 }} /></Field>
             {preview ? (
               <div className="stack" style={{ gap: 8 }}>
-                <Banner tone={preview.errorCount ? 'warn' : 'success'} title={`${preview.validCount} ready, ${preview.errorCount} with problems.`}>Rows with problems are skipped.</Banner>
+                <Banner tone={preview.errorCount ? 'warn' : 'success'} title={`${preview.validCount} ready, ${preview.errorCount} with problems.`}>No products are imported until all rows pass validation.</Banner>
                 <ul className="list">{preview.rows.slice(0, 20).map((r) => <li key={r.row}><span>Row {r.row}: {r.name || '(no name)'}</span><span className={r.status === 'error' ? 'sf-error-text' : 'muted'}>{r.status === 'error' ? r.messages.join(', ') : 'OK'}</span></li>)}</ul>
               </div>
             ) : null}
@@ -113,7 +112,7 @@ export function Setup() {
               <Button variant="secondary" onClick={() => setStep(3)}>Back</Button>
               <Button variant="secondary" onClick={() => setCsv(SAMPLE_CSV)}>Use example</Button>
               {!preview ? <Button loading={busy} disabled={!csv.trim()} onClick={() => void run(async () => setPreview(await api.previewImport(csv)))}>Preview import</Button>
-                : <Button loading={busy} disabled={preview.validCount === 0} onClick={() => void run(async () => { await api.commitImport(preview.importId); await qc.invalidateQueries({ queryKey: ['products'] }); }, 5)}>Import {preview.validCount} products</Button>}
+                : <Button loading={busy} disabled={preview.validCount === 0 || preview.errorCount > 0} onClick={() => void run(async () => { await api.commitImport(preview.importId); await qc.invalidateQueries({ queryKey: ['products'] }); }, 5)}>Import {preview.validCount} products</Button>}
               <Button variant="ghost" onClick={() => setStep(5)}>Skip</Button>
             </div>
           </div>
