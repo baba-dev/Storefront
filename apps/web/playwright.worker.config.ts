@@ -19,5 +19,6 @@ export default defineConfig({
   },
   // Wrangler serves both built SPA assets and /api/v1 on ONE origin, like production.
   webServer: { command: 'pnpm --filter @storefront/api exec wrangler dev --local --port 8787',
-    url: 'http://localhost:8787/api/health', reuseExistingServer: false, timeout: 120_000, cwd: '../..' },
+    url: 'http://localhost:8787/api/health', reuseExistingServer: false,
+    timeout: 120000, cwd: '../..' },
 });

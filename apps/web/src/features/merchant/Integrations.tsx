@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PlugZap, RefreshCw } from 'lucide-react';
-import { Banner, Button, DataGrid, EmptyState, Field, Input, Panel, StatusBadge, useToast } from '@storefront/ui';
+import { Banner, Button, DataGrid, Dialog, EmptyState, Field, Input, Panel, StatusBadge, useToast } from '@storefront/ui';
 import type { WooEvent } from '../../api';
 import { useSession } from '../../state/session';
 import { PageHead } from '../../components/PageHead';
+import { Woo2Workspace } from './Woo2Workspace';
+import { woo2Api,type Woo2ConnectReceipt } from '../../api/live';
 import { ErrorPanel } from '../../components/QueryBoundary';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { formatDateTime } from '../../lib/format';
@@ -19,9 +21,19 @@ export function Integrations() {
   const events = useQuery({ queryKey: ['woo', 'events'], queryFn: () => api.wooEvents(), enabled: status.data?.connected === true, retry: false });
   const [f, setF] = useState({ siteUrl: '', consumerKey: '', consumerSecret: '' });
   const [error, setError] = useState<FriendlyError | null>(null);
+  const [webhookSetup,setWebhookSetup]=useState<Woo2ConnectReceipt|null>(null);
   const connect = useMutation({
-    mutationFn: () => api.wooConnect({ siteUrl: f.siteUrl.trim(), consumerKey: f.consumerKey.trim(), consumerSecret: f.consumerSecret }),
-    onSuccess: async () => { setF({ siteUrl: '', consumerKey: '', consumerSecret: '' }); setError(null); toast.show('Connection saved'); await qc.invalidateQueries({ queryKey: ['woo'] }); },
+    mutationFn: async () => {
+      const body={siteUrl:f.siteUrl.trim(),consumerKey:f.consumerKey.trim(),consumerSecret:f.consumerSecret};
+      if(mode==='demo'){await api.wooConnect(body);return null;}
+      return woo2Api.connectDetailed(body);
+    },
+    onSuccess: async (setup) => {
+      // Secret stays only in React memory during this one-time setup dialog.
+      setWebhookSetup(setup);setF({ siteUrl: '', consumerKey: '', consumerSecret: '' });
+      setError(null);toast.show('Connection saved; configure the webhook before activation');
+      await qc.invalidateQueries({ queryKey: ['woo'] });
+    },
     onError: (e) => { setError(describeError(e)); setF((s) => ({ ...s, consumerSecret: '' })); }, // never keep the secret in memory after a failed attempt
   });
   const sync = useMutation({
@@ -36,6 +48,24 @@ export function Integrations() {
     <div className="page">
       <PageHead title="WooCommerce" subtitle="Optionally keep an existing WooCommerce store in step with Storefront." />
       {mode === 'demo' ? <Banner tone="demo" title="Demo only.">This sandbox simulates the connection screens; no real WooCommerce store is contacted.</Banner> : null}
+      <Dialog open={webhookSetup!==null} onClose={()=>setWebhookSetup(null)}
+        title="Finish WooCommerce webhook setup"
+        footer={<Button onClick={()=>setWebhookSetup(null)}>I saved the webhook secret</Button>}>
+        <div className="stack">
+          <Banner tone="warn" title="Copy this secret now">
+            WooCommerce webhooks must be configured manually under WooCommerce → Settings → Advanced → Webhooks.
+            This signing secret is only shown once. The connection will remain paused until mappings are approved.
+          </Banner>
+          <Field label="Delivery URL">
+            <Input readOnly value={webhookSetup?.webhookEndpoint??''} />
+          </Field>
+          <Field label="Webhook signing secret">
+            <Input readOnly value={webhookSetup?.webhookSecret??''} />
+          </Field>
+          <p className="muted">Create product created/updated/deleted and order created/updated/deleted webhooks with JSON delivery and this secret.
+           Do not share the secret or place it in browser storage.</p>
+        </div>
+      </Dialog>
       {status.isPending ? <Panel><div className="sf-skeleton" style={{ height: 80 }} /></Panel> : status.isError ? <ErrorPanel error={status.error} onRetry={() => void status.refetch()} /> : (
         <>
           <Panel title="Connection" description="Status is reported by the server — nothing here is assumed." actions={<StatusBadge tone={s?.connected ? 'success' : 'neutral'}>{s?.connected ? 'Connected' : 'Not connected'}</StatusBadge>}>
@@ -59,6 +89,7 @@ export function Integrations() {
           <Panel title="Who owns what" description="Field ownership prevents WooCommerce and Storefront overwriting each other.">
             {s?.fieldOwnership ? <ul className="list">{(['catalog', 'price', 'stock'] as const).map((k) => <li key={k}><span style={{ textTransform: 'capitalize' }}>{k}</span><StatusBadge tone="info">{s.fieldOwnership?.[k] ? OWNERS[s.fieldOwnership[k]!] : 'Not reported'}</StatusBadge></li>)}</ul> : <p className="muted">Ownership rules are shown once a store is connected and the server reports them. Changing them requires the integrations settings API.</p>}
           </Panel>
+          {s?.connected ? <Woo2Workspace status={s}/> : null}
           {s?.connected ? (
             <Panel title="Sync activity" description="Recent webhook and sync events, with retries." flush>
               {events.isError ? <div style={{ padding: 16 }}><ErrorPanel error={events.error} onRetry={() => void events.refetch()} /></div> : (

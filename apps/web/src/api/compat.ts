@@ -111,12 +111,17 @@ export function normalizeMember(raw:TeamMember|{id:string;email:string;role:Team
 }
 export function normalizeWoo(raw:WooStatus | {
   id:string;status:string;siteUrl:string;lastSyncAt:number|null;pendingWebhookEvents:number;
+  syncState?:'paused'|'active'|'degraded'|'quarantined';pendingOutbox?:number;
+  pendingMappings?:number;openConflicts?:number;fulfillmentStoreId?:string|null;lastErrorCode?:string|null;
   fieldOwnership?:{catalog:'woocommerce';physicalStock:'storefront'};
 } | null): WooStatus {
   if(!raw)return {connected:false};
   if('connected' in raw)return raw;
   return {connected:raw.status==='connected',siteUrl:raw.siteUrl,lastSyncAt:raw.lastSyncAt?iso(raw.lastSyncAt):null,
-    pendingOutbox:raw.pendingWebhookEvents,fieldOwnership:raw.fieldOwnership?{catalog:raw.fieldOwnership.catalog,stock:raw.fieldOwnership.physicalStock}:undefined};
+    pendingOutbox:raw.pendingOutbox??raw.pendingWebhookEvents,
+    syncState:raw.syncState,pendingMappings:raw.pendingMappings,openConflicts:raw.openConflicts,
+    fulfillmentStoreId:raw.fulfillmentStoreId,lastErrorCode:raw.lastErrorCode,
+    fieldOwnership:raw.fieldOwnership?{catalog:raw.fieldOwnership.catalog,stock:raw.fieldOwnership.physicalStock}:undefined};
 }
 export function normalizeWooEvent(raw:WooEvent|{id:string;eventType:string;createdAt:number;processedAt:number|null;failure:string|null}):WooEvent {
   if('type' in raw)return raw;
