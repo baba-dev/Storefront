@@ -27,7 +27,8 @@ export function calculateLine(line: CartLine) {
   const taxRateBps = line.taxRateBps ?? 0;
   if (!Number.isSafeInteger(taxRateBps) || taxRateBps < 0 || taxRateBps > 10000) throw new RangeError('invalid taxRateBps');
   const taxableMinor = subtotalMinor - discountMinor;
-  const taxMinor = Math.round(taxableMinor * taxRateBps / 10000);
+  // Integer half-up rounding using BigInt avoids floating-point precision drift.
+  const taxMinor = Number((BigInt(taxableMinor) * BigInt(taxRateBps) + 5000n) / 10000n);
   assertMinor(taxMinor, 'taxMinor');
   const totalMinor = taxableMinor + taxMinor;
   assertMinor(totalMinor, 'totalMinor');

@@ -1,0 +1,59 @@
+import type { Context } from 'hono';
+import type { MiddlewareHandler } from 'hono';
+import type { StorefrontRole, Permission } from '@storefront/domain';
+export type Bindings = {
+ DB: D1Database; MEDIA?: R2Bucket; APP_ENV: string; SESSION_PEPPER?: string; WOO_ENCRYPTION_KEY?: string; RESEND_API_KEY?: string; EMAIL_FROM?: string; APP_BASE_URL?: string;
+};
+export type Principal = {
+ userId: string; email: string; organizationId: string;
+ role: StorefrontRole; sessionId: string; csrfToken: string;
+};
+export type AppEnv = { Bindings: Bindings; Variables: { principal: Principal } };
+export type ApiContext = Context<AppEnv>;
+export type ApiMiddleware = MiddlewareHandler<AppEnv>;
+export class ApiFailure extends Error {
+ constructor(public readonly code:string, message:string, public readonly status:400|401|403|404|409|422|429|500|503 = 400) {
+  super(message); this.name='ApiFailure';
+ }
+}
+export function fail(code:string,message:string,status:400|401|403|404|409|422|429|500|503=400):never {
+ throw new ApiFailure(code,message,status);
+}
+export const asData=<T>(data:T)=>({data});
+export function principal(c:ApiContext):Principal { return c.get('principal'); }
+export function requirePermission(c:ApiContext, permission:Permission):Principal {
+ const p=principal(c);
+ const matrix:Record<StorefrontRole, readonly Permission[]>={
+  owner:['catalog:read','catalog:write','inventory:read','inventory:write','sales:read','sales:create','sales:refund','register:open','register:close','reports:read','members:manage','billing:manage','integrations:manage'],
+  manager:['catalog:read','catalog:write','inventory:read','inventory:write','sales:read','sales:create','sales:refund','register:open','register:close','reports:read','members:manage','integrations:manage'],
+  cashier:['catalog:read','inventory:read','sales:create','register:open','register:close'],
+  inventory:['catalog:read','catalog:write','inventory:read','inventory:write'],
+ };
+ if (!matrix[p.role].includes(permission)) return fail('FORBIDDEN','You do not have permission to perform this action.',403);
+ return p;
+}
+export function pageLimit(value:string|undefined):number {
+ const n=Number(value??'30'); if(!Number.isInteger(n)||n<1) return 30; return Math.min(n,100);
+}
+export function parseBody<T>(value:unknown,parser:{safeParse:(v:unknown)=>{success:boolean;data?:T;error?:{flatten:()=>unknown}}}):T {
+ const result=parser.safeParse(value);
+ if(!result.success) return fail('VALIDATION_ERROR','Invalid request payload.',422);
+ return result.data as T;
+}
+export async function jsonBody(c:ApiContext):Promise<unknown> {
+ const ct=c.req.header('content-type')??'';
+ if (!ct.toLowerCase().startsWith('application/json')) return fail('CONTENT_TYPE','Expected application/json.',400);
+ try { return await c.req.json(); } catch { return fail('BAD_JSON','Invalid JSON body.',400); }
+}
+export function now():number{return Math.floor(Date.now()/1000);}
+export function apiId():string{return crypto.randomUUID();}
+export function sqlError(error:unknown):never {
+ const raw=String(error instanceof Error?error.message:error);
+ if(raw.includes('PLAN_LIMIT')) return fail('PLAN_LIMIT','Your plan limit has been reached.',403);
+ if(raw.includes('INSUFFICIENT_STOCK')) return fail('STOCK_CONFLICT','Insufficient stock to complete this operation.',409);
+ if(raw.includes('INVALID_STOCK_TENANT')) return fail('INVALID_STOCK_SCOPE','Stock reference does not belong to this store.',409);
+ if(raw.includes('REFUND_QUANTITY_EXCEEDED')) return fail('REFUND_QUANTITY_EXCEEDED','Refund quantity exceeds purchased quantity.',409);
+ if(raw.includes('REFUND_ORDER_MISMATCH')) return fail('REFUND_ORDER_MISMATCH','Refund line belongs to another order.',409);
+ if(/UNIQUE constraint failed|SQLITE_CONSTRAINT_UNIQUE|constraint failed/i.test(raw)) return fail('CONFLICT','A conflicting record already exists.',409);
+ throw error;
+}

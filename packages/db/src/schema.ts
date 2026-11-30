@@ -8,7 +8,7 @@ export const organizations = sqliteTable('organizations', {
 });
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(), email: text('email').notNull().unique(),
-  passwordHash: text('password_hash'), createdAt: integer('created_at').notNull(),
+  passwordHash: text('password_hash'), createdAt: integer('created_at').notNull(),emailVerifiedAt:integer('email_verified_at'),
 });
 export const memberships = sqliteTable('memberships', {
   organizationId: text('organization_id').notNull().references(() => organizations.id),
@@ -31,14 +31,14 @@ export const categories = sqliteTable('categories', {
 export const products = sqliteTable('products', {
   id: text('id').primaryKey(), organizationId: text('organization_id').notNull().references(() => organizations.id),
   categoryId: text('category_id').references(() => categories.id),
-  name: text('name').notNull(), status: text('status').notNull().default('active'),
+  name: text('name').notNull(), status: text('status').notNull().default('active'),imageAssetId:text('image_asset_id'),
   createdAt: integer('created_at').notNull(),
 }, (t) => [index('products_org_idx').on(t.organizationId)]);
 export const variants = sqliteTable('variants', {
   id: text('id').primaryKey(), organizationId: text('organization_id').notNull().references(() => organizations.id),
   productId: text('product_id').notNull().references(() => products.id),
   sku: text('sku'), barcode: text('barcode'), name: text('name').notNull(),
-  priceMinor: integer('price_minor').notNull(), costMinor: integer('cost_minor').notNull().default(0),
+  priceMinor: integer('price_minor').notNull(), costMinor: integer('cost_minor').notNull().default(0), taxRateBps: integer('tax_rate_bps').notNull().default(0),
   currency: text('currency').notNull().default('INR'), trackStock: integer('track_stock', { mode:'boolean' }).notNull().default(true),
 }, (t) => [index('variants_org_idx').on(t.organizationId), uniqueIndex('variants_org_sku_unique').on(t.organizationId,t.sku)]);
 export const stockBalances = sqliteTable('stock_balances', {
@@ -106,3 +106,135 @@ export const syncOutbox = sqliteTable('sync_outbox', {
   attempts: integer('attempts').notNull().default(0), createdAt: integer('created_at').notNull(),
   processedAt: integer('processed_at'),
 }, (t) => [index('outbox_pending_idx').on(t.processedAt,t.createdAt)]);
+
+
+// These definitions mirror migration 0002_security_commerce.sql.
+export const authSessions=sqliteTable('auth_sessions',{
+ id:text('id').primaryKey(),tokenHash:text('token_hash').notNull().unique(),
+ userId:text('user_id').notNull().references(()=>users.id),
+ organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ csrfToken:text('csrf_token').notNull(),createdAt:integer('created_at').notNull(),
+ expiresAt:integer('expires_at').notNull(),revokedAt:integer('revoked_at')
+},t=>[index('auth_sessions_user_idx').on(t.userId,t.expiresAt),index('auth_sessions_org_idx').on(t.organizationId,t.expiresAt)]);
+export const authAttempts=sqliteTable('auth_attempts',{
+ key:text('key').primaryKey(),attempts:integer('attempts').notNull().default(0),
+ windowStart:integer('window_start').notNull()
+});
+export const customers=sqliteTable('customers',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ name:text('name').notNull(),email:text('email'),phone:text('phone'),notes:text('notes'),createdAt:integer('created_at').notNull()
+},t=>[index('customers_org_idx').on(t.organizationId,t.createdAt)]);
+export const cashMovements=sqliteTable('cash_movements',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ registerSessionId:text('register_session_id').notNull().references(()=>registerSessions.id),
+ actorId:text('actor_id').notNull().references(()=>users.id),
+ amountMinor:integer('amount_minor').notNull(),reason:text('reason').notNull(),createdAt:integer('created_at').notNull()
+},t=>[index('cash_movements_session_idx').on(t.registerSessionId)]);
+export const refunds=sqliteTable('refunds',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ orderId:text('order_id').notNull().references(()=>orders.id),actorId:text('actor_id').notNull().references(()=>users.id),
+ amountMinor:integer('amount_minor').notNull(),reason:text('reason').notNull(),method:text('method').notNull(),
+ createdAt:integer('created_at').notNull()
+},t=>[index('refunds_order_idx').on(t.organizationId,t.orderId)]);
+export const refundItems=sqliteTable('refund_items',{
+ id:text('id').primaryKey(),refundId:text('refund_id').notNull().references(()=>refunds.id),
+ orderItemId:text('order_item_id').notNull().references(()=>orderItems.id),
+ quantity:integer('quantity').notNull(),amountMinor:integer('amount_minor').notNull(),
+ restock:integer('restock',{mode:'boolean'}).notNull().default(false)
+});
+export const returnedQuantities=sqliteTable('returned_quantities',{
+ orderItemId:text('order_item_id').primaryKey().references(()=>orderItems.id),
+ quantity:integer('quantity').notNull().default(0)
+});
+export const transfers=sqliteTable('transfers',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ fromStoreId:text('from_store_id').notNull().references(()=>stores.id),
+ toStoreId:text('to_store_id').notNull().references(()=>stores.id),
+ variantId:text('variant_id').notNull().references(()=>variants.id),
+ quantity:integer('quantity').notNull(),status:text('status').notNull(),
+ createdBy:text('created_by').notNull().references(()=>users.id),createdAt:integer('created_at').notNull(),
+ receivedAt:integer('received_at')
+},t=>[index('transfers_org_idx').on(t.organizationId,t.createdAt)]);
+export const syncInbox=sqliteTable('sync_inbox',{
+ id:text('id').primaryKey(),connectionId:text('connection_id').notNull().references(()=>integrationConnections.id),
+ eventType:text('event_type').notNull(),payloadJson:text('payload_json').notNull(),createdAt:integer('created_at').notNull(),
+ processedAt:integer('processed_at'),failure:text('failure')
+},t=>[index('sync_inbox_connection_idx').on(t.connectionId,t.createdAt)]);
+export const externalMappings=sqliteTable('external_mappings',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ connectionId:text('connection_id').notNull().references(()=>integrationConnections.id),
+ externalType:text('external_type').notNull(),externalId:text('external_id').notNull(),
+ localId:text('local_id').notNull(),updatedAt:integer('updated_at').notNull()
+},t=>[uniqueIndex('external_mapping_conn_unique').on(t.connectionId,t.externalType,t.externalId),
+ index('external_mappings_local_idx').on(t.organizationId,t.localId)]);
+export const planEntitlements=sqliteTable('plan_entitlements',{
+ organizationId:text('organization_id').primaryKey().references(()=>organizations.id),
+ plan:text('plan').notNull().default('free'),
+ maxStores:integer('max_stores').notNull().default(1),
+ maxRegisters:integer('max_registers').notNull().default(1),
+ maxProducts:integer('max_products').notNull().default(500),
+ createdAt:integer('created_at').notNull()
+});
+
+export const mediaAssets=sqliteTable('media_assets',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ objectKey:text('object_key').notNull().unique(),
+ contentType:text('content_type').notNull(),byteSize:integer('byte_size').notNull(),
+ checksum:text('checksum').notNull(),uploadedBy:text('uploaded_by').notNull().references(()=>users.id),
+ createdAt:integer('created_at').notNull()
+},t=>[index('media_assets_org_idx').on(t.organizationId,t.createdAt)]);
+
+export const emailTokens=sqliteTable('email_tokens',{
+ id:text('id').primaryKey(),userId:text('user_id').notNull().references(()=>users.id),
+ tokenHash:text('token_hash').notNull().unique(),kind:text('kind').notNull(),
+ createdAt:integer('created_at').notNull(),expiresAt:integer('expires_at').notNull(),usedAt:integer('used_at')
+},t=>[index('email_tokens_user_idx').on(t.userId,t.kind,t.expiresAt)]);
+
+export const teamInvitations=sqliteTable('team_invitations',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ inviterId:text('inviter_id').notNull().references(()=>users.id),
+ email:text('email').notNull(),role:text('role').notNull(),tokenHash:text('token_hash').notNull().unique(),
+ createdAt:integer('created_at').notNull(),expiresAt:integer('expires_at').notNull(),acceptedAt:integer('accepted_at')
+},t=>[index('team_invitations_org_idx').on(t.organizationId,t.createdAt)]);
+
+export const onlineOrders=sqliteTable('online_orders',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ connectionId:text('connection_id').notNull().references(()=>integrationConnections.id),
+ externalOrderId:text('external_order_id').notNull(),fulfillmentStoreId:text('fulfillment_store_id').references(()=>stores.id),
+ status:text('status').notNull(),currency:text('currency').notNull(),
+ totalMinor:integer('total_minor').notNull().default(0),stockState:text('stock_state').notNull(),
+ createdAt:integer('created_at').notNull(),updatedAt:integer('updated_at').notNull()
+},t=>[index('online_orders_conn_idx').on(t.connectionId,t.createdAt),
+ uniqueIndex('online_orders_external_unique').on(t.connectionId,t.externalOrderId)]);
+
+export const suppliers=sqliteTable('suppliers',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ name:text('name').notNull(),email:text('email'),phone:text('phone'),createdAt:integer('created_at').notNull()
+},t=>[index('suppliers_org_idx').on(t.organizationId,t.name)]);
+export const purchaseOrders=sqliteTable('purchase_orders',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ storeId:text('store_id').notNull().references(()=>stores.id),
+ supplierId:text('supplier_id').notNull().references(()=>suppliers.id),
+ status:text('status').notNull(),createdBy:text('created_by').notNull().references(()=>users.id),
+ createdAt:integer('created_at').notNull(),updatedAt:integer('updated_at').notNull()
+},t=>[index('purchase_orders_org_idx').on(t.organizationId,t.createdAt)]);
+export const purchaseOrderItems=sqliteTable('purchase_order_items',{
+ id:text('id').primaryKey(),purchaseOrderId:text('purchase_order_id').notNull().references(()=>purchaseOrders.id),
+ variantId:text('variant_id').notNull().references(()=>variants.id),quantity:integer('quantity').notNull(),
+ receivedQuantity:integer('received_quantity').notNull().default(0),
+ unitCostMinor:integer('unit_cost_minor').notNull()
+},t=>[index('purchase_order_items_po_idx').on(t.purchaseOrderId),
+ uniqueIndex('purchase_order_items_variant_unique').on(t.purchaseOrderId,t.variantId)]);
+export const purchaseReceipts=sqliteTable('purchase_receipts',{
+ id:text('id').primaryKey(),organizationId:text('organization_id').notNull().references(()=>organizations.id),
+ purchaseOrderId:text('purchase_order_id').notNull().references(()=>purchaseOrders.id),
+ actorId:text('actor_id').notNull().references(()=>users.id),
+ idempotencyKey:text('idempotency_key').notNull(),requestHash:text('request_hash').notNull(),
+ createdAt:integer('created_at').notNull()
+},t=>[index('purchase_receipts_order_idx').on(t.purchaseOrderId),
+ uniqueIndex('purchase_receipts_idem_unique').on(t.organizationId,t.idempotencyKey)]);
+export const purchaseReceiptItems=sqliteTable('purchase_receipt_items',{
+ id:text('id').primaryKey(),receiptId:text('receipt_id').notNull().references(()=>purchaseReceipts.id),
+ purchaseOrderItemId:text('purchase_order_item_id').notNull().references(()=>purchaseOrderItems.id),
+ quantity:integer('quantity').notNull()
+});

@@ -8,6 +8,7 @@ export const productInputSchema = z.object({
   priceMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   currency: currencySchema,
   taxable: z.boolean().default(true),
+  taxRateBps: z.number().int().min(0).max(10000).default(0),
 });
 export const checkoutLineSchema = z.object({
   variantId: idSchema,
@@ -25,3 +26,5 @@ export const checkoutRequestSchema = z.object({
 });
 export type ProductInput = z.infer<typeof productInputSchema>;
 export type CheckoutRequest = z.infer<typeof checkoutRequestSchema>;
+
+export * from './api';
