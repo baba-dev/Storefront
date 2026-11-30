@@ -41,6 +41,7 @@ async function main(){
  assert.equal(health.status,'ok');assert.equal(health.database,'connected');
  const meta=await api('GET','/api/v1/meta');
  assert.equal(meta.service,'storefront');
+ assert.equal(meta.runtimeEnvironment,'staging','Synthetic financial writes require staging APP_ENV');
  assert.equal(meta.productionReady,false);
  assert.equal(meta.integratedPaymentsEnabled,false);
  const login=await api('POST','/api/v1/auth/login',{email,passwordKey});
