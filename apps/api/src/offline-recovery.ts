@@ -31,6 +31,11 @@ recovery.post('/offline-recovery/reviews',async c=>{
    .bind(body.orderId,p.organizationId,body.storeId).first();
   if(!order)fail('NOT_FOUND','The replacement order was not found in this store.',404);
  }
+ // Refuse a cash-decision audit that contradicts an already committed sale.
+ const sale=await c.env.DB.prepare('SELECT response FROM idempotency_keys WHERE organization_id=? AND key=?')
+ .bind(p.organizationId,body.idempotencyKey).first<{response:string}>();
+ if(sale)fail('ORDER_ALREADY_RECORDED',
+  'This checkout was already committed. Open its real order receipt instead of recording a local cash adjustment.',409);
  const prior=await c.env.DB.prepare(`SELECT id,store_id AS storeId,register_session_id AS shiftId,
   resolution,related_order_id AS orderId,review_note AS note
   FROM offline_recovery_reviews WHERE organization_id=? AND request_key=?`)

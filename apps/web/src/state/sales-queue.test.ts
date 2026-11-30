@@ -160,6 +160,10 @@ describe('atomic multi-tab recovery',()=>{
   const results=await syncAllPending(api,scope);
   expect(calls).toEqual(['a','b']);
   expect(results.map(r=>r.outcome)).toEqual(['confirmed','still_pending']);
+  // The backoff applies to 'b', but the independent 'c' sale can recover.
+  const resumed=await syncAllPending(api,scope);
+  expect(resumed.map(r=>r.outcome)).toEqual(['confirmed']);
+  expect(calls).toEqual(['a','b','c']);
   const blocked=await syncAllPending(api,scope);
   expect(blocked).toHaveLength(0);
   expect(retryDelayMs(4,'b')).toBeGreaterThan(retryDelayMs(1,'b'));
