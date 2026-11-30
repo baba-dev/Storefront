@@ -37,8 +37,9 @@ export async function probe({origin='https://pos.bababuilds.com',requests=12,con
   if(path==='/api/health'&&(json.status!=='ok'||json.database!=='connected'))
    throw Error('Database health not OK');
   if(path==='/api/v1/meta'&&(json.data?.service!=='storefront'
+    ||(base==='https://pos.bababuilds.com'&&json.data?.runtimeEnvironment!=='staging')
     ||json.data?.productionReady!==false||json.data?.integratedPaymentsEnabled!==false))
-   throw Error('Unexpected staging service metadata');
+   throw Error('Unexpected staging service metadata or runtime environment');
   return ms;
  }
  await Promise.all(Array.from({length:concurrency},async()=>{
