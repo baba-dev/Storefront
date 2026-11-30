@@ -2,7 +2,7 @@
 export function currencyMinorDigits(code:string):number{
  if(!/^[A-Z]{3}$/.test(code) || !Intl.supportedValuesOf('currency').includes(code))
   throw new RangeError('Unsupported ISO currency');
- const digits=new Intl.NumberFormat('en',{style:'currency',currency:code}).resolvedOptions().maximumFractionDigits;
+ const digits=new Intl.NumberFormat('en',{style:'currency',currency:code}).resolvedOptions().maximumFractionDigits ?? -1;
  // The first release does not support 4+ decimal currency scales.
  if(!Number.isInteger(digits)||digits<0||digits>3)
   throw new RangeError('Currency scale is not supported');
