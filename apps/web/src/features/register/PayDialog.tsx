@@ -92,9 +92,11 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     const rec = await offlineDB.pendingSales.get(pendingKey);
     if (!rec) { setPhase('entry'); return; }
     setPhase('submitting');
-    if(!isOnline()||offlineSession)return;
+    if(!isOnline()||offlineSession){setPhase('unconfirmed');return;}
     const current=await api.me().catch(()=>null);
-    if(!current||current.user.id!==accountId||current.organization?.id!==organizationId)return;
+    if(!current||current.user.id!==accountId||current.organization?.id!==organizationId){
+      setPhase('unconfirmed');return;
+    }
     const res = await retryPendingSale(api, rec, scope, true);
     if (res.outcome === 'confirmed') { setReceipt(res.receipt); setPhase('receipt'); void qc.invalidateQueries({ queryKey: ['inventory'] }); void qc.invalidateQueries({ queryKey: ['orders'] }); }
     else if(res.outcome==='busy'){setPhase('unconfirmed');}

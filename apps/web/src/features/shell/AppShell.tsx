@@ -204,9 +204,9 @@ export function AppShell() {
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={flat} />
       <UpdatePrompt />
-      <ConfirmDialog open={signOutBlocked > 0} tone="danger" title="Unsynced sales on this device"
-        message={`${signOutBlocked} sale${signOutBlocked === 1 ? ' has' : 's have'} not been confirmed by the server. Signing out now would delete ${signOutBlocked === 1 ? 'it' : 'them'} permanently. Reconnect and sync first, or discard them if they were already handled.`}
-        confirmLabel="Discard and sign out" onCancel={() => setSignOutBlocked(0)} onConfirm={() => { setSignOutBlocked(0); void doSignOut(true); }} />
+      <ConfirmDialog open={signOutBlocked > 0} tone="danger" title="Recover payments before signing out"
+        message={`${signOutBlocked} sale${signOutBlocked === 1 ? ' has' : 's have'} not been confirmed by the server. They must be confirmed or manager-reviewed before logout. They cannot be deleted by signing out. Reconnect and open the recovery queue.`}
+        confirmLabel="Return to point of sale" onCancel={() => setSignOutBlocked(0)} onConfirm={() => { setSignOutBlocked(0); navigate('/pos'); }} />
     </>
   );
 }
