@@ -51,6 +51,9 @@ recovery.post('/offline-recovery/reviews',async c=>{
  }
  const reviewId=apiId(),timestamp=now();
  try{await c.env.DB.batch([
+  // Exactly one of checkout or manager review can win this key atomically.
+  c.env.DB.prepare('INSERT INTO checkout_key_fences(organization_id,request_key,kind,created_at) VALUES(?,?,?,?)')
+   .bind(p.organizationId,body.idempotencyKey,'review',timestamp),
   c.env.DB.prepare(`INSERT INTO offline_recovery_reviews(id,organization_id,store_id,register_session_id,
    request_key,resolution,related_order_id,review_note,actor_id,created_at)
    VALUES(?,?,?,?,?,?,?,?,?,?)`)
@@ -62,7 +65,13 @@ recovery.post('/offline-recovery/reviews',async c=>{
     JSON.stringify({idempotencyKey:body.idempotencyKey,storeId:body.storeId,
      shiftId:body.registerSessionId,resolution:body.resolution,relatedOrderId:body.orderId??null}),
     timestamp)
- ]);}catch(e){sqlError(e);}
+ ]);}catch(e){
+  const committed=await c.env.DB.prepare('SELECT 1 FROM idempotency_keys WHERE organization_id=? AND key=?')
+   .bind(p.organizationId,body.idempotencyKey).first();
+  if(committed)fail('ORDER_ALREADY_RECORDED',
+   'The server committed this payment while review was in progress. Open its real receipt instead.',409);
+  sqlError(e);
+ }
  return c.json(asData({id:reviewId,resolution:body.resolution,alreadyReviewed:false}),201);
 });
 export default recovery;
