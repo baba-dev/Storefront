@@ -35,6 +35,8 @@ jobs:
         run: pnpm build
       - name: Apply local D1 migrations
         run: pnpm db:local
+      - name: Populated WooCommerce 1.x migration rehearsal
+        run: node tests/woo-migration-smoke.mjs
       - name: Runtime commerce API smoke (local Wrangler + D1)
         shell: bash
         run: |
