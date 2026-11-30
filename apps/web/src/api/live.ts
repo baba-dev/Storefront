@@ -3,7 +3,8 @@ import type {
   Api, Category, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
   ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus,
 } from './types';
-import { checkoutRequestSchema } from '@storefront/contracts';
+import { checkoutRequestSchema, type AuthSession as ServerSession, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance } from '@storefront/contracts';
+import { activeStore, activeRegister, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
 
 /** CSRF token lives in module memory only; never in localStorage/sessionStorage. */
 let csrfToken: string | undefined;
@@ -41,38 +42,126 @@ async function allPages<T>(path: string, params: Record<string, string | number 
   return out;
 }
 
-const adoptMe = (me: Me): Me => { csrfToken = me.csrfToken ?? csrfToken; return me; };
+const adoptMe = async (raw: Me | ServerSession): Promise<Me> => {
+  csrfToken = raw.csrfToken ?? csrfToken;
+  if ('user' in raw) return raw;
+  const [org, stores] = await Promise.all([
+    one<Organization>('/api/v1/organization'),
+    many<Store>('/api/v1/stores'),
+  ]);
+  return normalizeMe(raw, { ...org, locale: org.locale ?? 'en-IN' }, stores.map(activeStore));
+};
+const unsupported = (feature: string): never => {
+  throw new StorefrontApiError('UNSUPPORTED_FEATURE', feature + ' is not supported by the current commerce API.', 501);
+};
 
 export const liveApi: Api = {
   mode: 'live',
-  me: async () => adoptMe(await one<Me>('/api/v1/auth/me')),
-  login: async (body) => { await call('/api/v1/auth/login', { method: 'POST', json: body }); return adoptMe(await one<Me>('/api/v1/auth/me')); },
-  register: async (body) => { await call('/api/v1/auth/register', { method: 'POST', json: body }); return adoptMe(await one<Me>('/api/v1/auth/me')); },
+  me: async () => adoptMe(await one<Me | ServerSession>('/api/v1/auth/me')),
+  login: async (body) => { await call('/api/v1/auth/login', { method: 'POST', json: body }); return adoptMe(await one<Me | ServerSession>('/api/v1/auth/me')); },
+  register: async (body) => {
+    const result = await call<One<{verificationRequired?:boolean}>>('/api/v1/auth/register', {
+      method:'POST',json:{email:body.email,password:body.password,
+        organizationName:body.organizationName,storeName:body.organizationName,currency:'INR'},
+    });
+    if (result.data.verificationRequired)
+      throw new StorefrontApiError('VERIFICATION_REQUIRED','Your account was created. Check your email to verify it before signing in.',202);
+    return adoptMe(await one<Me | ServerSession>('/api/v1/auth/me'));
+  },
   logout: async () => { try { await call('/api/v1/auth/logout', { method: 'POST' }); } finally { csrfToken = undefined; } },
   // No password-recovery endpoint exists in the v1 contract yet; this surfaces a truthful error instead of faking success.
-  requestPasswordReset: async (email) => { await call('/api/v1/auth/password-reset', { method: 'POST', json: { email } }); },
-  getOrganization: () => one<Organization>('/api/v1/organization'),
-  updateOrganization: (body) => one<Organization>('/api/v1/organization', { method: 'PATCH', json: body }),
-  listStores: () => many<Store>('/api/v1/stores'),
-  createStore: (body) => one<Store>('/api/v1/stores', { method: 'POST', json: body }),
-  updateStore: (id, body) => one<Store>(`/api/v1/stores/${id}`, { method: 'PATCH', json: body }),
-  listRegisters: () => many<Register>('/api/v1/registers'),
-  createRegister: (body) => one<Register>('/api/v1/registers', { method: 'POST', json: body }),
-  listTeam: () => many<TeamMember>('/api/v1/team'),
-  inviteMember: (body) => one<TeamMember>('/api/v1/team/invitations', { method: 'POST', json: body }),
-  updateMember: (id, body) => one<TeamMember>(`/api/v1/team/${id}`, { method: 'PATCH', json: body }),
+  requestPasswordReset: async (email) => { await call('/api/v1/auth/forgot-password', { method: 'POST', json: { email } }); },
+  getOrganization: async () => ({locale:'en-IN', ...(await one<Organization>('/api/v1/organization'))}),
+  updateOrganization: async (body) => {
+    if (body.defaultTaxRateBps !== undefined || body.taxInclusive !== undefined ||
+        body.cashRoundingMinor !== undefined || body.receiptHeader !== undefined ||
+        body.receiptFooter !== undefined) unsupported('Organization-wide tax and receipt configuration');
+    const current=await one<Organization>('/api/v1/organization');
+    if (body.currency && current.currency!==body.currency) unsupported('Changing an existing business currency');
+    if (body.name && body.name!==current.name)
+      await one('/api/v1/organization', {method:'PATCH',json:{name:body.name}});
+    return { ...current, name:body.name??current.name, locale:current.locale??'en-IN' };
+  },
+  listStores: async () => (await many<Store>('/api/v1/stores')).map(activeStore),
+  createStore: async (body) => {
+    if (body.address?.trim()) unsupported('Saving store addresses');
+    return activeStore(await one<Store>('/api/v1/stores', { method: 'POST', json:{name:body.name,timezone:body.timezone??'Asia/Kolkata'} }));
+  },
+  updateStore: async (id,body) => {
+    if(body.address?.trim()) unsupported('Saving store addresses');
+    const updated=await one<Store>('/api/v1/stores/'+id,{method:'PATCH',json:{name:body.name}});
+    return activeStore(updated);
+  },
+  listRegisters: async () => (await many<Register>('/api/v1/registers')).map(activeRegister),
+  createRegister: async (body) => activeRegister(await one<Register>('/api/v1/registers', { method: 'POST', json: body })),
+  listTeam: async () => (await many<TeamMember>('/api/v1/team')).map(normalizeMember),
+  inviteMember: async (body) => {
+    const invite=await one<{id:string;email:string;role:TeamMember['role']}>('/api/v1/team/invitations',{method:'POST',json:{email:body.email,role:body.role}});
+    return {...normalizeMember(invite),status:'invited'};
+  },
+  updateMember: async (id,body) => {
+    if (body.status || body.storeIds) unsupported('Member status and store-scoped role updates');
+    await one('/api/v1/team/'+id,{method:'PATCH',json:{role:body.role}});
+    const row=(await many<TeamMember>('/api/v1/team')).find(r=>r.id===id);
+    if(!row) throw new StorefrontApiError('NOT_FOUND','Member not found after updating.',404);
+    return normalizeMember(row);
+  },
   listCategories: () => many<Category>('/api/v1/categories'),
   createCategory: (name) => one<Category>('/api/v1/categories', { method: 'POST', json: { name } }),
-  listAllProducts: (params) => allPages<Product>('/api/v1/products', { search: params?.search, categoryId: params?.categoryId }),
-  getProduct: (id) => one<Product>(`/api/v1/products/${id}`),
-  createProduct: (body) => one<Product>('/api/v1/products', { method: 'POST', json: body }),
-  updateProduct: (id, body) => one<Product>(`/api/v1/products/${id}`, { method: 'PATCH', json: body }),
-  createVariant: (body) => one<Variant>('/api/v1/variants', { method: 'POST', json: body }),
-  updateVariant: (id, body) => one<Variant>(`/api/v1/variants/${id}`, { method: 'PATCH', json: body }),
+  listAllProducts: async (params) => {
+    const [products, variants] = await Promise.all([
+      allPages<ServerProduct | Product>('/api/v1/products',{search:params?.search,categoryId:params?.categoryId}),
+      many<ServerVariant>('/api/v1/variants'),
+    ]);
+    const byProduct = new Map<string,Variant[]>();
+    for(const raw of variants){const v=normalizeVariant(raw);byProduct.set(v.productId,[...(byProduct.get(v.productId)??[]),v]);}
+    return products.map(p=>normalizeProduct(p,byProduct.get(p.id)??[]));
+  },
+  getProduct: async (id) => normalizeProduct(await one<Product>('/api/v1/products/'+id)),
+  createProduct: async (body) => {
+    const [first,...rest]=body.variants;
+    if(!first) throw new StorefrontApiError('INVALID_PRODUCT','Add at least one variant.',422);
+    const created=await one<{id:string;variantId:string}>('/api/v1/products',{method:'POST',json:{
+      name:body.name,categoryId:body.categoryId??null,sku:first.sku,
+      barcode:first.barcode??undefined,variantName:first.name,
+      priceMinor:first.priceMinor,currency:first.currency,
+      taxRateBps:first.taxRateBps??0,taxable:true,
+    }});
+    if(first.trackStock===false)await one('/api/v1/variants/'+created.variantId,{method:'PATCH',json:{trackStock:false}});
+    for (const variant of rest) await one('/api/v1/variants',{method:'POST',json:{
+      productId:created.id,name:variant.name,sku:variant.sku,
+      barcode:variant.barcode??undefined,priceMinor:variant.priceMinor,
+      costMinor:0,taxRateBps:variant.taxRateBps??0,trackStock:variant.trackStock,
+    }});
+    return normalizeProduct(await one<Product>('/api/v1/products/'+created.id));
+  },
+  updateProduct: async (id,body) => {
+    await one('/api/v1/products/'+id,{method:'PATCH',json:{
+      name:body.name,categoryId:body.categoryId,status:body.active===undefined?undefined:(body.active?'active':'archived'),
+    }});
+    return normalizeProduct(await one<Product>('/api/v1/products/'+id));
+  },
+  createVariant: async (body) => {
+    const result=await one<{id:string}>('/api/v1/variants',{method:'POST',json:{
+      productId:body.productId,name:body.name,sku:body.sku,barcode:body.barcode,
+      priceMinor:body.priceMinor,costMinor:0,taxRateBps:body.taxRateBps??0,trackStock:body.trackStock,
+    }});
+    const all=await many<ServerVariant>('/api/v1/variants?productId='+encodeURIComponent(body.productId));
+    const match=all.find(v=>v.id===result.id);
+    if(!match) throw new StorefrontApiError('RELOAD_REQUIRED','Variant created. Refresh the catalog to see it.',409);
+    return normalizeVariant(match);
+  },
+  updateVariant: async (id,body) => {
+    await one('/api/v1/variants/'+id,{method:'PATCH',json:body});
+    const all=await many<ServerVariant>('/api/v1/variants');
+    const match=all.find(v=>v.id===id);
+    if(!match) throw new StorefrontApiError('RELOAD_REQUIRED','Variant updated. Refresh the catalog to see it.',409);
+    return normalizeVariant(match);
+  },
   findVariantByCode: async (code) => {
-    const byBarcode = await many<Variant>(`/api/v1/variants${qs({ barcode: code })}`);
-    if (byBarcode[0]) return byBarcode[0];
-    return (await many<Variant>(`/api/v1/variants${qs({ sku: code })}`))[0] ?? null;
+    const found = await many<ServerVariant>('/api/v1/variants'+qs({barcode:code}));
+    const match=found.find(v=>v.barcode===code || v.sku===code);
+    return match?normalizeVariant(match):null;
   },
   previewImport: (csv) => one<ImportPreview>('/api/v1/catalog/imports', { method: 'POST', json: { csv, dryRun: true } }),
   commitImport: (importId) => one<{ created: number }>('/api/v1/catalog/imports', { method: 'POST', json: { importId, commit: true } }),
