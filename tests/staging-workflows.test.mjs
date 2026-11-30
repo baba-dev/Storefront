@@ -14,7 +14,7 @@ test('schema mutations are separate, manually approved, backed up and verified',
  assert.match(m,/workflow_dispatch:/);
  assert.doesNotMatch(m,/on:\s*\n\s*push:/);
  for(const phrase of ['staging-db-change','APPLY_STAGING_D1_AFTER_BACKUP',
-  'D1_CHANGE_CONTROL_ENABLED','expected_main_sha','d1 export',
+  'D1_CHANGE_CONTROL_ENABLED','expected_main_sha','STAGING_TRAFFIC_PAUSED','staging-quiescence.mjs','d1 export',
   'd1-restore-drill.py','r2 object put','r2 object get','cmp ',
   'wrangler d1 migrations apply','d1-ops.mjs check']){
   assert.ok(m.includes(phrase),'Missing mandatory migration gate '+phrase);

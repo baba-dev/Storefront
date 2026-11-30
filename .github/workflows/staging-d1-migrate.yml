@@ -14,6 +14,10 @@ on:
         description: Type APPLY_STAGING_D1_AFTER_BACKUP to authorize remote schema mutation
         required: true
         type: string
+      traffic_quiescence:
+        description: Type STAGING_TRAFFIC_PAUSED only after enforcing Cloudflare staging maintenance/Access
+        required: true
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -36,12 +40,14 @@ jobs:
         env:
           EXPECTED: ${{ inputs.expected_main_sha }}
           CONFIRM: ${{ inputs.confirm }}
+          QUIESCENT: ${{ inputs.traffic_quiescence }}
           TICKET: ${{ inputs.change_ticket }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = 'refs/heads/main'
           test "$EXPECTED" = "$GITHUB_SHA"
           test "$CONFIRM" = 'APPLY_STAGING_D1_AFTER_BACKUP'
+          test "$QUIESCENT" = 'STAGING_TRAFFIC_PAUSED'
           test "$CHANGE_ENABLED" = 'enabled'
           [[ "$TICKET" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$ ]]
           [[ "$STAGING_BACKUP_BUCKET" =~ ^[a-z0-9][a-z0-9-]{2,62}$ ]]
@@ -64,6 +70,15 @@ jobs:
             --command 'SELECT name FROM d1_migrations ORDER BY id' > "$RUNNER_TEMP/remote-history.json"
           node tests/d1-ops.mjs check "$RUNNER_TEMP/remote-history.json" \
             --allow-pending --out "$RUNNER_TEMP/migration-plan.json"
+      - name: Refuse migration while a register shift is open
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command 'SELECT COUNT(*) AS openSessions FROM register_sessions WHERE closed_at IS NULL' > "$RUNNER_TEMP/active-registers.json"
+          node tests/staging-quiescence.mjs "$RUNNER_TEMP/active-registers.json"
       - name: Export remote staging D1 and rehearse restoring all data
         shell: bash
         run: |
