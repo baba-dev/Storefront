@@ -1,0 +1,69 @@
+import {expect,request as newRequest,test} from '@playwright/test';
+import {checkoutPayload,createStockedVariant,get,openRegister,post,registerMerchant} from './support';
+
+test('offline cash recovery is manager-only, idempotent and cannot mutate money or stock',async({request})=>{
+ const owner=await registerMerchant(request,'Offline Review Audit');
+ const variant=await createStockedVariant(request,owner,3);
+ const shift=await openRegister(request,owner,10000);
+ const original=checkoutPayload(shift,variant);
+ const paid=await post<{data:{id:string}}>(request,'/checkout',original,owner,201,original.idempotencyKey);
+ const beforeStock=await get<{data:Array<{variantId:string;quantity:number}>}>(
+  request,'/inventory?storeId='+owner.storeId);
+ const beforeOrders=await get<{data:Array<{id:string}>}>(request,
+  '/orders?storeId='+owner.storeId);
+ const key=crypto.randomUUID();
+ const body={idempotencyKey:key,storeId:owner.storeId,registerSessionId:shift,
+  resolution:'cash_not_taken',note:'Customer did not tender cash before the network outage.'};
+ const created=await post<{data:{id:string;alreadyReviewed:boolean}}>(
+  request,'/offline-recovery/reviews',body,owner,201);
+ expect(created.data.alreadyReviewed).toBe(false);
+ const replay=await post<{data:{id:string;alreadyReviewed:boolean}}>(
+  request,'/offline-recovery/reviews',body,owner,200);
+ expect(replay.data).toMatchObject({id:created.data.id,alreadyReviewed:true});
+ const conflict=await post<{error:{code:string}}>(request,'/offline-recovery/reviews',
+  {...body,note:'Customer later tendered the cash.'},owner,409);
+ expect(conflict.error.code).toBe('RECOVERY_REVIEW_CONFLICT');
+ const stockAfter=await get<{data:Array<{variantId:string;quantity:number}>}>(
+  request,'/inventory?storeId='+owner.storeId);
+ const ordersAfter=await get<{data:Array<{id:string}>}>(request,
+  '/orders?storeId='+owner.storeId);
+ expect(stockAfter.data).toEqual(beforeStock.data);
+ expect(ordersAfter.data.map(x=>x.id)).toEqual(beforeOrders.data.map(x=>x.id));
+ expect(ordersAfter.data.some(x=>x.id===paid.data.id)).toBe(true);
+});
+
+test('offline recovery rejects cashier roles, foreign shifts, missing replacement orders',async({request})=>{
+ const owner=await registerMerchant(request,'Offline Tenant Boundaries');
+ const shift=await openRegister(request,owner);
+ const email='recovery-cashier-'+crypto.randomUUID().slice(0,8)+'@storefront.test';
+ const invite=await post<{data:{devInvitationToken:string}}>(request,'/team/invitations',
+  {email,role:'cashier'},owner,201);
+ const cashier=await newRequest.newContext({baseURL:'http://localhost:8787'});
+ const outsider=await newRequest.newContext({baseURL:'http://localhost:8787'});
+ try{
+  const accepted=await cashier.post('/api/v1/auth/invitations/accept',{
+   data:{email,token:invite.data.devInvitationToken,password:'cashier-test-password-2026'}
+  });
+  expect(accepted.status(),await accepted.text()).toBe(201);
+  const csrf=(await accepted.json()).data.csrfToken as string;
+  const attempt={idempotencyKey:crypto.randomUUID(),storeId:owner.storeId,registerSessionId:shift,
+   resolution:'cash_refunded',note:'Customer was refunded manually and receipt was signed.'};
+  const denied=await cashier.post('/api/v1/offline-recovery/reviews',{
+   data:attempt,headers:{'x-csrf-token':csrf}
+  });
+  expect(denied.status()).toBe(403);
+  const other=await registerMerchant(outsider,'Foreign Recovery');
+  const foreign=await outsider.post('/api/v1/offline-recovery/reviews',{
+   data:attempt,headers:{'x-csrf-token':other.csrfToken}
+  });
+  expect(foreign.status()).toBe(404);
+  const missing=await post<{error:{code:string}}>(request,'/offline-recovery/reviews',
+   {...attempt,idempotencyKey:crypto.randomUUID(),resolution:'handled_in_another_order',
+    orderId:crypto.randomUUID()},owner,404);
+  expect(missing.error.code).toBe('NOT_FOUND');
+  const invalid=await post<{error:{code:string}}>(request,'/offline-recovery/reviews',
+   {...attempt,idempotencyKey:crypto.randomUUID(),resolution:'handled_in_another_order'},
+   owner,422);
+  expect(invalid.error.code).toBe('ORDER_REQUIRED');
+ }finally{await cashier.dispose();await outsider.dispose();}
+});
