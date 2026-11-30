@@ -23,7 +23,7 @@ export function decimalMinor(value:unknown,scale:number):number|null{
  if(typeof value!=='string'||!Number.isInteger(scale)||scale<0||scale>3)return null;
  const re=scale===0?/^\d+$/:new RegExp('^\\d+(?:\\.\\d{1,'+scale+'})?$');
  if(!re.test(value))return null;
- const [whole,decimal='']=value.split('.');
+ const [whole='0',decimal='']=value.split('.');
  const val=BigInt(whole)*10n**BigInt(scale)+BigInt((decimal.padEnd(scale,'0'))||'0');
  return val<=BigInt(Number.MAX_SAFE_INTEGER)?Number(val):null;
 }
