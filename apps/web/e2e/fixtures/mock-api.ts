@@ -189,7 +189,12 @@ export function createMockApi(opts: MockOptions = {}) {
       const sess = s.sessions.find((x) => path.includes(x.id))!;
       const total = s.orders.reduce((a, o) => a + (o.totalMinor as number), 0);
       const expected = sess.openingCashMinor + total + s.cashMovements.filter((m) => m.sessionId === sess.id).reduce((a, m) => a + m.amountMinor, 0);
-      return json(route, 200, { data: { session: { openingCashMinor: sess.openingCashMinor }, expectedCashMinor: expected, cashDifferenceMinor: (sess.closingCashMinor as number) - expected, payments: [{ method: 'cash', transactions: s.orders.length, amountMinor: total }] } });
+      const events=s.cashMovements.filter(m=>m.sessionId===sess.id);
+      return json(route, 200, { data: { session: { openingCashMinor: sess.openingCashMinor }, expectedCashMinor: expected,
+        cashDifferenceMinor: (sess.closingCashMinor as number) - expected, payments: [{ method: 'cash', transactions: s.orders.length, amountMinor: total }],
+        cashSalesMinor:total,cashInMinor:events.filter(m=>m.amountMinor>0).reduce((a,m)=>a+m.amountMinor,0),
+        cashOutMinor:-events.filter(m=>m.amountMinor<0).reduce((a,m)=>a+m.amountMinor,0),
+        cashRefundMinor:0,cashMovementCount:events.length } });
     }
     if (path === '/checkout' && method === 'POST') {
       s.checkoutCalls += 1;
