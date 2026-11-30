@@ -22,7 +22,7 @@ A standalone retail POS SaaS powered by Cloudflare Workers, D1 and R2, with opti
 
 Local D1 is provisioned automatically by Wrangler. For remote deployment, create a real D1 database, replace the placeholder database_id in \`apps/api/wrangler.jsonc\`, apply migrations remotely, build the frontend and deploy the API Worker.
 
-See \`docs/architecture.md\` for safety boundaries, \`docs/parallel-delivery.md\` for PR ownership, and \`docs/deployment.md\` for deployment instructions.
+See \`docs/architecture.md\` for safety boundaries, \`docs/parallel-delivery.md\` for PR ownership, \`docs/deployment.md\` for deployment instructions, and \`docs/operations/staging-readiness.md\` for staging migration approval and monitored acceptance.
 
 ## Scripts
 
