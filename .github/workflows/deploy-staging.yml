@@ -1,20 +1,23 @@
 name: Deploy staging (pos.bababuilds.com)
-# Staging only. Production needs separate reviewed verification (see AGENTS.md invariant 7).
+# I1: deploying code NEVER alters remote D1 schema. Migrations require
+# the independently approved "Staging D1 migration (manual)" workflow.
 on:
   push:
-    branches: [main, 'claude/stoic-cannon-gg09ji']
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: deploy-staging
+  group: staging-d1-and-deploy
   cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Only allow main to deploy staging
+        run: test "$GITHUB_REF" = 'refs/heads/main'
       - uses: pnpm/action-setup@v4
         with:
           version: 11.29.0
@@ -25,6 +28,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: node --test tests/d1-ops.test.mjs tests/staging-health.test.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist
@@ -53,14 +57,20 @@ jobs:
         with:
           name: web-dist
           path: apps/web/dist
-      - name: Fail early when deploy secrets are missing
+      - name: Validate staging Cloudflare credentials
         run: |
-          for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
-            if [ -z "${!v}" ]; then echo "::error::Missing secret $v (Settings > Environments > staging)"; exit 1; fi
-          done
-      - name: Apply reviewed D1 migrations (forward-only)
-        run: pnpm --filter @storefront/api exec wrangler d1 migrations apply storefront-staging --remote --config wrangler.staging.jsonc
-      - name: Deploy Worker and assets
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+      - name: Verify remote D1 schema is already migrated (read-only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command 'SELECT name FROM d1_migrations ORDER BY id' > "$RUNNER_TEMP/staging-migrations.json"
+          node tests/d1-ops.mjs check "$RUNNER_TEMP/staging-migrations.json"
+      - name: Deploy staging Worker and assets (no D1 mutations)
         run: pnpm --filter @storefront/api exec wrangler deploy --config wrangler.staging.jsonc
       - name: Sync Worker secrets
         env:
@@ -68,14 +78,10 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
         run: |
+          set -euo pipefail
           cd apps/api
           for v in SESSION_PEPPER RESEND_API_KEY EMAIL_FROM; do
             if [ -n "${!v}" ]; then printf '%s' "${!v}" | pnpm exec wrangler secret put "$v" --config wrangler.staging.jsonc; fi
           done
-      - name: Smoke test
-        run: |
-          for i in $(seq 1 20); do
-            if curl -fsS https://pos.bababuilds.com/api/health; then echo; exit 0; fi
-            sleep 3
-          done
-          echo "::error::Health check failed"; exit 1
+      - name: Read-only smoke and bounded latency budget
+        run: node tests/staging-health.mjs --requests 12 --concurrency 3 --p95 5000

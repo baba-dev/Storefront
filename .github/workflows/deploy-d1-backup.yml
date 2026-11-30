@@ -1,18 +1,31 @@
-name: Staging D1 export
+name: Staging D1 private R2 backup and restore check
 on:
   workflow_dispatch:
   schedule:
     - cron: '17 3 * * *'
 permissions:
   contents: read
+concurrency:
+  group: staging-d1-and-deploy
+  cancel-in-progress: false
 jobs:
   export:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: staging
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      STAGING_BACKUP_BUCKET: ${{ vars.STAGING_D1_BACKUP_R2_BUCKET }}
     steps:
       - uses: actions/checkout@v4
+      - name: Fail closed if durable backup destination is unconfigured
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          [[ "$STAGING_BACKUP_BUCKET" =~ ^[a-z0-9][a-z0-9-]{2,62}$ ]]
       - uses: pnpm/action-setup@v4
         with:
           version: 11.29.0
@@ -20,14 +33,30 @@ jobs:
         with:
           node-version: '24'
       - run: pnpm install --no-frozen-lockfile
-      - name: Skip when not configured
-        id: cfg
-        run: echo "ok=$([ -n "$CLOUDFLARE_API_TOKEN" ] && echo 1 || echo 0)" >> "$GITHUB_OUTPUT"
-      - if: steps.cfg.outputs.ok == '1'
-        run: pnpm --filter @storefront/api exec wrangler d1 export storefront-staging --remote --config wrangler.staging.jsonc --output ../../d1-staging.sql
-      - if: steps.cfg.outputs.ok == '1'
+      - name: Export and verify a disposable full restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 export storefront-staging \
+            --remote --config wrangler.staging.jsonc --output "$RUNNER_TEMP/staging.sql"
+          python3 tests/d1-restore-drill.py --sql "$RUNNER_TEMP/staging.sql" \
+            --evidence "$RUNNER_TEMP/backup-evidence.json"
+      - name: Upload to private R2 and verify checksum through readback
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          OBJECT="${STAGING_BACKUP_BUCKET}/staging-d1/scheduled-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.sql"
+          pnpm --filter @storefront/api exec wrangler r2 object put "$OBJECT" \
+            --remote --file "$RUNNER_TEMP/staging.sql" --content-type application/sql
+          pnpm --filter @storefront/api exec wrangler r2 object get "$OBJECT" \
+            --remote --file "$RUNNER_TEMP/readback.sql"
+          cmp "$RUNNER_TEMP/staging.sql" "$RUNNER_TEMP/readback.sql"
+          echo "Verified private staging backup: $OBJECT" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload restore-evidence manifest only (never raw merchant SQL)
         uses: actions/upload-artifact@v4
         with:
-          name: d1-staging-export
-          path: d1-staging.sql
+          name: staging-d1-daily-restore-evidence
+          path: ${{ runner.temp }}/backup-evidence.json
           retention-days: 14
