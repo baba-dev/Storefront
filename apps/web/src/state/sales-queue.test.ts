@@ -48,6 +48,35 @@ describe('write-ahead payment integrity',()=>{
   spy.mockRestore();
  });
 
+ it('does not contact the server when the atomic replay lease cannot be persisted',async()=>{
+  const checkout=vi.fn();
+  const spy=vi.spyOn(offlineDB.pendingSales,'put').mockRejectedValueOnce(new Error('QuotaExceededError'));
+  const result=await submitCheckout({api:apiWith(checkout),scope,body:body('lease-storage'),
+   summary,online:true,provisionalEnabled:false});
+  spy.mockRestore();
+  expect(result.kind).toBe('unconfirmed');
+  if(result.kind==='unconfirmed')expect(result.error.code).toBe('OFFLINE_LEASE_UNAVAILABLE');
+  expect(checkout).not.toHaveBeenCalled();
+  expect((await listPendingSales('a1'))[0]?.idempotencyKey).toBe('lease-storage');
+ });
+
+ it('does not lose the original reference when the post-request journal write fails',async()=>{
+  const checkout=vi.fn(async()=>{
+   vi.spyOn(offlineDB.pendingSales,'put').mockRejectedValueOnce(new Error('disk full'));
+   throw new StorefrontApiError('NETWORK_UNAVAILABLE','lost response',0);
+  });
+  const result=await submitCheckout({api:apiWith(checkout),scope,body:body('writeback-storage'),
+   summary,online:true,provisionalEnabled:false});
+  vi.restoreAllMocks();
+  expect(checkout).toHaveBeenCalledTimes(1);
+  expect(result.kind).toBe('unconfirmed');
+  if(result.kind==='unconfirmed')expect(result.error.code).toBe('OFFLINE_JOURNAL_UPDATE_FAILED');
+  const records=await listPendingSales('a1');
+  expect(records).toHaveLength(1);
+  expect(records[0]!.idempotencyKey).toBe('writeback-storage');
+  expect(records[0]!.bodyJson).toBe(JSON.stringify(body('writeback-storage')));
+ });
+
  it('retains the same key when a response is lost AFTER server commit',async()=>{
   let committed=false;let serverStock=2;
   const seen:string[]=[];
