@@ -36,6 +36,7 @@ export function normalizeVariant(raw: ServerVariant | Variant): Variant {
   return {
     id: raw.id, productId: raw.productId, name: raw.name, sku: raw.sku ?? '',
     barcode: raw.barcode ?? null, priceMinor: raw.priceMinor, costMinor: raw.costMinor ?? 0, currency: raw.currency,
+    unit: raw.unit ?? 'pcs', taxCode: raw.taxCode ?? null,
     taxRateBps: raw.taxRateBps ?? 0, taxMode: raw.taxMode ?? 'exclusive', trackStock: !!raw.trackStock,
   };
 }
@@ -45,6 +46,8 @@ export function normalizeProduct(raw: ServerProduct | (Product & { status?: stri
   if ('variants' in raw && Array.isArray(raw.variants)) {
     return {
       ...raw,
+      brand: raw.brand ?? null,
+      description: raw.description ?? null,
       active: 'status' in raw && raw.status !== undefined ? raw.status === 'active' : raw.active,
       imageUrl: mediaUrl((raw as { imageAssetId?: string | null }).imageAssetId) ?? raw.imageUrl ?? null,
       variants: raw.variants.map(normalizeVariant),
@@ -54,10 +57,11 @@ export function normalizeProduct(raw: ServerProduct | (Product & { status?: stri
   const first = p.variantId && p.priceMinor !== null ? normalizeVariant({
     id: p.variantId, productId: p.id, name: p.variantName ?? p.name, sku: p.sku,
     barcode: p.barcode, priceMinor: p.priceMinor, costMinor: p.costMinor ?? 0, currency: p.currency ?? 'INR',
+    unit: p.unit ?? 'pcs', taxCode: p.taxCode ?? null,
     taxRateBps: p.taxRateBps ?? 0, taxMode: p.taxMode ?? 'exclusive', trackStock: true,
   }) : null;
   return {
-    id: p.id, name: p.name, categoryId: p.categoryId, active: p.status === 'active',
+    id: p.id, name: p.name, categoryId: p.categoryId, brand: p.brand ?? null, description: p.description ?? null, active: p.status === 'active',
     imageUrl: mediaUrl((p as { imageAssetId?: string | null }).imageAssetId),
     variants: variants.length ? variants : first ? [first] : [],
   };

@@ -9,17 +9,19 @@ import {
   fiscalYearCode, formatOrderNumber, prorateLineLandedCost, quoteSale, type SaleVariant, type StorefrontRole,
 } from '@storefront/domain';
 import { StorefrontApiError } from '../../lib/api';
+import type { CatalogImportProductInput } from '@storefront/contracts';
 import type {
-  Api, AuditLogEntry, CashierReportRow, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
+  Api, AuditLogEntry, CashierReportRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
   RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
+import { mergeImportPreview, parseImportRequest } from '../catalog-import';
 import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
 
 type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
   inventory: InventoryItem[]; movements: InventoryMovement[]; sessions: RegisterSession[]; orders: Order[]; customers: Customer[];
   idem: Record<string, { hash: string; orderId: string }>; seq: number; role: StorefrontRole; woo: { connected: boolean; siteUrl?: string; lastSyncAt?: string | null };
-  imports: Record<string, { csv: string }>; transfers?: Transfer[]; transferCosts?: Record<string, Record<string, { unitCostMinor: number; totalCostMinor: number }>>;
+  imports: Record<string, { products: CatalogImportProductInput[]; storeId?: string; existingSkuMode: ExistingSkuMode }>; transfers?: Transfer[]; transferCosts?: Record<string, Record<string, { unitCostMinor: number; totalCostMinor: number }>>;
   orderCogs?: Record<string, { total: number; items: Record<string, number> }>;
   returnCogs?: Record<string, { amountReversed: number; storeId: string; createdAt: string; byVariant: Record<string, number> }[]>;
   cashMovements?: Record<string, number>; cashMovementEntries?: Record<string, CashMovement[]>; suppliers?: Supplier[]; purchaseOrders?: PurchaseOrderDetail[]; receipts?: Record<string, string>;
@@ -200,7 +202,22 @@ export const demoApi: Api = {
   createProduct: (body) => run(() => {
     if (!body.name.trim()) fail(422, 'VALIDATION_ERROR', 'Name is required', [{ path: ['name'], message: 'Name is required' }]);
     const pid = uid();
-    const product: Product = { id: pid, name: body.name.trim(), categoryId: body.categoryId ?? null, description: body.description, imageUrl: null, active: true, variants: body.variants.map((x) => ({ ...x, id: uid(), productId: pid })) };
+    const product: Product = {
+      id: pid,
+      name: body.name.trim(),
+      categoryId: body.categoryId ?? null,
+      brand: body.brand ?? null,
+      description: body.description ?? null,
+      imageUrl: null,
+      active: true,
+      variants: body.variants.map((x) => ({
+        ...x,
+        unit: x.unit ?? 'pcs',
+        taxCode: x.taxCode ?? null,
+        id: uid(),
+        productId: pid,
+      })),
+    };
     const dup = product.variants.find((nv) => allVariants().some(({ v: ov }) => ov.sku === nv.sku));
     if (dup) fail(409, 'DUPLICATE_SKU', `SKU ${dup.sku} already exists`, [{ path: ['variants', 'sku'], message: 'SKU already exists' }]);
     db.products.unshift(product);
@@ -211,43 +228,184 @@ export const demoApi: Api = {
     const p = db.products.find((x) => x.id === body.productId) ?? fail(404, 'NOT_FOUND', 'Product not found');
     if (allVariants().some(({ v }) => v.sku === body.sku)) fail(409, 'DUPLICATE_SKU', `SKU ${body.sku} already exists`, [{ path: ['sku'], message: 'SKU already exists' }]);
     const { productId: _ignored, ...rest } = body; void _ignored;
-    const v: Variant = { ...rest, id: uid(), productId: p.id }; p.variants.push(v); return v;
+    const v: Variant = { ...rest, unit: rest.unit ?? 'pcs', taxCode: rest.taxCode ?? null, id: uid(), productId: p.id }; p.variants.push(v); return v;
   }, 'catalog:write'),
   updateVariant: (idv, body) => run(() => { const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found'); Object.assign(hit.v, body); return hit.v as Variant; }, 'catalog:write'),
   findVariantByCode: (code) => run(() => allVariants().find(({ v }) => v.barcode === code || v.sku === code)?.v ?? null, 'catalog:read'),
-  previewImport: (csv) => run(() => {
-    const importId = uid(); db.imports[importId] = { csv };
-    const lines = csv.split(/\r?\n/).filter((l) => l.trim());
-    const header = (lines.shift() ?? '').split(',').map((h) => h.trim().toLowerCase());
-    const col = (row: string[], name: string) => row[header.indexOf(name)]?.trim() ?? '';
-    const rows: ImportPreview['rows'] = lines.map((line, i) => {
-      const cells = line.split(',');
-      const messages: string[] = [];
-      const price = Number(col(cells, 'price'));
-      if (!col(cells, 'name')) messages.push('Name is required');
-      if (!Number.isFinite(price) || price < 0) messages.push('Price must be a number');
-      const sku = col(cells, 'sku');
-      if (sku && allVariants().some(({ v }) => v.sku === sku)) messages.push('SKU already exists');
-      return { row: i + 2, name: col(cells, 'name'), sku, status: messages.length ? 'error' as const : 'valid' as const, messages };
+  previewImport: (input: string | ImportRequest): Promise<ImportPreview> => run(() => {
+    const parsed = parseImportRequest(input, {
+      currency: db.org.currency,
+      defaultTaxRateBps: db.org.defaultTaxRateBps ?? 0,
+      taxInclusive: !!db.org.taxInclusive,
     });
-    return { importId, rows, validCount: rows.filter((r) => r.status === 'valid').length, errorCount: rows.filter((r) => r.status === 'error').length };
-  }, 'catalog:write'),
-  commitImport: (importId) => run(() => {
-    const entry = db.imports[importId] ?? fail(404, 'NOT_FOUND', 'Import not found');
-    const lines = entry.csv.split(/\r?\n/).filter((l) => l.trim());
-    const header = (lines.shift() ?? '').split(',').map((h) => h.trim().toLowerCase());
-    let created = 0;
-    for (const line of lines) {
-      const cells = line.split(',').map((c) => c.trim());
-      const get = (n: string) => cells[header.indexOf(n)] ?? '';
-      const price = Number(get('price'));
-      if (!get('name') || !Number.isFinite(price) || (get('sku') && allVariants().some(({ v }) => v.sku === get('sku')))) continue;
-      const pid = uid();
-      db.products.push({ id: pid, name: get('name'), categoryId: null, imageUrl: null, active: true, variants: [{ id: uid(), productId: pid, name: 'Default', sku: get('sku') || `IMP-${created + 1}`, barcode: get('barcode') || null, priceMinor: Math.round(price * 100), currency: db.org.currency, taxRateBps: db.org.defaultTaxRateBps ?? 0, trackStock: true }] });
-      created += 1;
+    const existingSkuMode: ExistingSkuMode = typeof input === 'string' ? 'ignore' : (input.existingSkuMode ?? 'ignore');
+    const explicitStoreId = typeof input === 'object' ? input.storeId : undefined;
+    const hasStock = parsed.products.some((p) => p.variants.some((v) => (v.initialStock ?? 0) > 0));
+    const storeId = explicitStoreId ?? (db.stores.length === 1 ? db.stores[0]!.id : undefined);
+    const needsStore = hasStock && !storeId;
+
+    const existingSkus = new Set(allVariants().map(({ v }) => v.sku.toLowerCase()));
+    const skippedBySku = new Map<string, string>();
+    const errorsBySku = new Map<string, string>();
+
+    for (const p of parsed.products) {
+      for (const v of p.variants) {
+        const skuKey = v.sku.toLowerCase();
+        if (existingSkus.has(skuKey) && existingSkuMode === 'ignore') {
+          skippedBySku.set(skuKey, 'Existing SKU will be ignored.');
+          continue;
+        }
+        if (needsStore && (v.initialStock ?? 0) > 0) {
+          errorsBySku.set(skuKey, 'Select a target store for opening stock.');
+        }
+      }
     }
+
+    const importId = uid();
+    const preview = mergeImportPreview(importId, parsed, { skippedBySku, errorsBySku, needsStore, existingSkuMode });
+    if (preview.errorCount === 0 && !needsStore && parsed.products.length > 0 && preview.validCount > 0) {
+      db.imports[importId] = { products: parsed.products, storeId, existingSkuMode };
+    }
+    return preview;
+  }, 'catalog:write'),
+  commitImport: (importId, opts): Promise<ImportCommitResult> => run(() => {
+    const entry = db.imports[importId] ?? fail(404, 'NOT_FOUND', 'Import not found');
+    const skuMap = new Map<string, { p: Product; v: Variant }>();
+    for (const item of allVariants()) skuMap.set(item.v.sku.toLowerCase(), item);
+
+    const resolveCategoryId = (name?: string): { id: string | null; createdName?: string } => {
+      const clean = (name ?? '').trim();
+      if (!clean) return { id: null };
+      const existing = db.categories.find((c) => c.name.toLowerCase() === clean.toLowerCase());
+      if (existing) return { id: existing.id };
+      const createdCat = { id: uid(), name: clean };
+      db.categories.push(createdCat);
+      return { id: createdCat.id, createdName: clean };
+    };
+
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    const categoriesCreated: string[] = [];
+
+    for (const prod of entry.products) {
+      const catRes = resolveCategoryId(prod.category);
+      if (catRes.createdName) categoriesCreated.push(catRes.createdName);
+      const matchedParents = new Set<Product>();
+      for (const v of prod.variants) {
+        const match = skuMap.get(v.sku.toLowerCase());
+        if (match) matchedParents.add(match.p);
+      }
+
+      if (matchedParents.size > 0) {
+        const parent = [...matchedParents][0]!;
+        if (entry.existingSkuMode === 'update') {
+          parent.name = prod.name;
+          if (catRes.id) parent.categoryId = catRes.id;
+          if (prod.brand !== undefined) parent.brand = prod.brand;
+          if (prod.description !== undefined) parent.description = prod.description;
+          if (prod.status !== undefined) parent.active = prod.status === 'active';
+        }
+        for (const v of prod.variants) {
+          const hit = skuMap.get(v.sku.toLowerCase());
+          if (hit) {
+            if (entry.existingSkuMode === 'ignore') {
+              skipped += 1;
+              continue;
+            }
+            Object.assign(hit.v, {
+              name: v.variantName ?? prod.name,
+              barcode: v.barcode ?? hit.v.barcode ?? null,
+              unit: v.unit ?? hit.v.unit ?? 'pcs',
+              taxCode: v.taxCode ?? hit.v.taxCode ?? null,
+              priceMinor: v.priceMinor,
+              costMinor: v.costMinor ?? 0,
+              taxRateBps: v.taxRateBps ?? db.org.defaultTaxRateBps ?? 0,
+              taxMode: v.taxMode ?? (db.org.taxInclusive ? 'inclusive' : 'exclusive'),
+              trackStock: v.trackStock ?? true,
+            });
+            if (entry.storeId) {
+              const bal = stock(entry.storeId, hit.v.id);
+              if (v.lowStockThreshold !== undefined) bal.lowStockThreshold = v.lowStockThreshold;
+              if ((v.initialStock ?? 0) > 0) {
+                move(entry.storeId, hit.v.id, v.initialStock!, 'import_restock', importId, 'Imported stock increment', v.costMinor ?? 0);
+              }
+            }
+            updated += 1;
+          } else {
+            const nv: Variant = {
+              id: uid(),
+              productId: parent.id,
+              name: v.variantName ?? prod.name,
+              sku: v.sku,
+              barcode: v.barcode ?? null,
+              unit: v.unit ?? 'pcs',
+              taxCode: v.taxCode ?? null,
+              priceMinor: v.priceMinor,
+              costMinor: v.costMinor ?? 0,
+              currency: db.org.currency,
+              taxRateBps: v.taxRateBps ?? db.org.defaultTaxRateBps ?? 0,
+              taxMode: v.taxMode ?? (db.org.taxInclusive ? 'inclusive' : 'exclusive'),
+              trackStock: v.trackStock ?? true,
+            };
+            parent.variants.push(nv);
+            skuMap.set(nv.sku.toLowerCase(), { p: parent, v: nv });
+            if (entry.storeId) {
+              const bal = stock(entry.storeId, nv.id);
+              if (v.lowStockThreshold !== undefined) bal.lowStockThreshold = v.lowStockThreshold;
+              if ((v.initialStock ?? 0) > 0) {
+                move(entry.storeId, nv.id, v.initialStock!, 'import_opening', importId, 'Imported opening stock', v.costMinor ?? 0);
+              }
+            }
+          }
+        }
+      } else {
+        const pid = uid();
+        const variants: Variant[] = prod.variants.map((v) => ({
+          id: uid(),
+          productId: pid,
+          name: v.variantName ?? prod.name,
+          sku: v.sku,
+          barcode: v.barcode ?? null,
+          unit: v.unit ?? 'pcs',
+          taxCode: v.taxCode ?? null,
+          priceMinor: v.priceMinor,
+          costMinor: v.costMinor ?? 0,
+          currency: db.org.currency,
+          taxRateBps: v.taxRateBps ?? db.org.defaultTaxRateBps ?? 0,
+          taxMode: v.taxMode ?? (db.org.taxInclusive ? 'inclusive' : 'exclusive'),
+          trackStock: v.trackStock ?? true,
+        }));
+        const newProd: Product = {
+          id: pid,
+          name: prod.name,
+          categoryId: catRes.id,
+          brand: prod.brand ?? null,
+          description: prod.description ?? null,
+          imageUrl: null,
+          active: prod.status !== 'archived',
+          variants,
+        };
+        db.products.unshift(newProd);
+        for (let idx = 0; idx < variants.length; idx += 1) {
+          const nv = variants[idx]!;
+          const rawV = prod.variants[idx]!;
+          skuMap.set(nv.sku.toLowerCase(), { p: newProd, v: nv });
+          if (entry.storeId) {
+            const bal = stock(entry.storeId, nv.id);
+            if (rawV.lowStockThreshold !== undefined) bal.lowStockThreshold = rawV.lowStockThreshold;
+            if ((rawV.initialStock ?? 0) > 0) {
+              move(entry.storeId, nv.id, rawV.initialStock!, 'import_opening', importId, 'Imported opening stock', rawV.costMinor ?? 0);
+            }
+          }
+        }
+        created += 1;
+      }
+    }
+
     delete db.imports[importId];
-    return { created };
+    opts?.onProgress?.(1, 1);
+    return { created, updated, skipped, categoriesCreated };
   }, 'catalog:write'),
   listInventory: (storeId) => run(() => db.inventory.filter((i) => i.storeId === storeId).map((i) => {
     const s = stock(i.storeId, i.variantId);
