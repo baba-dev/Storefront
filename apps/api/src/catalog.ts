@@ -468,9 +468,11 @@ catalog.post('/catalog/import-jobs/:id/new-delivery',async c=>{
   deliveryReference:z.string().trim().min(4).max(80),
   confirmPhysicalReceipt:z.literal(true)
  }));
- const normalized=body.deliveryReference.normalize('NFKC').trim().replace(/\s+/g,' ');
- if(/[\u0000-\u001f\u007f]/.test(normalized))
+ if(/[\u0000-\u001f\u007f]/.test(body.deliveryReference))
   fail('INVALID_DELIVERY_REFERENCE','Delivery references cannot contain control characters.',422);
+ const normalized=body.deliveryReference.normalize('NFKC').trim().replace(/\s+/g,' ');
+ if(normalized.length<4||normalized.length>80)
+  fail('INVALID_DELIVERY_REFERENCE','A supplier delivery reference must contain 4–80 characters after normalization.',422);
  const referenceKey=normalized.toLowerCase();
  const source=await c.env.DB.prepare(`SELECT id,manifest_hash AS manifestHash,store_id AS storeId,
   existing_sku_mode AS existingSkuMode,stock_mode AS stockMode,
