@@ -95,10 +95,18 @@ export function createMockApi(opts: MockOptions = {}) {
       const cursor = url.searchParams.get('cursor'); const half = Math.ceil(all.length / 2);
       return json(route, 200, cursor ? { data: all.slice(half), page: { cursor: null } } : { data: all.slice(0, half), page: { cursor: all.length > 1 ? 'vpage2' : null } });
     }
-    if (path === '/catalog/imports' && method === 'POST') { // real contract: client parses CSV, server validates rows
-      if (body?.dryRun) return json(route, 200, { data: { valid: true, count: body.rows.length, errors: [] } });
-      const created = body.rows.map((r: { name: string; sku: string; barcode?: string; priceMinor: number }) => { addProduct(r.name, r.sku, r.barcode ?? '', r.priceMinor); return { productId: s.products[s.products.length - 1]!.id }; });
-      return json(route, 200, { data: { valid: true, created } });
+    if (path === '/catalog/imports' && method === 'POST') { // real contract: client parses Excel/CSV, server validates batches
+      const products: Array<{ name: string; variants: Array<{ sku: string; barcode?: string; priceMinor: number }> }> = Array.isArray(body?.products)
+        ? body.products
+        : (body?.rows ?? []).map((r: { name: string; sku: string; barcode?: string; priceMinor: number }) => ({ name: r.name, variants: [{ sku: r.sku, barcode: r.barcode, priceMinor: r.priceMinor }] }));
+      const totalVariants = products.reduce((sum, p) => sum + p.variants.length, 0);
+      if (body?.dryRun) return json(route, 200, { data: { dryRun: true, valid: true, count: totalVariants, skipped: [], categoriesCreated: [], errors: [] } });
+      const created = products.map((p) => {
+        const v0 = p.variants[0]!;
+        addProduct(p.name, v0.sku, v0.barcode ?? '', v0.priceMinor);
+        return { productId: s.products[s.products.length - 1]!.id };
+      });
+      return json(route, 200, { data: { dryRun: false, valid: true, created, updated: [], skipped: [], categoriesCreated: [], errors: [] } });
     }
     if (path === '/media' && method === 'POST') {
       if (opts.noStorage) return err(route, 503, 'STORAGE_UNAVAILABLE', 'Media storage has not been configured.');

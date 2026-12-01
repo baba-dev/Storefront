@@ -28,16 +28,41 @@ export type Store = {
 export type Register = { id: string; storeId: string; name: string; active?: boolean };
 export type Category = { id: string; name: string };
 export type ProductSummary = {
-  id: string; name: string; status: 'active' | 'archived';
+  id: string; name: string; description?: string | null; brand?: string | null; status: 'active' | 'archived';
   categoryId: string | null; imageAssetId?: string | null; createdAt: UnixSeconds;
   variantId: string | null; variantName: string | null; sku: string | null;
-  barcode: string | null; priceMinor: MoneyMinor | null; costMinor?: MoneyMinor | null;
+  barcode: string | null; unit?: string; taxCode?: string | null;
+  priceMinor: MoneyMinor | null; costMinor?: MoneyMinor | null;
   taxRateBps?: number | null; taxMode?: 'exclusive' | 'inclusive'; currency: string | null; stock: number | null;
 };
 export type Variant = {
   id: string; productId: string; name: string; sku: string | null; barcode: string | null;
+  unit?: string; taxCode?: string | null;
   priceMinor: MoneyMinor; costMinor?: MoneyMinor; taxRateBps: number; taxMode?: 'exclusive' | 'inclusive';
   currency: string; trackStock: boolean | number;
+};
+export type ExistingSkuMode = 'strict' | 'ignore' | 'update';
+export type CatalogImportVariantInput = {
+  variantName?: string;
+  sku: string;
+  barcode?: string;
+  unit?: string;
+  taxCode?: string;
+  priceMinor: MoneyMinor;
+  costMinor?: MoneyMinor;
+  taxRateBps?: number;
+  taxMode?: 'exclusive' | 'inclusive';
+  trackStock?: boolean;
+  initialStock?: number;
+  lowStockThreshold?: number;
+};
+export type CatalogImportProductInput = {
+  name: string;
+  category?: string;
+  brand?: string;
+  description?: string;
+  status?: 'active' | 'archived';
+  variants: CatalogImportVariantInput[];
 };
 export type StockBalance = {
   storeId: string; variantId: string; name: string; sku: string | null;

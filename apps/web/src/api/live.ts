@@ -1,11 +1,11 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
-  Api, AuditLogEntry, CashierReportRow, Category, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
+  Api, AuditLogEntry, CashierReportRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
   ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
-import { checkoutRequestSchema, type AuthSession as ServerSession, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
-import { parseCatalogCsv, type CatalogRow } from './catalog-import';
+import { checkoutRequestSchema, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
+import { chunkCatalogProducts, mergeImportPreview, parseImportRequest } from './catalog-import';
 import { activeStore, activeRegister, normalizeAudit, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
 
 /** CSRF token lives in module memory only; never in localStorage/sessionStorage. */
@@ -64,7 +64,8 @@ const asTransfer = (r: ArrayTransfer & { receivedAt?: number | null }): Transfer
   status: r.status === 'received' ? 'received' : 'in_transit',
   createdAt: iso(r.createdAt), receivedAt: r.receivedAt ? iso(r.receivedAt) : null,
 });
-const importCache = new Map<string, { rows: CatalogRow[]; storeId?: string }>();
+type CachedImportChunk = { products: CatalogImportProductInput[]; idempotencyKey: string };
+const importCache = new Map<string, { chunks: CachedImportChunk[]; storeId?: string; existingSkuMode: ExistingSkuMode }>();
 const reportQuery = (p: { storeId?: string; from?: string; to?: string }) => {
   const parse = (day: string) => { const ms = Date.parse(day + 'T00:00:00Z'); if (!Number.isFinite(ms)) throw new Error('Invalid report date.'); return Math.floor(ms / 1000); };
   const from = p.from ? parse(p.from) : undefined;
@@ -189,8 +190,8 @@ export const liveApi: Api = {
     if (!first) throw new StorefrontApiError('INVALID_PRODUCT', 'Add at least one variant.', 422);
     const created = await one<{ id: string; variantId: string }>('/api/v1/products', {
       method: 'POST', json: {
-        name: body.name, categoryId: body.categoryId ?? null, sku: first.sku,
-        barcode: first.barcode ?? undefined, variantName: first.name,
+        name: body.name, categoryId: body.categoryId ?? null, brand: body.brand ?? null, description: body.description ?? null,
+        sku: first.sku, barcode: first.barcode ?? undefined, variantName: first.name, unit: first.unit ?? 'pcs', taxCode: first.taxCode ?? null,
         priceMinor: first.priceMinor, costMinor: first.costMinor ?? 0, currency: first.currency,
         taxRateBps: first.taxRateBps ?? 0, taxMode: first.taxMode ?? 'exclusive', taxable: true,
       },
@@ -199,8 +200,8 @@ export const liveApi: Api = {
     for (const variant of rest) await one('/api/v1/variants', {
       method: 'POST', json: {
         productId: created.id, name: variant.name, sku: variant.sku,
-        barcode: variant.barcode ?? undefined, priceMinor: variant.priceMinor,
-        costMinor: variant.costMinor ?? 0, taxRateBps: variant.taxRateBps ?? 0, taxMode: variant.taxMode ?? 'exclusive', trackStock: variant.trackStock,
+        barcode: variant.barcode ?? undefined, unit: variant.unit ?? 'pcs', taxCode: variant.taxCode ?? null,
+        priceMinor: variant.priceMinor, costMinor: variant.costMinor ?? 0, taxRateBps: variant.taxRateBps ?? 0, taxMode: variant.taxMode ?? 'exclusive', trackStock: variant.trackStock,
       },
     });
     return normalizeProduct(await one<Product>('/api/v1/products/' + created.id));
@@ -208,7 +209,8 @@ export const liveApi: Api = {
   updateProduct: async (id, body) => {
     await one('/api/v1/products/' + id, {
       method: 'PATCH', json: {
-        name: body.name, categoryId: body.categoryId, status: body.active === undefined ? undefined : (body.active ? 'active' : 'archived'),
+        name: body.name, categoryId: body.categoryId, brand: body.brand, description: body.description,
+        status: body.active === undefined ? undefined : (body.active ? 'active' : 'archived'),
       },
     });
     return normalizeProduct(await one<Product>('/api/v1/products/' + id));
@@ -217,6 +219,7 @@ export const liveApi: Api = {
     const result = await one<{ id: string }>('/api/v1/variants', {
       method: 'POST', json: {
         productId: body.productId, name: body.name, sku: body.sku, barcode: body.barcode,
+        unit: body.unit ?? 'pcs', taxCode: body.taxCode ?? null,
         priceMinor: body.priceMinor, costMinor: body.costMinor ?? 0, taxRateBps: body.taxRateBps ?? 0, taxMode: body.taxMode ?? 'exclusive', trackStock: body.trackStock,
       },
     });
@@ -237,32 +240,92 @@ export const liveApi: Api = {
     const match = found.find((v) => v.barcode === code || v.sku === code);
     return match ? normalizeVariant(match) : null;
   },
-  previewImport: async (csv) => {
-    const org = await one<Organization>('/api/v1/organization');
-    const rows = parseCatalogCsv(csv, org.currency);
-    const stores = await many<Store>('/api/v1/stores');
-    const storeId = rows.some((r) => r.initialStock > 0) && stores.length === 1 ? stores[0]!.id : undefined;
-    const result = await one<{ valid: boolean; count: number; errors: Array<{ index: number; code: string; message: string }> }>(
-      '/api/v1/catalog/imports', { method: 'POST', json: { dryRun: true, storeId, rows } });
+  previewImport: async (input: string | ImportRequest): Promise<ImportPreview> => {
+    const [org, stores] = await Promise.all([
+      one<Organization>('/api/v1/organization'),
+      many<Store>('/api/v1/stores'),
+    ]);
+    const parsed = parseImportRequest(input, {
+      currency: org.currency,
+      defaultTaxRateBps: org.defaultTaxRateBps,
+      taxInclusive: org.taxInclusive,
+    });
+    const existingSkuMode: ExistingSkuMode = typeof input === 'string' ? 'ignore' : (input.existingSkuMode ?? 'ignore');
+    const explicitStoreId = typeof input === 'object' ? input.storeId : undefined;
+    const hasStock = parsed.products.some((p) => p.variants.some((v) => (v.initialStock ?? 0) > 0));
+    const storeId = explicitStoreId ?? (stores.length === 1 ? stores[0]!.id : undefined);
+    const needsStore = hasStock && !storeId;
+    const chunks = chunkCatalogProducts(parsed.products, 50, 150);
+
+    const skippedBySku = new Map<string, string>();
+    const errorsBySku = new Map<string, string>();
+    for (const chunk of chunks) {
+      const result = await one<{
+        valid: boolean; count: number;
+        skipped?: Array<{ index: number; sku: string; reason: string }>;
+        errors: Array<{ index: number; code: string; message: string }>;
+      }>('/api/v1/catalog/imports', {
+        method: 'POST',
+        json: { dryRun: true, storeId, existingSkuMode, products: chunk },
+      });
+      const flat = chunk.flatMap((p) => p.variants);
+      for (const s of result.skipped ?? []) {
+        const key = (s.sku || flat[s.index]?.sku || '').toLowerCase();
+        if (key) skippedBySku.set(key, s.reason);
+      }
+      for (const err of result.errors ?? []) {
+        const key = (flat[err.index]?.sku ?? flat[0]?.sku ?? '').toLowerCase();
+        if (key) errorsBySku.set(key, err.message);
+      }
+    }
+
     const importId = crypto.randomUUID();
-    if (result.valid) importCache.set(importId, { rows, storeId });
-    const issues = new Map(result.errors.map((e) => [e.index, e.message]));
-    return {
-      importId, rows: rows.map((r, i) => ({
-        row: i + 2, name: r.name, sku: r.sku,
-        status: issues.has(i) ? 'error' as const : 'valid' as const, messages: issues.has(i) ? [issues.get(i)!] : [],
-      })),
-      validCount: result.valid ? rows.length : rows.length - issues.size, errorCount: issues.size,
-    };
+    const preview = mergeImportPreview(importId, parsed, { skippedBySku, errorsBySku, needsStore, existingSkuMode });
+    if (preview.errorCount === 0 && !needsStore && chunks.length > 0 && preview.validCount > 0) {
+      importCache.set(importId, {
+        chunks: chunks.map((products) => ({ products, idempotencyKey: crypto.randomUUID() })),
+        storeId,
+        existingSkuMode,
+      });
+    }
+    return preview;
   },
-  commitImport: async (importId) => {
+  commitImport: async (importId, opts): Promise<ImportCommitResult> => {
     const saved = importCache.get(importId);
-    if (!saved) throw new StorefrontApiError('IMPORT_EXPIRED', 'Preview the CSV again before importing.', 409);
-    const result = await one<{ created: Array<{ productId: string }>; valid: boolean }>(
-      '/api/v1/catalog/imports', { method: 'POST', json: { dryRun: false, storeId: saved.storeId, rows: saved.rows } });
-    if (!result.valid) throw new StorefrontApiError('IMPORT_CONFLICT', 'Catalog changed since preview. Review the CSV and try again.', 409);
+    if (!saved) throw new StorefrontApiError('IMPORT_EXPIRED', 'Preview the spreadsheet again before importing.', 409);
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    const categoriesSet = new Set<string>();
+    const total = saved.chunks.length;
+    for (let i = 0; i < saved.chunks.length; i += 1) {
+      const chunk = saved.chunks[i]!;
+      const result = await one<{
+        valid: boolean;
+        created?: Array<{ productId: string }>;
+        updated?: Array<{ productId: string; variantId: string; sku: string; stockDelta: number }>;
+        skipped?: Array<{ index: number; sku: string; reason: string }>;
+        categoriesCreated?: string[];
+      }>('/api/v1/catalog/imports', {
+        method: 'POST',
+        idempotencyKey: chunk.idempotencyKey,
+        json: {
+          dryRun: false,
+          storeId: saved.storeId,
+          existingSkuMode: saved.existingSkuMode,
+          idempotencyKey: chunk.idempotencyKey,
+          products: chunk.products,
+        },
+      });
+      if (!result.valid) throw new StorefrontApiError('IMPORT_CONFLICT', 'Catalog changed since preview. Review the file and try again.', 409);
+      created += new Set((result.created ?? []).map((c) => c.productId)).size;
+      updated += result.updated?.length ?? 0;
+      skipped += result.skipped?.length ?? 0;
+      for (const cat of result.categoriesCreated ?? []) categoriesSet.add(cat);
+      opts?.onProgress?.(i + 1, total);
+    }
     importCache.delete(importId);
-    return { created: result.created.length };
+    return { created, updated, skipped, categoriesCreated: [...categoriesSet] };
   },
   listInventory: async (storeId) => (await allPages<ServerBalance>('/api/v1/inventory', { storeId })).map(normalizeInventory),
   updateStockThreshold: async (body) => { await one('/api/v1/inventory/threshold', { method: 'PATCH', json: body }); },
