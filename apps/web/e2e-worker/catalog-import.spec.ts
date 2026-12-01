@@ -80,6 +80,24 @@ test('absolute stock set is not addition, additive requires explicit choice and 
  expect(after.data.find(x=>x.variantId===p.data.variantId)).toMatchObject({quantity:4,totalCostMinor:400});
 });
 
+test('untracked variants with positive opening stock cannot create stock or products',async({request})=>{
+ const m=await registerMerchant(request,'Untracked Import Validation');
+ const sku=unique('UNTRACKED-');
+ const invalid:Item={name:'Untracked imported variant',variants:[{
+  sku,priceMinor:1500,trackStock:false,initialStock:5,stockProvided:true
+ }]};
+ const requestBody=payload(invalid,'preserve',m.storeId,'strict');
+ const dryRun=await post<{data:{valid:boolean;errors:Array<{code:string}>}}>(
+  request,'/catalog/imports',{...requestBody,dryRun:true},m,200);
+ expect(dryRun.data.valid).toBe(false);
+ expect(dryRun.data.errors).toContainEqual(expect.objectContaining({code:'UNTRACKED_OPENING_STOCK'}));
+ const commit=await post<{data:{valid:boolean;errors:Array<{code:string}>}}>(
+  request,'/catalog/imports',requestBody,m,200);
+ expect(commit.data.valid).toBe(false);
+ const variants=await get<{data:Array<{sku:string}>}>(request,'/variants');
+ expect(variants.data.find(v=>v.sku===sku)).toBeUndefined();
+});
+
 test('job receipt survives interrupted upload and blocks a changed or foreign payload',async({request})=>{
  const m=await registerMerchant(request,'Durable Import Resume');
  const one:Item={name:'Durable One',variants:[{sku:unique('JOB-A-'),priceMinor:1000,initialStock:4}]};

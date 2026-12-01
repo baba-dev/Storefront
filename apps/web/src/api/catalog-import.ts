@@ -288,8 +288,7 @@ export function parseWooCommerceMatrix(
     }
     if (regMinor !== null) return { minor: regMinor, warnings };
     if (fallback !== undefined) return { minor: fallback, warnings };
-    warnings.push('No price set; defaulted to 0.');
-    return { minor: 0, warnings };
+    throw new Error('Missing selling price. Supply a WooCommerce regular/sale price or a valid parent fallback (enter 0 explicitly for free items).');
   };
 
   // Pass 1: create variable parents and standalone simple products
@@ -575,6 +574,7 @@ export function parseSpreadsheetMatrix(
       const stockRaw = cell(r, 'initialStock');
       const initialStock=parseWholeStock(stockRaw,'opening stock');
       const stockProvided=stockRaw!=='';
+      if(trackStock===false && initialStock>0) throw new Error('Opening stock cannot be positive when Track Stock is no. Set the quantity to 0 or enable tracking.');
       const lowRaw=cell(r,'lowStockThreshold');
       const lowStockThreshold=lowRaw?parseWholeStock(lowRaw,'low-stock alert'):undefined;
       const status = mapping.status >= 0 && cell(r, 'status') ? parseStatusCell(cell(r, 'status')) : undefined;

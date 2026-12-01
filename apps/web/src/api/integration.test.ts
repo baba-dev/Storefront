@@ -110,6 +110,28 @@ describe('Excel template, WooCommerce CSV & custom spreadsheet import',()=>{
   expect(res.products[0]?.variants[0]?.taxRateBps).toBe(1200);
  });
 
+ it('refuses missing WooCommerce prices instead of silently zeroing live catalog prices',()=>{
+  const matrix=[['ID','Type','Name','SKU','Regular price','Parent'],
+   ['10','simple','Missing price','WOO-MISSING','',''],
+   ['11','simple','Explicit free','WOO-FREE','0',''],
+   ['12','variable','Tee Parent','WOO-PARENT','',''],
+   ['13','variation','','WOO-CHILD','','id:12']];
+  const result=parseSpreadsheetMatrix(matrix,{currency:'INR'});
+  expect(result.errorCount).toBe(2);
+  expect(result.products).toHaveLength(1);
+  expect(result.products[0]?.variants[0]).toMatchObject({sku:'WOO-FREE',priceMinor:0});
+  expect(result.rowPreviews.filter(row=>row.error)).toHaveLength(2);
+  expect(result.rowPreviews.filter(row=>row.error).every(row=>/price/i.test(row.error!))).toBe(true);
+ });
+ it('rejects custom positive opening stock when tracking is disabled',()=>{
+  const parsed=parseSpreadsheetMatrix([
+   ['Name','SKU','Price','Track Stock','Opening Stock'],
+   ['Untracked physical stock','NO-TRACK','10','no','4']
+  ],{currency:'INR'});
+  expect(parsed.errorCount).toBe(1);
+  expect(parsed.products).toHaveLength(0);
+  expect(parsed.rowPreviews[0]?.error).toMatch(/opening stock/i);
+ });
  it('rejects invalid WooCommerce stock instead of rounding negative or decimal quantities',()=>{
   const matrix=[['Type','ID','Name','SKU','Regular price','Manage stock?','Stock'],
     ['simple','10','Bad Stock','ST-NEG','15','yes','-7'],

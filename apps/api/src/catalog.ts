@@ -627,6 +627,8 @@ catalog.post('/catalog/imports',async c=>{
   const prodStart=iCursor;
   const variantPlans=prod.variants.map(v=>{
    const idx=iCursor++;
+   if(v.trackStock===false && v.initialStock>0)
+    errors.push({index:idx,code:'UNTRACKED_OPENING_STOCK',message:'Untracked variants cannot receive positive opening stock; enable tracking or set stock to zero.'});
    const match=existingBySkuLower.get(v.sku.toLowerCase());
    if(match){
     if(body.existingSkuMode==='strict'){
