@@ -79,8 +79,9 @@ describe('Excel template, WooCommerce CSV & custom spreadsheet import',()=>{
   expect(tee.description).toBe('Soft cotton shirt');
   expect(tee.variants).toHaveLength(2);
   expect(tee.variants[0]).toMatchObject({
-   variantName:'Small / Black',sku:'TEE-S-BLK',priceMinor:49900,costMinor:25000,taxRateBps:1800,taxMode:'inclusive',initialStock:12,lowStockThreshold:3,taxCode:'6109',
+   variantName:'Small / Black',sku:'TEE-S-BLK',priceMinor:49900,costMinor:25000,taxRateBps:1800,initialStock:12,lowStockThreshold:3,taxCode:'6109',
   });
+  expect(tee.variants[0]?.taxMode).toBeUndefined(); // preserve existing SKU tax mode when Woo export omits it
   expect(tee.variants[1]).toMatchObject({
    variantName:'Medium / White',sku:'TEE-M-WHT',priceMinor:59900,costMinor:26000,initialStock:8,lowStockThreshold:2,taxCode:'6109',
   });
