@@ -92,14 +92,14 @@ describe('Excel template, WooCommerce CSV & custom spreadsheet import',()=>{
 
  it('groups variants, flags below-cost warning without error, and applies custom column maps',()=>{
   const matrix=[
-   ['Item Title','Option','Code','Cost','Sell','GST %','On Hand','UOM','HSN'],
-   ['Hoodie','M','HD-M','800','750','12','4','pcs','6110'],
-   ['Hoodie','L','HD-L','400','999','12','6','pcs','6110'],
+   ['Item Title','Option','Code','Cost','Sell','GST %','On Hand','UOM','HSN','Product Group'],
+   ['Hoodie','M','HD-M','800','750','12','4','pcs','6110','HOODIE-ONE'],
+   ['Hoodie','L','HD-L','400','999','12','6','pcs','6110','HOODIE-ONE'],
   ];
   const suggested=suggestColumnMapping(matrix[0]!);
   const res=parseSpreadsheetMatrix(matrix,{
    currency:'INR',
-   mapping:{...suggested,name:0,variant:1,sku:2,cost:3,price:4,taxRate:5,initialStock:6,unit:7,taxCode:8},
+   mapping:{...suggested,name:0,variant:1,sku:2,cost:3,price:4,taxRate:5,initialStock:6,unit:7,taxCode:8,group:9},
   });
   expect(res.errorCount).toBe(0);
   expect(res.warningCount).toBe(1);
@@ -107,6 +107,37 @@ describe('Excel template, WooCommerce CSV & custom spreadsheet import',()=>{
   expect(res.products).toHaveLength(1);
   expect(res.products[0]?.variants).toHaveLength(2);
   expect(res.products[0]?.variants[0]?.taxRateBps).toBe(1200);
+ });
+
+ it('rejects invalid WooCommerce stock instead of rounding negative or decimal quantities',()=>{
+  const matrix=[['Type','ID','Name','SKU','Regular price','Manage stock?','Stock'],
+    ['simple','10','Bad Stock','ST-NEG','15','yes','-7'],
+    ['simple','11','Fraction Stock','ST-FRAC','15','yes','3.5']];
+  const res=parseSpreadsheetMatrix(matrix,{currency:'INR'});
+  expect(res.errorCount).toBe(2);
+  expect(res.products).toHaveLength(0);
+  expect(res.rowPreviews.every(r=>r.status===undefined&&r.error?.includes('stock'))).toBe(true);
+ });
+ it('keeps same-name products separate without an explicit stable group key',()=>{
+  const res=parseSpreadsheetMatrix([
+   ['Name','SKU','Price','Cost','Stock'],
+   ['Generic Item','G-A','0.29','','0'],
+   ['Generic Item','G-B','0.57','','0'],
+  ],{currency:'INR'});
+  expect(res.products).toHaveLength(2);
+  expect(res.products[0]?.variants[0]).toMatchObject({priceMinor:29,stockProvided:true});
+  expect(res.products[0]?.variants[0]?.costMinor).toBeUndefined();
+  expect(res.products[0]?.variants[0]?.taxRateBps).toBeUndefined();
+  expect(()=>parseSpreadsheetMatrix([
+   ['Name','SKU','Price'],['Bad','BAD','0.299']
+  ],{currency:'INR'})).not.toThrow(); // row-localized error rather than crash
+  const invalid=parseSpreadsheetMatrix([['Name','SKU','Price'],['Bad','BAD','0.299']],{currency:'INR'});
+  expect(invalid.errorCount).toBe(1);
+ });
+ it('renders JPY template values at correct major currency units',()=>{
+  const jp=buildTemplateSheets({currency:'JPY',categories:[],defaultTaxRateBps:0,taxInclusive:false});
+  expect((jp[0]?.data[1] as Array<{value?:unknown}>)[6]?.value).toBe(450);
+  expect((jp[0]?.data[2] as Array<{value?:unknown}>)[6]?.value).toBe(799);
  });
 
  it('builds a two-sheet Excel starter template matching parser column aliases and chunks large catalogs',()=>{
