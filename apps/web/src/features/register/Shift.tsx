@@ -323,6 +323,7 @@ export function NoSaleDrawerDialog({ open, sessionId, onClose }: { open: boolean
   };
 
   return (
+    <>
     <Dialog
       open={open}
       onClose={onClose}
@@ -347,7 +348,8 @@ export function NoSaleDrawerDialog({ open, sessionId, onClose }: { open: boolean
           Cashiers must receive a single-use manager authorization before the drawer can open without a sale.
         </Banner> : null}
       </div>
-      <ManagerOverrideDialog
+    </Dialog>
+    <ManagerOverrideDialog
         open={approvalOpen}
         action="drawer_open"
         registerSessionId={sessionId}
@@ -355,7 +357,7 @@ export function NoSaleDrawerDialog({ open, sessionId, onClose }: { open: boolean
         onCancel={() => setApprovalOpen(false)}
         onApproved={(token) => { setOverrideToken(token); setApprovalOpen(false); }}
       />
-    </Dialog>
+    </>
   );
 }
 
