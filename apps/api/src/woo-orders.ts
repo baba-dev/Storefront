@@ -233,6 +233,7 @@ export async function reconcileOrder(env:Bindings,conn:WooConnection,id:number):
  try{await env.DB.batch(statements);}catch(error){
   const text=String(error);
   if(text.includes('INSUFFICIENT_STOCK')||text.includes('WOO_EFFECT_STALE')||
+   text.includes('UNTRACKED_STOCK_MOVEMENT')||
    text.includes('UNIQUE constraint')||text.includes('constraint failed')){
    await conflict(env,conn,'ORDER_STOCK_CONFLICT',{orderId},undefined,orderId);
    throw new WooFault('ORDER_STOCK_CONFLICT',false);
