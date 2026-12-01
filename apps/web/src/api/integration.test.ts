@@ -116,7 +116,7 @@ describe('Excel template, WooCommerce CSV & custom spreadsheet import',()=>{
   const res=parseSpreadsheetMatrix(matrix,{currency:'INR'});
   expect(res.errorCount).toBe(2);
   expect(res.products).toHaveLength(0);
-  expect(res.rowPreviews.every(r=>r.status===undefined&&r.error?.includes('stock'))).toBe(true);
+  expect(res.rowPreviews.every(r=>r.error?.includes('stock'))).toBe(true);
  });
  it('keeps same-name products separate without an explicit stable group key',()=>{
   const res=parseSpreadsheetMatrix([

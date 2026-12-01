@@ -323,7 +323,7 @@ export function parseWooCommerceMatrix(
     const description = rawDesc ? stripHtml(rawDesc).slice(0, 1000) : undefined;
     const brand = getCell(r, brandIdx).slice(0, 120) || undefined;
     const category = cleanWooCategory(getCell(r, catIdx));
-    const status = pubIdx >= 0 ? parseStatusCell(getCell(r, pubIdx)) : 'active';
+    const status = pubIdx >= 0 && getCell(r,pubIdx)!=='' ? parseStatusCell(getCell(r, pubIdx)) : undefined;
 
     if (types.includes('variable')) {
       let fallbackPrice: number | undefined;
@@ -576,7 +576,7 @@ export function parseSpreadsheetMatrix(
       const stockProvided=stockRaw!=='';
       const lowRaw=cell(r,'lowStockThreshold');
       const lowStockThreshold=lowRaw?parseWholeStock(lowRaw,'low-stock alert'):undefined;
-      const status = mapping.status >= 0 ? parseStatusCell(cell(r, 'status')) : 'active';
+      const status = mapping.status >= 0 && cell(r, 'status') ? parseStatusCell(cell(r, 'status')) : undefined;
       const brand = cell(r, 'brand').slice(0, 120) || undefined;
       const description = cell(r, 'description').slice(0, 1000) || undefined;
       const unit = cell(r, 'unit').slice(0, 24) || undefined;

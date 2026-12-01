@@ -508,14 +508,14 @@ catalog.post('/catalog/imports',async c=>{
   category:z.string().trim().max(100).optional(),
   brand:z.string().trim().max(120).optional(),
   description:z.string().trim().max(1000).optional(),
-  status:z.enum(['active','archived']).default('active')
+  status:z.enum(['active','archived']).optional()
  });
  const structuredProductSchema=z.object({
   name:z.string().trim().min(1).max(180),
   category:z.string().trim().max(100).optional(),
   brand:z.string().trim().max(120).optional(),
   description:z.string().trim().max(1000).optional(),
-  status:z.enum(['active','archived']).default('active'),
+  status:z.enum(['active','archived']).optional(),
   variants:z.array(importVariantSchema).min(1).max(25)
  });
  const schema=z.object({
@@ -654,6 +654,7 @@ catalog.post('/catalog/imports',async c=>{
  const matchedVariants=[...new Set(plan.flatMap(item=>item.variantPlans
   .filter(vp=>vp.action==='update').map(vp=>vp.match!.id)))];
  const balances=new Map<string,{quantity:number;totalCostMinor:number;avgCostMinor:number}>();
+ const totalTracked=new Map<string,number>();
  if(body.storeId&&matchedVariants.length){
   const holders=matchedVariants.map(()=>'?').join(',');
   const rows=await c.env.DB.prepare(`SELECT variant_id AS variantId,quantity,
@@ -663,12 +664,20 @@ catalog.post('/catalog/imports',async c=>{
    .all<{variantId:string;quantity:number;totalCostMinor:number;avgCostMinor:number}>();
   for(const row of rows.results)balances.set(row.variantId,row);
  }
+ if(matchedVariants.length){
+  const placeholders=matchedVariants.map(()=>'?').join(',');
+  const rows=await c.env.DB.prepare(`SELECT variant_id AS variantId,SUM(quantity) AS quantity
+    FROM stock_balances WHERE organization_id=? AND variant_id IN (${placeholders})
+    GROUP BY variant_id`).bind(p.organizationId,...matchedVariants)
+    .all<{variantId:string;quantity:number}>();
+  for(const row of rows.results)totalTracked.set(row.variantId,Number(row.quantity));
+ }
  const stockChanges:{index:number;sku:string;before:number;after:number;delta:number;mode:string}[]=[];
  for(const item of plan){
   for(const vp of item.variantPlans){
    if(vp.action==='update'){
     const old=balances.get(vp.match!.id);
-    if(vp.v.trackStock===false && (old?.quantity??0)>0)
+    if(vp.v.trackStock===false && (totalTracked.get(vp.match!.id)??0)>0)
      errors.push({index:vp.idx,code:'TRACKED_STOCK_EXISTS',
       message:'Cannot disable tracked stock while this store has inventory.'});
     const quantityIncluded=vp.v.stockProvided===true || (vp.v.stockProvided!==false && vp.v.initialStock>0);
@@ -745,13 +754,13 @@ catalog.post('/catalog/imports',async c=>{
 
   if(!existingParentId){
    stmts.push(c.env.DB.prepare('INSERT INTO products(id,organization_id,category_id,name,description,brand,status,created_at) VALUES(?,?,?,?,?,?,?,?)')
-    .bind(productId,p.organizationId,categoryId,prod.name,prod.description??null,prod.brand??null,prod.status,ts));
+    .bind(productId,p.organizationId,categoryId,prod.name,prod.description??null,prod.brand??null,prod.status??'active',ts));
   }else if(body.existingSkuMode==='update'&&!updatedProducts.has(productId)){
    updatedProducts.add(productId);
    stmts.push(c.env.DB.prepare(`UPDATE products SET name=?,
-    description=COALESCE(?,description),brand=COALESCE(?,brand),category_id=COALESCE(?,category_id),status=?
+    description=COALESCE(?,description),brand=COALESCE(?,brand),category_id=COALESCE(?,category_id),status=COALESCE(?,status)
     WHERE id=? AND organization_id=?`)
-    .bind(prod.name,prod.description??null,prod.brand??null,categoryId,prod.status,productId,p.organizationId));
+    .bind(prod.name,prod.description??null,prod.brand??null,categoryId,prod.status??null,productId,p.organizationId));
   }
 
   for(const vp of activeVariants){
@@ -801,8 +810,9 @@ catalog.post('/catalog/imports',async c=>{
       // retroactively rewrite historical COGS or introduce phantom costs.
       unitCostMinor=v.costMinor??(balance?.avgCostMinor??match.costMinor);
       const cost=BigInt(delta)*BigInt(unitCostMinor);
-      if(cost>BigInt(Number.MAX_SAFE_INTEGER))
-       fail('MONEY_OVERFLOW','Imported stock value exceeds safe integer range.',422);
+      if(cost>BigInt(Number.MAX_SAFE_INTEGER) ||
+         BigInt(balance?.totalCostMinor??0)+cost>BigInt(Number.MAX_SAFE_INTEGER))
+       fail('MONEY_OVERFLOW','Imported stock asset exceeds safe integer range.',422);
       costDeltaMinor=Number(cost);
      }else{
       const out=allocateCogsOutflow(before,Number(balance?.totalCostMinor??0),-delta,
