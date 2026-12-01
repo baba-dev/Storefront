@@ -552,7 +552,7 @@ catalog.post('/catalog/imports',async c=>{
    existing_sku_mode AS existingSkuMode,store_id AS storeId,
    batch_hashes_json AS batchHashesJson,total_batches AS totalBatches
    FROM catalog_import_jobs WHERE organization_id=? AND id=?`)
-   .bind(p.organizationId,body.jobId).first<typeof plannedJob & {id:string}>();
+   .bind(p.organizationId,body.jobId).first<{id:string;stockMode:string;existingSkuMode:string;storeId:string|null;batchHashesJson:string;totalBatches:number}>();
   if(!plannedJob)fail('IMPORT_NOT_FOUND','The import plan does not exist for this organization.',404);
   const expectedHashes=JSON.parse(plannedJob.batchHashesJson) as string[];
   if(plannedJob.stockMode!==body.stockMode ||
