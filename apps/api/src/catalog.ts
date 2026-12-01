@@ -492,14 +492,15 @@ catalog.post('/catalog/imports',async c=>{
   variantName:z.string().trim().min(1).max(180).optional(),
   sku:z.string().trim().min(1).max(80),
   barcode:z.string().trim().max(80).nullish(),
-  unit:z.string().trim().min(1).max(24).default('pcs'),
+  unit:z.string().trim().min(1).max(24).optional(),
   taxCode:z.string().trim().max(32).nullish(),
   priceMinor:z.number().int().nonnegative().safe(),
-  costMinor:z.number().int().nonnegative().safe().default(0),
+  costMinor:z.number().int().nonnegative().safe().optional(),
   taxRateBps:z.number().int().min(0).max(10000).optional(),
   taxMode:z.enum(['exclusive','inclusive']).optional(),
-  trackStock:z.boolean().default(true),
+  trackStock:z.boolean().optional(),
   initialStock:z.number().int().min(0).max(1000000).default(0),
+  stockProvided:z.boolean().optional(),
   lowStockThreshold:z.number().int().min(0).max(1000000).optional()
  });
  const flatRowSchema=importVariantSchema.extend({
@@ -520,28 +521,64 @@ catalog.post('/catalog/imports',async c=>{
  const schema=z.object({
   dryRun:z.boolean().default(true),
   storeId:id.optional(),
-  existingSkuMode:z.enum(['strict','ignore','update']).default('strict'),
+  existingSkuMode:importModes.default('strict'),
+  stockMode:stockModes.default('preserve'),
+  jobId:id.optional(),batchIndex:z.number().int().min(0).max(199).optional(),
   idempotencyKey:id.optional(),
   rows:z.array(flatRowSchema).min(1).max(50).optional(),
   products:z.array(structuredProductSchema).min(1).max(50).optional()
  }).refine(v=>(v.rows!==undefined)!==(v.products!==undefined),{message:'Provide either rows or products.'});
- const body=parseBody(await jsonBody(c),schema);
+ const rawBody=await jsonBody(c);
+ const body=parseBody(rawBody,schema);
+ if(!can(p.role,'catalog:write')||!can(p.role,'inventory:write'))
+  fail('FORBIDDEN','Catalog imports require catalog, price and inventory permissions.',403);
+ if(body.stockMode!=='preserve'&&!body.storeId)
+  fail('STORE_REQUIRED','Select a store for a stock update.',422);
+ if(!body.dryRun && body.existingSkuMode==='update' && !body.jobId && !body.idempotencyKey)
+  fail('IDEMPOTENCY_REQUIRED','Updating catalog data requires a recoverable reference.',422);
  if(body.idempotencyKey&&c.req.header('Idempotency-Key')!==body.idempotencyKey)
   fail('IDEMPOTENCY_REQUIRED','Idempotency-Key header must match body.',422);
  if(body.storeId)await belongsToStore(c,body.storeId);
+ // Planned batches are immutable by manifest. A re-upload reconstructs the
+ // same hashes and resumes only batches already committed to this D1 job.
+ const rawObject=rawBody as {products?:unknown;rows?:unknown};
+ const payloadHash=await sha256(JSON.stringify(rawObject.products??rawObject.rows));
+ let plannedJob:{id:string;stockMode:string;existingSkuMode:string;storeId:string|null;batchHashesJson:string;totalBatches:number}|null=null;
+ let receiptPrior:{responseJson:string}|null=null;
+ if(body.jobId){
+  if(body.dryRun||body.batchIndex===undefined)
+   fail('IMPORT_PLAN_REQUIRED','A planned commit requires an exact batch index.',422);
+  plannedJob=await c.env.DB.prepare(`SELECT id,stock_mode AS stockMode,
+   existing_sku_mode AS existingSkuMode,store_id AS storeId,
+   batch_hashes_json AS batchHashesJson,total_batches AS totalBatches
+   FROM catalog_import_jobs WHERE organization_id=? AND id=?`)
+   .bind(p.organizationId,body.jobId).first<typeof plannedJob & {id:string}>();
+  if(!plannedJob)fail('IMPORT_NOT_FOUND','The import plan does not exist for this organization.',404);
+  const expectedHashes=JSON.parse(plannedJob.batchHashesJson) as string[];
+  if(plannedJob.stockMode!==body.stockMode ||
+    plannedJob.existingSkuMode!==body.existingSkuMode ||
+    (plannedJob.storeId??null)!==(body.storeId??null) ||
+    expectedHashes[body.batchIndex]!==payloadHash)
+    fail('IMPORT_PLAN_CONFLICT','The requested batch differs from its reviewed import manifest.',409);
+  receiptPrior=await c.env.DB.prepare(`SELECT response_json AS responseJson
+    FROM catalog_import_batch_receipts WHERE job_id=? AND batch_index=?`)
+    .bind(body.jobId,body.batchIndex).first<{responseJson:string}>();
+  if(receiptPrior)return c.json(JSON.parse(receiptPrior.responseJson));
+ }
 
  const productsInput=body.products??body.rows!.map(r=>({
   name:r.name,category:r.category,brand:r.brand,description:r.description,status:r.status,
   variants:[{
    variantName:r.variantName??r.name,sku:r.sku,barcode:r.barcode,unit:r.unit,taxCode:r.taxCode,
    priceMinor:r.priceMinor,costMinor:r.costMinor,taxRateBps:r.taxRateBps,taxMode:r.taxMode,
-   trackStock:r.trackStock,initialStock:r.initialStock,lowStockThreshold:r.lowStockThreshold
+   trackStock:r.trackStock,initialStock:r.initialStock,stockProvided:r.stockProvided,
+   lowStockThreshold:r.lowStockThreshold
   }]
  }));
  const allVariantCount=productsInput.reduce((s,pr)=>s+pr.variants.length,0);
  if(allVariantCount>150)fail('VALIDATION_ERROR','Import batch cannot exceed 150 variants per request.',422);
 
- const hash=body.idempotencyKey&&!body.dryRun?await sha256(JSON.stringify({storeId:body.storeId,existingSkuMode:body.existingSkuMode,products:productsInput})):null;
+ const hash=body.idempotencyKey&&!body.dryRun?await sha256(JSON.stringify({storeId:body.storeId,existingSkuMode:body.existingSkuMode,stockMode:body.stockMode,products:productsInput})):null;
  if(body.idempotencyKey&&!body.dryRun){
   const prior=await c.env.DB.prepare('SELECT request_hash AS hash,response FROM idempotency_keys WHERE organization_id=? AND key=?')
    .bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
@@ -577,8 +614,8 @@ catalog.post('/catalog/imports',async c=>{
  const uniqueLowerSkus=[...new Set(flatCheck.map(x=>x.skuLower))];
  const marks=uniqueLowerSkus.map(()=>'?').join(',');
  const existingRows=uniqueLowerSkus.length
-  ?await c.env.DB.prepare(`SELECT id,sku,product_id AS productId FROM variants WHERE organization_id=? AND lower(sku) IN (${marks})`)
-    .bind(p.organizationId,...uniqueLowerSkus).all<{id:string;sku:string;productId:string}>()
+  ?await c.env.DB.prepare(`SELECT id,sku,product_id AS productId,cost_minor AS costMinor FROM variants WHERE organization_id=? AND lower(trim(sku)) IN (${marks})`)
+    .bind(p.organizationId,...uniqueLowerSkus).all<{id:string;sku:string;productId:string;costMinor:number}>()
   :{results:[]};
  const existingBySkuLower=new Map(existingRows.results.map(r=>[String(r.sku).toLowerCase(),r]));
 
@@ -605,7 +642,10 @@ catalog.post('/catalog/imports',async c=>{
    return {idx,v,action:'create' as const,match:undefined};
   });
   const hasNew=variantPlans.some(vp=>vp.action==='create');
-  const existingParentId=variantPlans.find(vp=>vp.match)?.match?.productId;
+  const matchedParents=new Set(variantPlans.filter(vp=>vp.match).map(vp=>vp.match!.productId));
+  if(matchedParents.size>1)
+   errors.push({index:prodStart,code:'CROSS_PARENT_SKU',message:'These SKUs belong to different products; split the imported group and review mappings.'});
+  const existingParentId=matchedParents.values().next().value as string|undefined;
   if(hasNew&&!existingParentId)newProductsCount+=1;
   return {prodStart,prod,variantPlans,existingParentId};
  });
@@ -614,6 +654,16 @@ catalog.post('/catalog/imports',async c=>{
  if((count?.used??0)+newProductsCount>(quota?.maxProducts??500))
   fail('PLAN_LIMIT','Import exceeds the product limit on this plan.',403);
 
+ // Never allow separate input groups to update the same existing parent with
+ // conflicting metadata: that would silently overwrite names/categories.
+ const groupedParents=new Set<string>();
+ for(const item of plan){
+  if(item.existingParentId && item.variantPlans.some(v=>v.action==='update')){
+   if(groupedParents.has(item.existingParentId))
+    errors.push({index:item.prodStart,code:'DUPLICATE_PARENT',message:'Multiple imported product groups target the same existing product.'});
+   groupedParents.add(item.existingParentId);
+  }
+ }
  const catMap=new Map(catRows.results.map(r=>[r.name.trim().toLowerCase(),r.id]));
  const categoriesCreated:{id:string;name:string}[]=[];
  const resolveCategory=(name?:string):string|null=>{
@@ -713,6 +763,17 @@ catalog.post('/catalog/imports',async c=>{
  stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,detail_json,created_at) VALUES(?,?,?,?,?,?)')
   .bind(apiId(),p.organizationId,p.userId,'catalog.imported',JSON.stringify({created:created.length,updated:updated.length,skipped:skipped.length,categoriesCreated:categoriesCreated.length,mode:body.existingSkuMode}),ts));
  const response=asData({dryRun:false,valid:true,created,updated,skipped,categoriesCreated:categoriesCreated.map(x=>x.name),errors:[]});
+ if(plannedJob && body.jobId && body.batchIndex!==undefined){
+  // UNIQUE(job_id,batch_index) is the exactly-once commit boundary. The
+  // receipt, product writes, valuation movements and counter commit together.
+  stmts.push(c.env.DB.prepare(`INSERT INTO catalog_import_batch_receipts
+    (job_id,batch_index,payload_hash,response_json,applied_at) VALUES(?,?,?,?,?)`)
+    .bind(body.jobId,body.batchIndex,payloadHash,JSON.stringify(response),ts));
+  stmts.push(c.env.DB.prepare(`UPDATE catalog_import_jobs SET
+    applied_batches=applied_batches+1,updated_at=?,
+    completed_at=CASE WHEN applied_batches+1=total_batches THEN ? ELSE NULL END
+    WHERE organization_id=? AND id=?`).bind(ts,ts,p.organizationId,body.jobId));
+ }
  if(body.idempotencyKey&&hash){
   stmts.push(c.env.DB.prepare('INSERT INTO idempotency_keys(organization_id,key,request_hash,response,created_at) VALUES(?,?,?,?,?)')
    .bind(p.organizationId,body.idempotencyKey,hash,JSON.stringify(response),ts));
@@ -722,6 +783,12 @@ catalog.post('/catalog/imports',async c=>{
    const again=await c.env.DB.prepare('SELECT request_hash AS hash,response FROM idempotency_keys WHERE organization_id=? AND key=?')
     .bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
    if(again){if(again.hash===hash)return c.json(JSON.parse(again.response));fail('DUPLICATE_IDEMPOTENCY_CONFLICT','Import idempotency key conflict.',409);}
+  }
+  if(plannedJob && body.jobId && body.batchIndex!==undefined){
+   const committed=await c.env.DB.prepare(`SELECT response_json AS responseJson
+    FROM catalog_import_batch_receipts WHERE job_id=? AND batch_index=?`)
+    .bind(body.jobId,body.batchIndex).first<{responseJson:string}>();
+   if(committed)return c.json(JSON.parse(committed.responseJson));
   }
   sqlError(err);
  }
