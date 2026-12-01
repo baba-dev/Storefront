@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
-import {chunkCatalogProducts,parseCatalogCsv,parseCsvCells,parseSpreadsheetMatrix,suggestColumnMapping} from './catalog-import';
+import {isValidEan13} from '@storefront/domain';
+import {chunkCatalogProducts,parseBarcodeAssociationMatrix,parseCatalogCsv,parseCsvCells,parseSpreadsheetMatrix,suggestColumnMapping} from './catalog-import';
 import {EXCEL_TEMPLATE_HEADERS,buildTemplateSheets} from './excel-template';
 import {normalizeMe,normalizeProduct,normalizeOrder,normalizeReceipt,normalizeSummary,normalizeWoo} from './compat';
 
@@ -124,5 +125,42 @@ describe('Excel template, WooCommerce CSV & custom spreadsheet import',()=>{
   const many=Array.from({length:65},(_,i)=>({name:`Prod ${i}`,variants:[{sku:`SKU-${i}`,priceMinor:1000}]}));
   const chunks=chunkCatalogProducts(many,50,150);
   expect(chunks.map((c)=>c.length)).toEqual([50,15]);
+ });
+
+ it('normalizes barcodes with EAN-13 0-padding, rejects scientific notation & duplicates, and auto-generates missing EAN-13s',()=>{
+  const padRes=parseSpreadsheetMatrix(
+   parseCsvCells('Name,SKU,Price,Barcode\nCoffee,COF-1,100,42\nTea,TEA-1,50,\n'),
+   {currency:'INR',autoGenerateMissingBarcodes:true,padNumericBarcodesToEan13:true},
+  );
+  expect(padRes.errorCount).toBe(0);
+  expect(padRes.products[0]?.variants[0]?.barcode).toHaveLength(13);
+  expect(padRes.products[0]?.variants[0]?.barcode?.startsWith('000000000042')).toBe(true);
+  expect(isValidEan13(padRes.products[0]!.variants[0]!.barcode!)).toBe(true);
+
+  const genBarcode=padRes.products[1]?.variants[0]?.barcode;
+  expect(genBarcode).toHaveLength(13);
+  expect(genBarcode?.startsWith('20')).toBe(true);
+  expect(isValidEan13(genBarcode!)).toBe(true);
+  expect(padRes.rowPreviews[1]?.barcodeGenerated).toBe(true);
+
+  const badRes=parseSpreadsheetMatrix(
+   parseCsvCells('Name,SKU,Price,Barcode\nBadSci,BS-1,10,8.90123E+12\nDup1,D1,10,8901234567890\nDup2,D2,10,8901234567890\n'),
+   {currency:'INR'},
+  );
+  expect(badRes.errorCount).toBe(2);
+  expect(badRes.rowPreviews[0]?.error).toMatch(/scientific notation/i);
+  expect(badRes.rowPreviews[2]?.error).toMatch(/Duplicate barcode/i);
+ });
+
+ it('associates lightweight SKU->Barcode sheets and auto-generates missing EAN-13s without requiring prices',()=>{
+  const assoc=parseBarcodeAssociationMatrix(
+   parseCsvCells('SKU,Barcode\nESP-250,36000291452\nESP-1KG,\n'),
+   {autoGenerateMissingBarcodes:true,padNumericBarcodesToEan13:true},
+  );
+  expect(assoc.errorCount).toBe(0);
+  expect(assoc.associationItems).toHaveLength(2);
+  expect(assoc.associationItems?.[0]?.barcode).toBe('0036000291452');
+  expect(assoc.associationItems?.[1]?.barcode?.startsWith('20')).toBe(true);
+  expect(isValidEan13(assoc.associationItems![1]!.barcode!)).toBe(true);
  });
 });

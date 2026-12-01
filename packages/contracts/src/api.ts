@@ -164,6 +164,19 @@ export type PurchaseOrderLine = {
   landedUnitCostMinor?: MoneyMinor;
 };
 export type LandedAllocationMethod = 'by_value' | 'by_quantity';
+export type BarcodeAssociationItem = {
+  variantId?: string;
+  sku?: string;
+  barcode?: string | null;
+  autoGenerate?: boolean;
+};
+export type BulkBarcodeResult = {
+  dryRun: boolean;
+  valid: boolean;
+  assigned: Array<{ variantId: string; sku: string | null; barcode: string | null }>;
+  skipped: Array<{ index: number; sku?: string; reason: string }>;
+  errors: Array<{ index: number; code: string; message: string }>;
+};
 export type PurchaseOrder = {
   id: string; storeId: string; supplierId: string; status: 'ordered' | 'partial' | 'received' | 'cancelled';
   shippingCostMinor?: MoneyMinor; otherCostMinor?: MoneyMinor; landedAllocation?: LandedAllocationMethod;

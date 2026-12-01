@@ -108,6 +108,19 @@ export function createMockApi(opts: MockOptions = {}) {
       });
       return json(route, 200, { data: { dryRun: false, valid: true, created, updated: [], skipped: [], categoriesCreated: [], errors: [] } });
     }
+    if (path === '/catalog/barcodes' && method === 'POST') {
+      const items: Array<{ variantId?: string; sku?: string; barcode?: string | null; autoGenerate?: boolean }> = body?.items ?? [];
+      const assigned: Array<{ variantId: string; sku: string | null; barcode: string | null }> = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i]!;
+        const v = s.products.flatMap((p) => p.variants).find((x) => (item.variantId && x.id === item.variantId) || (item.sku && x.sku.toLowerCase() === item.sku.toLowerCase()));
+        if (!v) continue;
+        const code = item.autoGenerate ? `200000000${String(i + 1).padStart(3, '0')}0` : (item.barcode ?? '');
+        if (!body?.dryRun) v.barcode = code;
+        assigned.push({ variantId: v.id, sku: v.sku, barcode: code || null });
+      }
+      return json(route, 200, { data: { dryRun: !!body?.dryRun, valid: true, assigned, skipped: [], errors: [] } });
+    }
     if (path === '/media' && method === 'POST') {
       if (opts.noStorage) return err(route, 503, 'STORAGE_UNAVAILABLE', 'Media storage has not been configured.');
       const ct = (req.headers()['content-type'] ?? '').split(';')[0]!; const size = req.postDataBuffer()?.length ?? 0;

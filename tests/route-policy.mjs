@@ -23,7 +23,7 @@ export const routePolicy=Object.fromEntries(Object.entries({
   'PATCH /team/:id','DELETE /team/:id','GET /audit-log'
  ],
  'catalog:read':['GET /categories','GET /products','GET /products/:id','GET /variants','GET /media/:id','GET /pos/bootstrap'],
- 'catalog:write':['POST /categories','PATCH /products/:id','PATCH /variants/:id','POST /media'],
+ 'catalog:write':['POST /categories','PATCH /products/:id','PATCH /variants/:id','POST /media','POST /catalog/barcodes'],
  'catalog:price':['POST /products','POST /variants','POST /catalog/imports'],
  'inventory:read':[
   'GET /inventory','GET /inventory/movements','GET /inventory/transfers',

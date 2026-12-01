@@ -1,11 +1,11 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
-  Api, AuditLogEntry, CashierReportRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
+  Api, AuditLogEntry, BarcodeAssociationItem, BulkBarcodeResult, CashierReportRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
   ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
-import { chunkCatalogProducts, mergeImportPreview, parseImportRequest } from './catalog-import';
+import { chunkBarcodeItems, chunkCatalogProducts, mergeImportPreview, parseImportRequest } from './catalog-import';
 import { activeStore, activeRegister, normalizeAudit, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
 
 /** CSRF token lives in module memory only; never in localStorage/sessionStorage. */
@@ -65,7 +65,10 @@ const asTransfer = (r: ArrayTransfer & { receivedAt?: number | null }): Transfer
   createdAt: iso(r.createdAt), receivedAt: r.receivedAt ? iso(r.receivedAt) : null,
 });
 type CachedImportChunk = { products: CatalogImportProductInput[]; idempotencyKey: string };
-const importCache = new Map<string, { chunks: CachedImportChunk[]; storeId?: string; existingSkuMode: ExistingSkuMode }>();
+type CachedImportEntry =
+  | { mode: 'catalog'; chunks: CachedImportChunk[]; storeId?: string; existingSkuMode: ExistingSkuMode }
+  | { mode: 'barcode_association'; associationChunks: BarcodeAssociationItem[][]; overwriteExisting: boolean };
+const importCache = new Map<string, CachedImportEntry>();
 const reportQuery = (p: { storeId?: string; from?: string; to?: string }) => {
   const parse = (day: string) => { const ms = Date.parse(day + 'T00:00:00Z'); if (!Number.isFinite(ms)) throw new Error('Invalid report date.'); return Math.floor(ms / 1000); };
   const from = p.from ? parse(p.from) : undefined;
@@ -240,6 +243,30 @@ export const liveApi: Api = {
     const match = found.find((v) => v.barcode === code || v.sku === code);
     return match ? normalizeVariant(match) : null;
   },
+  associateBarcodes: async (items, opts): Promise<BulkBarcodeResult> => {
+    const batches = chunkBarcodeItems(items, 100);
+    const assigned: BulkBarcodeResult['assigned'] = [];
+    const skipped: BulkBarcodeResult['skipped'] = [];
+    const errors: BulkBarcodeResult['errors'] = [];
+    let valid = true;
+    let offset = 0;
+    for (const batch of batches) {
+      const res = await one<BulkBarcodeResult>('/api/v1/catalog/barcodes', {
+        method: 'POST',
+        json: {
+          dryRun: opts?.dryRun ?? false,
+          overwriteExisting: opts?.overwriteExisting ?? true,
+          items: batch,
+        },
+      });
+      if (!res.valid) valid = false;
+      assigned.push(...(res.assigned ?? []));
+      for (const s of res.skipped ?? []) skipped.push({ ...s, index: s.index + offset });
+      for (const e of res.errors ?? []) errors.push({ ...e, index: e.index + offset });
+      offset += batch.length;
+    }
+    return { dryRun: opts?.dryRun ?? false, valid, assigned, skipped, errors };
+  },
   previewImport: async (input: string | ImportRequest): Promise<ImportPreview> => {
     const [org, stores] = await Promise.all([
       one<Organization>('/api/v1/organization'),
@@ -251,14 +278,45 @@ export const liveApi: Api = {
       taxInclusive: org.taxInclusive,
     });
     const existingSkuMode: ExistingSkuMode = typeof input === 'string' ? 'ignore' : (input.existingSkuMode ?? 'ignore');
+    const overwriteBarcodes = typeof input === 'object' ? (input.overwriteExistingBarcodes ?? true) : true;
+    const skippedBySku = new Map<string, string>();
+    const errorsBySku = new Map<string, string>();
+
+    if (parsed.mode === 'barcode_association') {
+      const assocItems = parsed.associationItems ?? [];
+      const assocChunks = chunkBarcodeItems(assocItems, 100);
+      for (const batch of assocChunks) {
+        const res = await one<BulkBarcodeResult>('/api/v1/catalog/barcodes', {
+          method: 'POST',
+          json: { dryRun: true, overwriteExisting: overwriteBarcodes, items: batch },
+        });
+        for (const s of res.skipped ?? []) {
+          const sku = (s.sku || batch[s.index]?.sku || '').toLowerCase();
+          if (sku) skippedBySku.set(sku, s.reason === 'BARCODE_EXISTS' ? 'Barcode already exists (kept existing).' : s.reason);
+        }
+        for (const e of res.errors ?? []) {
+          const sku = (batch[e.index]?.sku ?? batch[0]?.sku ?? '').toLowerCase();
+          if (sku) errorsBySku.set(sku, e.message);
+        }
+      }
+      const importId = crypto.randomUUID();
+      const preview = mergeImportPreview(importId, parsed, { skippedBySku, errorsBySku });
+      if (preview.errorCount === 0 && assocChunks.length > 0 && preview.validCount > 0) {
+        importCache.set(importId, {
+          mode: 'barcode_association',
+          associationChunks: assocChunks,
+          overwriteExisting: overwriteBarcodes,
+        });
+      }
+      return preview;
+    }
+
     const explicitStoreId = typeof input === 'object' ? input.storeId : undefined;
     const hasStock = parsed.products.some((p) => p.variants.some((v) => (v.initialStock ?? 0) > 0));
     const storeId = explicitStoreId ?? (stores.length === 1 ? stores[0]!.id : undefined);
     const needsStore = hasStock && !storeId;
     const chunks = chunkCatalogProducts(parsed.products, 50, 150);
 
-    const skippedBySku = new Map<string, string>();
-    const errorsBySku = new Map<string, string>();
     for (const chunk of chunks) {
       const result = await one<{
         valid: boolean; count: number;
@@ -283,6 +341,7 @@ export const liveApi: Api = {
     const preview = mergeImportPreview(importId, parsed, { skippedBySku, errorsBySku, needsStore, existingSkuMode });
     if (preview.errorCount === 0 && !needsStore && chunks.length > 0 && preview.validCount > 0) {
       importCache.set(importId, {
+        mode: 'catalog',
         chunks: chunks.map((products) => ({ products, idempotencyKey: crypto.randomUUID() })),
         storeId,
         existingSkuMode,
@@ -293,6 +352,26 @@ export const liveApi: Api = {
   commitImport: async (importId, opts): Promise<ImportCommitResult> => {
     const saved = importCache.get(importId);
     if (!saved) throw new StorefrontApiError('IMPORT_EXPIRED', 'Preview the spreadsheet again before importing.', 409);
+
+    if (saved.mode === 'barcode_association') {
+      let updated = 0;
+      let skipped = 0;
+      const total = saved.associationChunks.length;
+      for (let i = 0; i < total; i += 1) {
+        const batch = saved.associationChunks[i]!;
+        const res = await one<BulkBarcodeResult>('/api/v1/catalog/barcodes', {
+          method: 'POST',
+          json: { dryRun: false, overwriteExisting: saved.overwriteExisting, items: batch },
+        });
+        if (!res.valid) throw new StorefrontApiError('IMPORT_CONFLICT', 'Catalog changed since preview. Review the file and try again.', 409);
+        updated += res.assigned?.length ?? 0;
+        skipped += res.skipped?.length ?? 0;
+        opts?.onProgress?.(i + 1, total);
+      }
+      importCache.delete(importId);
+      return { created: 0, updated, skipped, categoriesCreated: [] };
+    }
+
     let created = 0;
     let updated = 0;
     let skipped = 0;

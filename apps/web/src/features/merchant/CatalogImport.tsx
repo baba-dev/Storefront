@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileSpreadsheet, SlidersHorizontal, Upload, X } from 'lucide-react';
-import { Banner, Button, DataGrid, Field, Select, StatusBadge, Textarea } from '@storefront/ui';
-import type { ExistingSkuMode, ImportFieldKey, ImportFormat, ImportPreview } from '../../api';
+import { Banner, Button, Checkbox, DataGrid, Field, Select, StatusBadge, Textarea } from '@storefront/ui';
+import type { ExistingSkuMode, ImportFieldKey, ImportFormat, ImportPreview, ImportWorkflowMode } from '../../api';
 import { detectImportFormat, parseCsvCells, suggestColumnMapping } from '../../api/catalog-import';
 import { downloadProductExcelTemplate, readExcelSheetsMatrix } from '../../api/excel-template';
 import { useSession } from '../../state/session';
@@ -60,7 +60,11 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
   const [overrideWooMapping, setOverrideWooMapping] = useState(false);
   const [showMapper, setShowMapper] = useState(false);
 
+  const [importMode, setImportMode] = useState<ImportWorkflowMode>('catalog');
   const [existingSkuMode, setExistingSkuMode] = useState<ExistingSkuMode>('ignore');
+  const [autoGenerateMissingBarcodes, setAutoGenerateMissingBarcodes] = useState(false);
+  const [padNumericBarcodesToEan13, setPadNumericBarcodesToEan13] = useState(true);
+  const [overwriteExistingBarcodes, setOverwriteExistingBarcodes] = useState(true);
   const [storeId, setStoreId] = useState<string>(opts.defaultStoreId ?? '');
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [error, setError] = useState<FriendlyError | null>(null);
@@ -181,8 +185,12 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
       const shouldPassMapping = detectedFormat !== 'woocommerce' || overrideWooMapping;
       const result = await api.previewImport({
         ...(matrix ? { matrix } : { csvText: csv }),
+        mode: importMode,
         storeId: storeId || undefined,
         existingSkuMode,
+        autoGenerateMissingBarcodes,
+        padNumericBarcodesToEan13,
+        overwriteExistingBarcodes,
         ...(shouldPassMapping && mapping ? { mapping, forceStandard: overrideWooMapping } : {}),
         fileName: fileName ?? undefined,
       });
@@ -225,7 +233,11 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     mapping,
     overrideWooMapping,
     showMapper,
+    importMode,
     existingSkuMode,
+    autoGenerateMissingBarcodes,
+    padNumericBarcodesToEan13,
+    overwriteExistingBarcodes,
     storeId,
     preview,
     error,
@@ -240,6 +252,10 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     downloadTemplate,
     setShowMapper,
     setOverrideWooMapping: (val: boolean) => { setOverrideWooMapping(val); setPreview(null); },
+    setImportMode: (m: ImportWorkflowMode) => { setImportMode(m); setPreview(null); },
+    setAutoGenerateMissingBarcodes: (v: boolean) => { setAutoGenerateMissingBarcodes(v); setPreview(null); },
+    setPadNumericBarcodesToEan13: (v: boolean) => { setPadNumericBarcodesToEan13(v); setPreview(null); },
+    setOverwriteExistingBarcodes: (v: boolean) => { setOverwriteExistingBarcodes(v); setPreview(null); },
     updateMappingField: (key: ImportFieldKey, colIndex: number) => {
       setMapping((prev) => (prev ? { ...prev, [key]: colIndex } : prev));
       setPreview(null);
@@ -379,18 +395,33 @@ export function CatalogImportBody({
       ) : null}
 
       <div className="sf-form-grid">
-        <Field label="When a SKU already exists">
-          <Select
-            aria-label="When a SKU already exists"
-            value={state.existingSkuMode}
-            disabled={state.busy}
-            onChange={(e) => state.setExistingSkuMode(e.target.value as ExistingSkuMode)}
-          >
-            <option value="ignore">Ignore matching SKUs (skip duplicates, import new items)</option>
-            <option value="update">Update matching SKUs &amp; increment stock</option>
-          </Select>
-        </Field>
-        {state.stores.length > 0 ? (
+        {!compact ? (
+          <Field label="Import workflow">
+            <Select
+              aria-label="Import workflow"
+              value={state.importMode}
+              disabled={state.busy}
+              onChange={(e) => state.setImportMode(e.target.value as ImportWorkflowMode)}
+            >
+              <option value="catalog">Full Product Catalog (create/update products &amp; stock)</option>
+              <option value="barcode_association">Associate Barcodes Only (match SKU → assign barcode)</option>
+            </Select>
+          </Field>
+        ) : null}
+        {state.importMode === 'catalog' ? (
+          <Field label="When a SKU already exists">
+            <Select
+              aria-label="When a SKU already exists"
+              value={state.existingSkuMode}
+              disabled={state.busy}
+              onChange={(e) => state.setExistingSkuMode(e.target.value as ExistingSkuMode)}
+            >
+              <option value="ignore">Ignore matching SKUs (skip duplicates, import new items)</option>
+              <option value="update">Update matching SKUs &amp; increment stock</option>
+            </Select>
+          </Field>
+        ) : null}
+        {state.importMode === 'catalog' && state.stores.length > 0 ? (
           <Field label="Store for opening / restock qty">
             <Select
               aria-label="Store for opening or restock quantity"
@@ -404,6 +435,29 @@ export function CatalogImportBody({
               ))}
             </Select>
           </Field>
+        ) : null}
+      </div>
+
+      <div className="row" style={{ flexWrap: 'wrap', gap: 14 }}>
+        <Checkbox
+          label="Zero-pad numeric barcodes < 13 digits to EAN-13"
+          checked={state.padNumericBarcodesToEan13}
+          disabled={state.busy}
+          onChange={(e) => state.setPadNumericBarcodesToEan13(e.target.checked)}
+        />
+        <Checkbox
+          label="Auto-generate GS1 EAN-13 for blank barcodes"
+          checked={state.autoGenerateMissingBarcodes}
+          disabled={state.busy}
+          onChange={(e) => state.setAutoGenerateMissingBarcodes(e.target.checked)}
+        />
+        {state.importMode === 'barcode_association' ? (
+          <Checkbox
+            label="Overwrite existing barcodes on matched SKUs"
+            checked={state.overwriteExistingBarcodes}
+            disabled={state.busy}
+            onChange={(e) => state.setOverwriteExistingBarcodes(e.target.checked)}
+          />
         ) : null}
       </div>
 
@@ -445,9 +499,23 @@ export function CatalogImportBody({
                 ),
               },
               { key: 's', header: 'SKU', render: (r) => r.sku || '—' },
-              { key: 'c', header: 'Category', render: (r) => r.category || <span className="muted">—</span> },
-              { key: 'p', header: 'Price', align: 'right', render: (r) => (r.priceMinor !== undefined ? fmt(r.priceMinor) : '—') },
-              { key: 'q', header: 'Stock', align: 'right', render: (r) => (r.initialStock !== undefined ? r.initialStock : '—') },
+              {
+                key: 'b',
+                header: 'Barcode',
+                render: (r) => r.barcode ? (
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    <span className="mono" style={{ fontSize: 12 }}>{r.barcode}</span>
+                    {r.barcodeGenerated ? <StatusBadge tone="info">New EAN-13</StatusBadge> : null}
+                  </div>
+                ) : <span className="muted">—</span>,
+              },
+              ...(state.preview?.mode !== 'barcode_association'
+                ? [
+                    { key: 'c', header: 'Category', render: (r: ImportPreview['rows'][number]) => r.category || <span className="muted">—</span> },
+                    { key: 'p', header: 'Price', align: 'right' as const, render: (r: ImportPreview['rows'][number]) => (r.priceMinor !== undefined ? fmt(r.priceMinor) : '—') },
+                    { key: 'q', header: 'Stock', align: 'right' as const, render: (r: ImportPreview['rows'][number]) => (r.initialStock !== undefined ? r.initialStock : '—') },
+                  ]
+                : []),
               {
                 key: 'st',
                 header: 'Result',

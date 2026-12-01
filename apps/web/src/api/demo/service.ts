@@ -6,22 +6,26 @@
  */
 import {
   allocateCogsOutflow, allocateLandedCost, allocateReturnCogs, calculateCart, calculateMarginBps, can,
-  fiscalYearCode, formatOrderNumber, prorateLineLandedCost, quoteSale, type SaleVariant, type StorefrontRole,
+  fiscalYearCode, formatOrderNumber, generateInternalEan13, prorateLineLandedCost, quoteSale, type SaleVariant, type StorefrontRole,
 } from '@storefront/domain';
 import { StorefrontApiError } from '../../lib/api';
 import type { CatalogImportProductInput } from '@storefront/contracts';
 import type {
-  Api, AuditLogEntry, CashierReportRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
+  Api, AuditLogEntry, BarcodeAssociationItem, BulkBarcodeResult, CashierReportRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
   RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
 import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
 
+type DemoImportEntry =
+  | { mode: 'catalog'; products: CatalogImportProductInput[]; storeId?: string; existingSkuMode: ExistingSkuMode }
+  | { mode: 'barcode_association'; associationItems: BarcodeAssociationItem[]; overwriteExisting: boolean };
+
 type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
   inventory: InventoryItem[]; movements: InventoryMovement[]; sessions: RegisterSession[]; orders: Order[]; customers: Customer[];
   idem: Record<string, { hash: string; orderId: string }>; seq: number; role: StorefrontRole; woo: { connected: boolean; siteUrl?: string; lastSyncAt?: string | null };
-  imports: Record<string, { products: CatalogImportProductInput[]; storeId?: string; existingSkuMode: ExistingSkuMode }>; transfers?: Transfer[]; transferCosts?: Record<string, Record<string, { unitCostMinor: number; totalCostMinor: number }>>;
+  imports: Record<string, DemoImportEntry>; transfers?: Transfer[]; transferCosts?: Record<string, Record<string, { unitCostMinor: number; totalCostMinor: number }>>;
   orderCogs?: Record<string, { total: number; items: Record<string, number> }>;
   returnCogs?: Record<string, { amountReversed: number; storeId: string; createdAt: string; byVariant: Record<string, number> }[]>;
   cashMovements?: Record<string, number>; cashMovementEntries?: Record<string, CashMovement[]>; suppliers?: Supplier[]; purchaseOrders?: PurchaseOrderDetail[]; receipts?: Record<string, string>;
@@ -81,6 +85,81 @@ async function run<T>(fn: () => T, perm?: Parameters<typeof can>[1]): Promise<T>
 
 const allVariants = () => db.products.flatMap((p) => p.variants.map((v) => ({ p, v })));
 const findVariant = (idv: string) => allVariants().find((x) => x.v.id === idv);
+
+function applyBarcodeBatch(
+  items: BarcodeAssociationItem[],
+  opts: { dryRun?: boolean; overwriteExisting?: boolean } = {},
+): BulkBarcodeResult {
+  const dryRun = opts.dryRun ?? false;
+  const overwriteExisting = opts.overwriteExisting ?? true;
+  const variantList = allVariants().map((x) => x.v);
+  const byId = new Map(variantList.map((v) => [v.id, v]));
+  const bySkuLower = new Map(variantList.map((v) => [v.sku.toLowerCase(), v]));
+  const existingBarcodeOwner = new Map<string, Variant>();
+  const reservedBarcodes = new Set<string>();
+  for (const v of variantList) {
+    if (v.barcode) {
+      existingBarcodeOwner.set(v.barcode, v);
+      reservedBarcodes.add(v.barcode);
+    }
+  }
+
+  const assigned: BulkBarcodeResult['assigned'] = [];
+  const skipped: BulkBarcodeResult['skipped'] = [];
+  const errors: BulkBarcodeResult['errors'] = [];
+  const seenIds = new Set<string>();
+  const planned: Array<{ target: Variant; barcode: string | null }> = [];
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const target = (item.variantId ? byId.get(item.variantId) : undefined) ?? (item.sku ? bySkuLower.get(item.sku.toLowerCase()) : undefined);
+    if (!target) {
+      errors.push({ index: i, code: 'NOT_FOUND', message: `Product variant not found (${item.sku ?? item.variantId ?? ''}).` });
+      continue;
+    }
+    if (seenIds.has(target.id)) {
+      errors.push({ index: i, code: 'DUPLICATE_TARGET', message: `Duplicate variant in batch (${target.sku}).` });
+      continue;
+    }
+    seenIds.add(target.id);
+
+    if (item.autoGenerate) {
+      if (!overwriteExisting && target.barcode) {
+        skipped.push({ index: i, sku: target.sku, reason: 'BARCODE_EXISTS' });
+        continue;
+      }
+      const next = generateInternalEan13(reservedBarcodes);
+      reservedBarcodes.add(next);
+      planned.push({ target, barcode: next });
+      assigned.push({ variantId: target.id, sku: target.sku, barcode: next });
+      continue;
+    }
+
+    const clean = item.barcode === null ? null : (item.barcode?.trim() || null);
+    if (!overwriteExisting && target.barcode && clean !== target.barcode) {
+      skipped.push({ index: i, sku: target.sku, reason: 'BARCODE_EXISTS' });
+      continue;
+    }
+    if (clean) {
+      const owner = existingBarcodeOwner.get(clean);
+      if (owner && owner.id !== target.id) {
+        errors.push({ index: i, code: 'EXISTING_BARCODE', message: `Barcode "${clean}" is already assigned to SKU ${owner.sku}.` });
+        continue;
+      }
+      if (planned.some((p) => p.barcode === clean && p.target.id !== target.id)) {
+        errors.push({ index: i, code: 'DUPLICATE_BARCODE', message: `Duplicate barcode within batch (${clean}).` });
+        continue;
+      }
+    }
+    planned.push({ target, barcode: clean });
+    assigned.push({ variantId: target.id, sku: target.sku, barcode: clean });
+  }
+
+  if (!dryRun && errors.length === 0) {
+    for (const p of planned) p.target.barcode = p.barcode;
+  }
+  return { dryRun, valid: errors.length === 0, assigned, skipped, errors };
+}
 const dayStart = (d: string) => new Date(`${d}T00:00:00.000Z`).getTime();
 
 function stock(storeId: string, variantId: string): InventoryItem {
@@ -232,6 +311,7 @@ export const demoApi: Api = {
   }, 'catalog:write'),
   updateVariant: (idv, body) => run(() => { const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found'); Object.assign(hit.v, body); return hit.v as Variant; }, 'catalog:write'),
   findVariantByCode: (code) => run(() => allVariants().find(({ v }) => v.barcode === code || v.sku === code)?.v ?? null, 'catalog:read'),
+  associateBarcodes: (items, opts) => run(() => applyBarcodeBatch(items, opts), 'catalog:write'),
   previewImport: (input: string | ImportRequest): Promise<ImportPreview> => run(() => {
     const parsed = parseImportRequest(input, {
       currency: db.org.currency,
@@ -239,19 +319,49 @@ export const demoApi: Api = {
       taxInclusive: !!db.org.taxInclusive,
     });
     const existingSkuMode: ExistingSkuMode = typeof input === 'string' ? 'ignore' : (input.existingSkuMode ?? 'ignore');
+    const overwriteBarcodes = typeof input === 'object' ? (input.overwriteExistingBarcodes ?? true) : true;
+    const skippedBySku = new Map<string, string>();
+    const errorsBySku = new Map<string, string>();
+
+    if (parsed.mode === 'barcode_association') {
+      const assocItems = parsed.associationItems ?? [];
+      const res = applyBarcodeBatch(assocItems, { dryRun: true, overwriteExisting: overwriteBarcodes });
+      for (const s of res.skipped) {
+        const sku = (s.sku || assocItems[s.index]?.sku || '').toLowerCase();
+        if (sku) skippedBySku.set(sku, s.reason === 'BARCODE_EXISTS' ? 'Barcode already exists (kept existing).' : s.reason);
+      }
+      for (const e of res.errors) {
+        const sku = (assocItems[e.index]?.sku ?? '').toLowerCase();
+        if (sku) errorsBySku.set(sku, e.message);
+      }
+      const importId = uid();
+      const preview = mergeImportPreview(importId, parsed, { skippedBySku, errorsBySku });
+      if (preview.errorCount === 0 && assocItems.length > 0 && preview.validCount > 0) {
+        db.imports[importId] = { mode: 'barcode_association', associationItems: assocItems, overwriteExisting: overwriteBarcodes };
+      }
+      return preview;
+    }
+
     const explicitStoreId = typeof input === 'object' ? input.storeId : undefined;
     const hasStock = parsed.products.some((p) => p.variants.some((v) => (v.initialStock ?? 0) > 0));
     const storeId = explicitStoreId ?? (db.stores.length === 1 ? db.stores[0]!.id : undefined);
     const needsStore = hasStock && !storeId;
 
-    const existingSkus = new Set(allVariants().map(({ v }) => v.sku.toLowerCase()));
-    const skippedBySku = new Map<string, string>();
-    const errorsBySku = new Map<string, string>();
+    const existingBySkuLower = new Map(allVariants().map(({ v }) => [v.sku.toLowerCase(), v]));
+    const existingByBarcode = new Map(allVariants().filter(({ v }) => v.barcode).map(({ v }) => [v.barcode!, v]));
 
     for (const p of parsed.products) {
       for (const v of p.variants) {
         const skuKey = v.sku.toLowerCase();
-        if (existingSkus.has(skuKey) && existingSkuMode === 'ignore') {
+        const match = existingBySkuLower.get(skuKey);
+        if (v.barcode) {
+          const bOwner = existingByBarcode.get(v.barcode);
+          if (bOwner && bOwner.id !== match?.id) {
+            errorsBySku.set(skuKey, `Barcode "${v.barcode}" is already assigned to SKU ${bOwner.sku}.`);
+            continue;
+          }
+        }
+        if (match && existingSkuMode === 'ignore') {
           skippedBySku.set(skuKey, 'Existing SKU will be ignored.');
           continue;
         }
@@ -264,12 +374,19 @@ export const demoApi: Api = {
     const importId = uid();
     const preview = mergeImportPreview(importId, parsed, { skippedBySku, errorsBySku, needsStore, existingSkuMode });
     if (preview.errorCount === 0 && !needsStore && parsed.products.length > 0 && preview.validCount > 0) {
-      db.imports[importId] = { products: parsed.products, storeId, existingSkuMode };
+      db.imports[importId] = { mode: 'catalog', products: parsed.products, storeId, existingSkuMode };
     }
     return preview;
   }, 'catalog:write'),
   commitImport: (importId, opts): Promise<ImportCommitResult> => run(() => {
     const entry = db.imports[importId] ?? fail(404, 'NOT_FOUND', 'Import not found');
+    if (entry.mode === 'barcode_association') {
+      const res = applyBarcodeBatch(entry.associationItems, { dryRun: false, overwriteExisting: entry.overwriteExisting });
+      if (!res.valid) fail(409, 'IMPORT_CONFLICT', res.errors[0]?.message ?? 'Barcode conflict detected.');
+      delete db.imports[importId];
+      opts?.onProgress?.(1, 1);
+      return { created: 0, updated: res.assigned.length, skipped: res.skipped.length, categoriesCreated: [] };
+    }
     const skuMap = new Map<string, { p: Product; v: Variant }>();
     for (const item of allVariants()) skuMap.set(item.v.sku.toLowerCase(), item);
 

@@ -169,3 +169,34 @@ test.describe('purchasing', () => {
     await expect(po.locator('.sf-badge', { hasText: /^Received$/ })).toBeVisible();
   });
 });
+
+test.describe('barcode import association & label studio', () => {
+  test('associates barcodes via lightweight SKU->Barcode sheet and renders vector EAN-13 stickers', async ({ page }) => {
+    const api = await signIn(page);
+    await page.goto('/products');
+
+    // Associate barcode by SKU without requiring price column
+    await page.getByRole('button', { name: 'Import Excel / CSV' }).click();
+    const impDlg = page.getByRole('dialog', { name: 'Import products from Excel or CSV' });
+    await impDlg.getByLabel('Import workflow').selectOption('barcode_association');
+    await impDlg.getByLabel('CSV data').fill('SKU,Barcode\nMUG-1,42\n');
+    await impDlg.getByRole('button', { name: 'Preview' }).click();
+    await expect(impDlg.getByText('1 ready, 0 with problems.')).toBeVisible();
+    await impDlg.getByRole('button', { name: 'Associate 1 barcodes' }).click();
+    const barcodeReq = api.state.requests.find((r) => {
+      const b = r.body as { dryRun?: boolean; items?: Array<{ sku?: string; barcode?: string }> } | undefined;
+      return r.method === 'POST' && r.path === '/catalog/barcodes' && b?.dryRun === false;
+    });
+    const reqBody = barcodeReq?.body as { items?: Array<{ sku?: string; barcode?: string }> } | undefined;
+    expect(reqBody?.items?.[0]?.sku).toBe('MUG-1');
+    expect(reqBody?.items?.[0]?.barcode).toMatch(/^000000000042\d$/);
+
+    // Open Barcode & sticker label studio and confirm vector EAN-13 SVG renders
+    await page.getByRole('button', { name: 'Print labels' }).click();
+    const studio = page.getByRole('dialog', { name: 'Barcode & sticker label studio' });
+    await expect(studio).toBeVisible();
+    await expect(studio.getByRole('img', { name: /Barcode .*EAN13/i }).first()).toBeVisible();
+    await studio.getByLabel('Paper / sticker preset').selectOption('a4_24');
+    await expect(studio.getByText('63.5 × 33.9 mm · 3 per row')).toBeVisible();
+  });
+});

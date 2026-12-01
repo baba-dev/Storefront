@@ -446,4 +446,35 @@ assert.equal(multiBal2.quantity,20);
 assert.equal(multiBal2.lowStockThreshold,12);
 assert.equal(multiBal2.avgCostMinor,13500);
 
-console.log('Storefront API smoke passed: session auth, CSRF, tenant boundaries, catalog, stock, concurrent checkout, order, return, cash reconciliation, COGS valuation and Excel/WooCommerce catalog import.');
+// Barcode preflight validation, bulk association by SKU & auto-generated EAN-13 + scanner lookup
+const assignManual='8901234567890';
+const assocRes=await req('POST','/catalog/barcodes',{
+  dryRun:false,
+  items:[
+    {sku:'ESP-250-'+trace,barcode:assignManual},
+    {sku:'ESP-1KG-'+trace,autoGenerate:true}
+  ]
+},owner,200);
+assert.equal(assocRes.data.data.valid,true);
+assert.equal(assocRes.data.data.assigned.length,2);
+const genBarcode=assocRes.data.data.assigned[1].barcode;
+assert.equal(genBarcode.length,13);
+assert.ok(genBarcode.startsWith('20'));
+
+// Hardware scanner lookup hits newly associated & generated barcodes
+const scanHit=await req('GET','/variants?barcode='+encodeURIComponent(genBarcode),undefined,owner);
+assert.equal(scanHit.data.data.length,1);
+assert.equal(scanHit.data.data[0].sku,'ESP-1KG-'+trace);
+
+// Duplicate barcode conflict is caught cleanly in POST /catalog/imports dryRun preflight
+const dupBarcodeDry=await req('POST','/catalog/imports',{
+  dryRun:true,storeId:owner.storeId,
+  products:[{name:'Conflicting Barcode',variants:[{sku:'CONF-BAR-'+trace,barcode:assignManual,priceMinor:10000}]}]
+},owner,200);
+assert.equal(dupBarcodeDry.data.data.valid,false);
+assert.equal(dupBarcodeDry.data.data.errors[0].code,'EXISTING_BARCODE');
+
+// Cashier role is forbidden from mutating barcodes
+await req('POST','/catalog/barcodes',{items:[{sku:'ESP-250-'+trace,autoGenerate:true}]},cogsCashier,403);
+
+console.log('Storefront API smoke passed: session auth, CSRF, tenant boundaries, catalog, stock, concurrent checkout, order, return, cash reconciliation, COGS valuation, Excel/WooCommerce import and barcode association/generation.');

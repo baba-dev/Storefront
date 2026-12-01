@@ -147,6 +147,8 @@ export type ExistingSkuMode = 'ignore' | 'update';
 
 export type ImportFormat = 'woocommerce' | 'storefront' | 'custom';
 
+export type ImportWorkflowMode = 'catalog' | 'barcode_association';
+
 export type ImportFieldKey =
   | 'name' | 'group' | 'variant' | 'sku' | 'barcode' | 'category' | 'brand'
   | 'price' | 'cost' | 'unit' | 'taxCode' | 'taxRate' | 'taxMode'
@@ -155,15 +157,20 @@ export type ImportFieldKey =
 export type ImportRequest = {
   csvText?: string;
   matrix?: string[][];
+  mode?: ImportWorkflowMode;
   storeId?: Id;
   existingSkuMode?: ExistingSkuMode;
   mapping?: Record<ImportFieldKey, number>;
   forceStandard?: boolean;
+  autoGenerateMissingBarcodes?: boolean;
+  padNumericBarcodesToEan13?: boolean;
+  overwriteExistingBarcodes?: boolean;
   fileName?: string;
 };
 
 export type ImportPreview = {
   importId: Id;
+  mode?: ImportWorkflowMode;
   format?: ImportFormat;
   headers?: string[];
   mapping?: Record<ImportFieldKey, number>;
@@ -172,6 +179,8 @@ export type ImportPreview = {
     name: string;
     variantName?: string;
     sku?: string;
+    barcode?: string;
+    barcodeGenerated?: boolean;
     category?: string;
     priceMinor?: Money;
     costMinor?: Money;
@@ -185,6 +194,21 @@ export type ImportPreview = {
   errorCount: number;
   needsStore?: boolean;
   existingSkuMode?: ExistingSkuMode;
+};
+
+export type BarcodeAssociationItem = {
+  variantId?: Id;
+  sku?: string;
+  barcode?: string | null;
+  autoGenerate?: boolean;
+};
+
+export type BulkBarcodeResult = {
+  dryRun: boolean;
+  valid: boolean;
+  assigned: Array<{ variantId: Id; sku: string | null; barcode: string | null }>;
+  skipped: Array<{ index: number; sku?: string; reason: string }>;
+  errors: Array<{ index: number; code: string; message: string }>;
 };
 
 export type ImportCommitResult = {
@@ -251,6 +275,7 @@ export interface Api {
   createVariant(body: { productId: Id } & Omit<Variant, 'id' | 'productId'>): Promise<Variant>;
   updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'costMinor' | 'unit' | 'taxCode' | 'taxRateBps' | 'taxMode' | 'trackStock'>>): Promise<Variant>;
   findVariantByCode(code: string): Promise<Variant | null>;
+  associateBarcodes(items: BarcodeAssociationItem[], opts?: { dryRun?: boolean; overwriteExisting?: boolean }): Promise<BulkBarcodeResult>;
   previewImport(input: string | ImportRequest): Promise<ImportPreview>;
   commitImport(importId: Id, opts?: { onProgress?: (done: number, total: number) => void }): Promise<ImportCommitResult>;
   listInventory(storeId: Id): Promise<InventoryItem[]>;

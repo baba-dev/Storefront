@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ImagePlus, Plus, Printer, Search, Trash2, Upload } from 'lucide-react';
+import { ImagePlus, Plus, Printer, Search, Sparkles, Trash2, Upload } from 'lucide-react';
 import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, SearchInput, Select, StatusBadge, Switch, Textarea, useToast } from '@storefront/ui';
 import type { Category, Product } from '../../api';
 import { useSession } from '../../state/session';
@@ -8,10 +8,11 @@ import { useMoney } from '../../components/useMoney';
 import { ProductArtwork } from '../../components/ProductArtwork';
 import { PageHead } from '../../components/PageHead';
 import { QueryBoundary } from '../../components/QueryBoundary';
+import { BarcodeLabelStudio } from './BarcodeLabelStudio';
 import { CatalogImportBody, useCatalogImport } from './CatalogImport';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
-import { calculateMarginBps } from '@storefront/domain';
+import { calculateMarginBps, generateInternalEan13 } from '@storefront/domain';
 import { formatMoney, minorDigits, parseMajor } from '../../lib/money';
 
 type VariantDraft = { id?: string; name: string; sku: string; barcode: string; unit: string; taxCode: string; price: string; cost: string; taxPct: string; taxMode: 'exclusive' | 'inclusive'; trackStock: boolean };
@@ -137,7 +138,25 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
             <div className="sf-form-grid">
               <Field label="Variant name" required><Input value={v.name} disabled={readOnly} onChange={(e) => upd(i, { name: e.target.value })} /></Field>
               <Field label="SKU" required><Input value={v.sku} disabled={readOnly} onChange={(e) => upd(i, { sku: e.target.value })} /></Field>
-              <Field label="Barcode"><Input value={v.barcode} inputMode="numeric" disabled={readOnly} onChange={(e) => upd(i, { barcode: e.target.value })} /></Field>
+              <Field label="Barcode">
+                <div className="row" style={{ gap: 6 }}>
+                  <Input value={v.barcode} inputMode="numeric" disabled={readOnly} onChange={(e) => upd(i, { barcode: e.target.value })} style={{ flex: 1 }} />
+                  {!readOnly ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<Sparkles size={14} aria-hidden />}
+                      aria-label={`Generate barcode for ${v.name || `variant ${i + 1}`}`}
+                      onClick={() => {
+                        const existing = new Set(variants.map((x) => x.barcode).filter(Boolean));
+                        upd(i, { barcode: generateInternalEan13(existing) });
+                      }}
+                    >
+                      Generate
+                    </Button>
+                  ) : null}
+                </div>
+              </Field>
               <Field label="Unit"><Input value={v.unit} disabled={readOnly} placeholder="pcs, kg, ltr…" onChange={(e) => upd(i, { unit: e.target.value })} /></Field>
               <Field label="Tax code (HSN/SAC)"><Input value={v.taxCode} disabled={readOnly} placeholder="Optional" onChange={(e) => upd(i, { taxCode: e.target.value })} /></Field>
               <Field label={`Price (${currency})`} required error={v.price && parsed[i]!.price === null ? `Use up to ${digits} decimals, e.g. ${formatMoney(123456, currency, locale)}` : undefined}><Input inputMode="decimal" value={v.price} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { price: e.target.value })} /></Field>
@@ -210,7 +229,9 @@ function ImportDialog({ categories, open, onClose }: { categories: Category[]; o
               disabled={imp.preview.validCount === 0 || imp.preview.errorCount > 0 || !!imp.preview.needsStore}
               onClick={() => void handleCommit()}
             >
-              Import {imp.preview.validCount} valid rows
+              {imp.preview.mode === 'barcode_association'
+                ? `Associate ${imp.preview.validCount} barcodes`
+                : `Import ${imp.preview.validCount} valid rows`}
             </Button>
           )}
         </>
@@ -255,6 +276,25 @@ export function Products() {
     },
     onSuccess: async (failed) => { await qc.invalidateQueries({ queryKey: ['products'] }); await qc.invalidateQueries({ queryKey: ['catalog'] }); toast.show(failed.length ? `${failed.length} product(s) could not be updated.` : 'Bulk update complete', failed.length ? 'danger' : 'neutral'); setSelected(new Set()); },
   });
+  const bulkGenBarcodes = useMutation({
+    mutationFn: async () => {
+      const targetVariants = (products.data ?? [])
+        .filter((p) => selected.has(p.id))
+        .flatMap((p) => p.variants)
+        .filter((v) => !v.barcode);
+      if (targetVariants.length === 0) return { assigned: 0, skipped: 0 };
+      const res = await api.associateBarcodes(
+        targetVariants.map((v) => ({ variantId: v.id, autoGenerate: true })),
+        { overwriteExisting: false },
+      );
+      return { assigned: res.assigned.length, skipped: res.skipped.length };
+    },
+    onSuccess: async (res) => {
+      await Promise.all([qc.invalidateQueries({ queryKey: ['products'] }), qc.invalidateQueries({ queryKey: ['catalog'] })]);
+      toast.show(res.assigned ? `Generated ${res.assigned} EAN-13 barcode${res.assigned === 1 ? '' : 's'}` : 'Selected variants already have barcodes');
+    },
+    onError: (e) => toast.show(describeError(e).message, 'danger'),
+  });
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   return (
@@ -278,6 +318,8 @@ export function Products() {
             <Button size="sm" variant="secondary" disabled={!bulkCat} loading={bulk.isPending} onClick={() => bulk.mutate({ categoryId: bulkCat })}>Apply category</Button>
             <Button size="sm" variant="secondary" loading={bulk.isPending} onClick={() => bulk.mutate({ active: true })}>Activate</Button>
             <Button size="sm" variant="secondary" loading={bulk.isPending} onClick={() => bulk.mutate({ active: false })}>Deactivate</Button>
+            <Button size="sm" variant="secondary" icon={<Sparkles size={14} aria-hidden />} loading={bulkGenBarcodes.isPending} onClick={() => bulkGenBarcodes.mutate()}>Generate barcodes</Button>
+            <Button size="sm" variant="secondary" icon={<Printer size={14} aria-hidden />} onClick={() => setLabelsOpen(true)}>Print labels</Button>
             <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
           </div>
         ) : null}
@@ -299,19 +341,12 @@ export function Products() {
       <Dialog open={newCat !== null} onClose={() => setNewCat(null)} title="New category" footer={<><Button variant="secondary" onClick={() => setNewCat(null)}>Cancel</Button><Button disabled={!newCat?.trim()} onClick={async () => { try { await api.createCategory(newCat!.trim()); await qc.invalidateQueries({ queryKey: ['categories'] }); setNewCat(null); } catch (e) { toast.show(describeError(e).message, 'danger'); } }}>Create</Button></>}>
         <Field label="Category name"><Input value={newCat ?? ''} onChange={(e) => setNewCat(e.target.value)} data-autofocus /></Field>
       </Dialog>
-      <Dialog wide open={labelsOpen} onClose={() => setLabelsOpen(false)} title="Barcode & shelf labels"
-        footer={<><Button variant="secondary" onClick={() => setLabelsOpen(false)}>Close</Button><Button icon={<Printer size={16} aria-hidden />} onClick={() => window.print()}>Print labels</Button></>}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10 }}>
-          {(selected.size ? rows.filter((p) => selected.has(p.id)) : rows).flatMap((p) => p.variants.map((v) => (
-            <div key={v.id} className="sf-panel" style={{ padding: 10, border: '1px dashed var(--line)' }}>
-              <div style={{ fontWeight: 700, fontSize: 13 }}>{p.name}{v.name !== 'Default' ? ` — ${v.name}` : ''}</div>
-              <div className="mono" style={{ fontSize: 16, fontWeight: 800, margin: '4px 0' }}>{fmt(v.priceMinor)}</div>
-              <div className="mono" style={{ fontSize: 11 }}>{v.barcode || v.sku}</div>
-              <div className="muted" style={{ fontSize: 11 }}>SKU: {v.sku}</div>
-            </div>
-          )))}
-        </div>
-      </Dialog>
+      <BarcodeLabelStudio
+        products={rows.length ? rows : (products.data ?? [])}
+        selectedProductIds={selected}
+        open={labelsOpen}
+        onClose={() => setLabelsOpen(false)}
+      />
     </div>
   );
 }

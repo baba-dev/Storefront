@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { can, allocateCogsOutflow } from '@storefront/domain';
+import { can, allocateCogsOutflow, generateInternalEan13 } from '@storefront/domain';
 import { productInputSchema } from '@storefront/contracts';
 import { sha256 } from './security';
 import type { AppEnv, ApiContext } from './types';
@@ -483,25 +483,45 @@ catalog.post('/catalog/imports',async c=>{
  ]);
 
  const repeated=new Set<string>();
+ const repeatedBarcodes=new Set<string>();
  const errors:{index:number;code:string;message:string}[]=[];
- const flatCheck:{index:number;sku:string;skuLower:string}[]=[];
+ const flatCheck:{index:number;sku:string;skuLower:string;barcode?:string}[]=[];
  let flatIdx=0;
  for(const prod of productsInput){
   for(const v of prod.variants){
    const skuLower=v.sku.toLowerCase();
+   const cleanBarcode=v.barcode?.trim()||undefined;
    if(repeated.has(skuLower))errors.push({index:flatIdx,code:'DUPLICATE_SKU',message:`Repeated SKU within import batch (${v.sku}).`});
+   if(cleanBarcode&&repeatedBarcodes.has(cleanBarcode)){
+    errors.push({index:flatIdx,code:'DUPLICATE_BARCODE',message:`Repeated barcode within import batch (${cleanBarcode}).`});
+   }
    repeated.add(skuLower);
-   flatCheck.push({index:flatIdx,sku:v.sku,skuLower});
+   if(cleanBarcode)repeatedBarcodes.add(cleanBarcode);
+   flatCheck.push({index:flatIdx,sku:v.sku,skuLower,barcode:cleanBarcode});
    flatIdx+=1;
   }
  }
  const uniqueLowerSkus=[...new Set(flatCheck.map(x=>x.skuLower))];
- const marks=uniqueLowerSkus.map(()=>'?').join(',');
- const existingRows=uniqueLowerSkus.length
-  ?await c.env.DB.prepare(`SELECT id,sku,product_id AS productId FROM variants WHERE organization_id=? AND lower(sku) IN (${marks})`)
-    .bind(p.organizationId,...uniqueLowerSkus).all<{id:string;sku:string;productId:string}>()
-  :{results:[]};
- const existingBySkuLower=new Map(existingRows.results.map(r=>[String(r.sku).toLowerCase(),r]));
+ const existingRowsResults:{id:string;sku:string;productId:string}[]=[];
+ for(let i=0;i<uniqueLowerSkus.length;i+=80){
+  const slice=uniqueLowerSkus.slice(i,i+80);
+  const marks=slice.map(()=>'?').join(',');
+  const chunkRows=await c.env.DB.prepare(`SELECT id,sku,product_id AS productId FROM variants WHERE organization_id=? AND lower(sku) IN (${marks})`)
+   .bind(p.organizationId,...slice).all<{id:string;sku:string;productId:string}>();
+  existingRowsResults.push(...chunkRows.results);
+ }
+ const existingBySkuLower=new Map(existingRowsResults.map(r=>[String(r.sku).toLowerCase(),r]));
+
+ const uniqueBarcodes=[...repeatedBarcodes];
+ const existingBarcodeResults:{id:string;sku:string|null;barcode:string}[]=[];
+ for(let i=0;i<uniqueBarcodes.length;i+=80){
+  const slice=uniqueBarcodes.slice(i,i+80);
+  const marks=slice.map(()=>'?').join(',');
+  const chunkRows=await c.env.DB.prepare(`SELECT id,sku,barcode FROM variants WHERE organization_id=? AND barcode IN (${marks})`)
+   .bind(p.organizationId,...slice).all<{id:string;sku:string|null;barcode:string}>();
+  existingBarcodeResults.push(...chunkRows.results);
+ }
+ const existingByBarcode=new Map(existingBarcodeResults.map(r=>[r.barcode,r]));
 
  const skipped:{index:number;sku:string;reason:string}[]=[];
  let needsStore=false,newProductsCount=0,iCursor=0;
@@ -510,6 +530,11 @@ catalog.post('/catalog/imports',async c=>{
   const variantPlans=prod.variants.map(v=>{
    const idx=iCursor++;
    const match=existingBySkuLower.get(v.sku.toLowerCase());
+   const cleanBarcode=v.barcode?.trim()||undefined;
+   const barcodeOwner=cleanBarcode?existingByBarcode.get(cleanBarcode):undefined;
+   if(barcodeOwner&&barcodeOwner.id!==match?.id){
+    errors.push({index:idx,code:'EXISTING_BARCODE',message:`Barcode "${cleanBarcode}" is already assigned to SKU ${barcodeOwner.sku??barcodeOwner.id}.`});
+   }
    if(match){
     if(body.existingSkuMode==='strict'){
      errors.push({index:idx,code:'EXISTING_SKU',message:`SKU already exists (${v.sku}).`});
@@ -647,6 +672,150 @@ catalog.post('/catalog/imports',async c=>{
   sqlError(err);
  }
  return c.json(response,201);
+});
+
+const barcodeAssignItem=z.object({
+ variantId:id.optional(),
+ sku:z.string().trim().min(1).max(80).optional(),
+ barcode:z.string().trim().max(80).nullish(),
+ autoGenerate:z.boolean().default(false),
+}).refine(x=>Boolean(x.variantId||x.sku),{message:'Specify variantId or sku.'});
+
+catalog.post('/catalog/barcodes',async c=>{
+ const p=requirePermission(c,'catalog:write');
+ const body=parseBody(await jsonBody(c),z.object({
+  dryRun:z.boolean().default(false),
+  overwriteExisting:z.boolean().default(true),
+  items:z.array(barcodeAssignItem).min(1).max(100),
+ }));
+
+ const requestedIds=[...new Set(body.items.map(i=>i.variantId).filter((v):v is string=>Boolean(v)))];
+ const requestedSkus=[...new Set(body.items.map(i=>i.sku?.toLowerCase()).filter((s):s is string=>Boolean(s)))];
+
+ type VariantBarcodeRow={id:string;sku:string|null;barcode:string|null};
+ const byId=new Map<string,VariantBarcodeRow>();
+ const bySkuLower=new Map<string,VariantBarcodeRow>();
+
+ for(let i=0;i<requestedIds.length;i+=80){
+  const slice=requestedIds.slice(i,i+80);
+  const marks=slice.map(()=>'?').join(',');
+  const res=await c.env.DB.prepare(`SELECT id,sku,barcode FROM variants WHERE organization_id=? AND id IN (${marks})`)
+   .bind(p.organizationId,...slice).all<VariantBarcodeRow>();
+  for(const r of res.results){byId.set(r.id,r);if(r.sku)bySkuLower.set(r.sku.toLowerCase(),r);}
+ }
+ for(let i=0;i<requestedSkus.length;i+=80){
+  const slice=requestedSkus.slice(i,i+80);
+  const marks=slice.map(()=>'?').join(',');
+  const res=await c.env.DB.prepare(`SELECT id,sku,barcode FROM variants WHERE organization_id=? AND lower(sku) IN (${marks})`)
+   .bind(p.organizationId,...slice).all<VariantBarcodeRow>();
+  for(const r of res.results){byId.set(r.id,r);if(r.sku)bySkuLower.set(r.sku.toLowerCase(),r);}
+ }
+
+ const explicitBarcodes=[...new Set(body.items.map(i=>i.barcode?.trim()).filter((b):b is string=>Boolean(b)))];
+ const existingByBarcode=new Map<string,{id:string;sku:string|null}>();
+ for(let i=0;i<explicitBarcodes.length;i+=80){
+  const slice=explicitBarcodes.slice(i,i+80);
+  const marks=slice.map(()=>'?').join(',');
+  const res=await c.env.DB.prepare(`SELECT id,sku,barcode FROM variants WHERE organization_id=? AND barcode IN (${marks})`)
+   .bind(p.organizationId,...slice).all<{id:string;sku:string|null;barcode:string}>();
+  for(const r of res.results)existingByBarcode.set(r.barcode,{id:r.id,sku:r.sku});
+ }
+
+ const errors:{index:number;code:string;message:string}[]=[];
+ const skipped:{index:number;sku?:string;reason:string}[]=[];
+ const assigned:{variantId:string;sku:string|null;barcode:string|null}[]=[];
+ const seenVariantIds=new Set<string>();
+ const reservedBarcodes=new Set<string>(explicitBarcodes);
+
+ // Track existing barcodes from matched variants and reserve generated candidates safely against D1.
+ const updates:{variantId:string;sku:string|null;barcode:string|null}[]=[];
+ const generatedCandidates:string[]=[];
+
+ for(let idx=0;idx<body.items.length;idx+=1){
+  const item=body.items[idx]!;
+  const target=(item.variantId?byId.get(item.variantId):undefined)??(item.sku?bySkuLower.get(item.sku.toLowerCase()):undefined);
+  if(!target){
+   errors.push({index:idx,code:'NOT_FOUND',message:`Product variant not found (${item.sku??item.variantId??''}).`});
+   continue;
+  }
+  if(seenVariantIds.has(target.id)){
+   errors.push({index:idx,code:'DUPLICATE_TARGET',message:`Duplicate variant in batch (${target.sku??target.id}).`});
+   continue;
+  }
+  seenVariantIds.add(target.id);
+
+  if(item.autoGenerate){
+   if(!body.overwriteExisting&&target.barcode){
+    skipped.push({index:idx,sku:target.sku??undefined,reason:'BARCODE_EXISTS'});
+    continue;
+   }
+   const candidate=generateInternalEan13(reservedBarcodes);
+   reservedBarcodes.add(candidate);
+   generatedCandidates.push(candidate);
+   updates.push({variantId:target.id,sku:target.sku,barcode:candidate});
+   assigned.push({variantId:target.id,sku:target.sku,barcode:candidate});
+   continue;
+  }
+
+  const clean=item.barcode===null?null:(item.barcode?.trim()||null);
+  if(!body.overwriteExisting&&target.barcode&&clean!==target.barcode){
+   skipped.push({index:idx,sku:target.sku??undefined,reason:'BARCODE_EXISTS'});
+   continue;
+  }
+  if(clean){
+   if(/^[+-]?\d+(?:\.\d+)?[eE][+-]?\d+$/.test(clean)){
+    errors.push({index:idx,code:'INVALID_BARCODE',message:`Barcode "${clean}" appears formatted as scientific notation.`});
+    continue;
+   }
+   const dbOwner=existingByBarcode.get(clean);
+   if(dbOwner&&dbOwner.id!==target.id){
+    errors.push({index:idx,code:'EXISTING_BARCODE',message:`Barcode "${clean}" is already assigned to SKU ${dbOwner.sku??dbOwner.id}.`});
+    continue;
+   }
+   const conflictingInBatch=updates.find(u=>u.barcode===clean&&u.variantId!==target.id);
+   if(conflictingInBatch){
+    errors.push({index:idx,code:'DUPLICATE_BARCODE',message:`Duplicate barcode within batch (${clean}).`});
+    continue;
+   }
+  }
+  updates.push({variantId:target.id,sku:target.sku,barcode:clean});
+  assigned.push({variantId:target.id,sku:target.sku,barcode:clean});
+ }
+
+ // Verify freshly generated 20x candidates do not collide with any pre-existing org barcode in D1.
+ if(generatedCandidates.length>0){
+  const collisions=new Set<string>();
+  for(let i=0;i<generatedCandidates.length;i+=80){
+   const slice=generatedCandidates.slice(i,i+80);
+   const marks=slice.map(()=>'?').join(',');
+   const hit=await c.env.DB.prepare(`SELECT barcode FROM variants WHERE organization_id=? AND barcode IN (${marks})`)
+    .bind(p.organizationId,...slice).all<{barcode:string}>();
+   for(const r of hit.results)collisions.add(r.barcode);
+  }
+  if(collisions.size>0){
+   for(const u of updates){
+    if(u.barcode&&collisions.has(u.barcode)){
+     let next=generateInternalEan13(reservedBarcodes);
+     while(collisions.has(next))next=generateInternalEan13(reservedBarcodes);
+     reservedBarcodes.add(next);
+     u.barcode=next;
+     const a=assigned.find(x=>x.variantId===u.variantId);
+     if(a)a.barcode=next;
+    }
+   }
+  }
+ }
+
+ if(body.dryRun||errors.length>0){
+  return c.json(asData({dryRun:body.dryRun,valid:errors.length===0,assigned,skipped,errors}));
+ }
+
+ const ts=now();
+ const stmts=updates.map(u=>c.env.DB.prepare('UPDATE variants SET barcode=? WHERE id=? AND organization_id=?').bind(u.barcode,u.variantId,p.organizationId));
+ stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,detail_json,created_at) VALUES(?,?,?,?,?,?)')
+  .bind(apiId(),p.organizationId,p.userId,'catalog.barcodes_assigned',JSON.stringify({assigned:updates.length,skipped:skipped.length}),ts));
+ try{await c.env.DB.batch(stmts);}catch(err){sqlError(err);}
+ return c.json(asData({dryRun:false,valid:true,assigned,skipped,errors:[]}));
 });
 
 export default catalog;

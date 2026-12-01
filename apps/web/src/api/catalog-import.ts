@@ -1,5 +1,6 @@
 import type { CatalogImportProductInput } from '@storefront/contracts';
-import type { ExistingSkuMode, ImportPreview, ImportRequest } from './types';
+import { generateInternalEan13, normalizeImportedBarcode } from '@storefront/domain';
+import type { BarcodeAssociationItem, ExistingSkuMode, ImportPreview, ImportRequest, ImportWorkflowMode } from './types';
 
 /** RFC4180-style CSV reader for explicit product import. No browser-side financial authority. */
 export type CatalogRow = {
@@ -41,6 +42,8 @@ export type ParsedImportRowPreview = {
   name: string;
   variantName: string;
   sku: string;
+  barcode?: string;
+  barcodeGenerated?: boolean;
   category?: string;
   priceMinor: number;
   costMinor: number;
@@ -50,10 +53,12 @@ export type ParsedImportRowPreview = {
 };
 
 export type ParsedCatalogResult = {
+  mode?: ImportWorkflowMode;
   format: ImportFormat;
   headers: string[];
   mapping: ColumnMapping;
   products: CatalogImportProductInput[];
+  associationItems?: BarcodeAssociationItem[];
   rowPreviews: ParsedImportRowPreview[];
   errorCount: number;
   warningCount: number;
@@ -104,7 +109,7 @@ const ALIASES: Record<ImportFieldKey, string[]> = {
   group: ['product group', 'group', 'parent', 'parent sku'],
   variant: ['variant', 'variant name', 'option', 'size', 'color'],
   sku: ['sku', 'item code', 'product code', 'code'],
-  barcode: ['barcode', 'ean', 'upc', 'gtin', 'isbn'],
+  barcode: ['barcode', 'ean', 'upc', 'gtin', 'isbn', 'scan code', 'item barcode', 'product barcode', 'meta _barcode', 'gtin, upc, ean, or isbn'],
   category: ['category', 'categories', 'department', 'product category'],
   brand: ['brand', 'brands', 'manufacturer', 'vendor'],
   price: ['price', 'selling price', 'sale price', 'regular price', 'mrp', 'retail price', 'price minor', 'priceminor'],
@@ -221,9 +226,40 @@ function cleanWooCategory(raw: string): string | undefined {
   return first.replace(/\s*>\s*/g, ' > ').slice(0, 100);
 }
 
+function resolveRowBarcode(
+  raw: string,
+  seenBarcodes: Set<string>,
+  opts: { padNumericToEan13?: boolean; autoGenerate?: boolean },
+  warnings: string[],
+): { barcode?: string; generated?: boolean } {
+  const norm = normalizeImportedBarcode(raw, { padNumericToEan13: opts.padNumericToEan13 });
+  if (norm.error) throw new Error(norm.error);
+  if (norm.warning) warnings.push(norm.warning);
+  if (norm.barcode) {
+    if (seenBarcodes.has(norm.barcode)) {
+      throw new Error(`Duplicate barcode "${norm.barcode}" in spreadsheet.`);
+    }
+    seenBarcodes.add(norm.barcode);
+    return { barcode: norm.barcode, generated: false };
+  }
+  if (opts.autoGenerate) {
+    const gen = generateInternalEan13(seenBarcodes);
+    seenBarcodes.add(gen);
+    warnings.push('Generated GS1 EAN-13 barcode.');
+    return { barcode: gen, generated: true };
+  }
+  return {};
+}
+
 export function parseWooCommerceMatrix(
   matrix: string[][],
-  opts: { currency: string; defaultTaxRateBps?: number; taxInclusive?: boolean }
+  opts: {
+    currency: string;
+    defaultTaxRateBps?: number;
+    taxInclusive?: boolean;
+    autoGenerateMissingBarcodes?: boolean;
+    padNumericBarcodesToEan13?: boolean;
+  }
 ): ParsedCatalogResult {
   const [headerRow = [], ...bodyRows] = matrix;
   const headers = headerRow.map((s) => s.trim());
@@ -259,6 +295,8 @@ export function parseWooCommerceMatrix(
   const orderedProducts: (CatalogImportProductInput & { _fallbackPriceMinor?: number; _fallbackTaxCode?: string })[] = [];
   const rowPreviews: ParsedImportRowPreview[] = [];
   const seenSkus = new Set<string>();
+  const seenBarcodes = new Set<string>();
+  const padEan13 = opts.padNumericBarcodesToEan13 ?? true;
   let errorCount = 0;
   let warningCount = 0;
 
@@ -369,7 +407,12 @@ export function parseWooCommerceMatrix(
         throw new Error(`Invalid low stock threshold "${lowRaw}".`);
       }
 
-      const barcode = getCell(r, barcodeIdx).slice(0, 80) || undefined;
+      const barcodeRes = resolveRowBarcode(
+        getCell(r, barcodeIdx),
+        seenBarcodes,
+        { padNumericToEan13: padEan13, autoGenerate: opts.autoGenerateMissingBarcodes },
+        warnings,
+      );
       const taxCode = getCell(r, hsnIdx).slice(0, 32) || undefined;
       if (warnings.length) warningCount += 1;
 
@@ -382,7 +425,7 @@ export function parseWooCommerceMatrix(
         variants: [{
           variantName: 'Default',
           sku: effectiveSku,
-          barcode,
+          barcode: barcodeRes.barcode,
           unit: 'pcs',
           taxCode,
           priceMinor: pRes.minor,
@@ -394,7 +437,19 @@ export function parseWooCommerceMatrix(
           lowStockThreshold,
         }],
       });
-      rowPreviews.push({ rowNumber, name, variantName: 'Default', sku: effectiveSku, category, priceMinor: pRes.minor, costMinor, initialStock, warnings });
+      rowPreviews.push({
+        rowNumber,
+        name,
+        variantName: 'Default',
+        sku: effectiveSku,
+        barcode: barcodeRes.barcode,
+        barcodeGenerated: barcodeRes.generated,
+        category,
+        priceMinor: pRes.minor,
+        costMinor,
+        initialStock,
+        warnings,
+      });
     } catch (e) {
       errorCount += 1;
       rowPreviews.push({ rowNumber, name, variantName: 'Default', sku, priceMinor: 0, costMinor: 0, initialStock: 0, warnings: [], error: e instanceof Error ? e.message : 'Invalid row' });
@@ -443,10 +498,17 @@ export function parseWooCommerceMatrix(
         throw new Error(`Invalid low stock threshold "${lowRaw}".`);
       }
 
+      const barcodeRes = resolveRowBarcode(
+        getCell(r, barcodeIdx),
+        seenBarcodes,
+        { padNumericToEan13: padEan13, autoGenerate: opts.autoGenerateMissingBarcodes },
+        warnings,
+      );
+
       parent.variants.push({
         variantName,
         sku: effectiveSku,
-        barcode: getCell(r, barcodeIdx).slice(0, 80) || undefined,
+        barcode: barcodeRes.barcode,
         unit: 'pcs',
         taxCode: getCell(r, hsnIdx).slice(0, 32) || parent._fallbackTaxCode || undefined,
         priceMinor: pRes.minor,
@@ -458,7 +520,19 @@ export function parseWooCommerceMatrix(
         lowStockThreshold,
       });
       if (warnings.length) warningCount += 1;
-      rowPreviews.push({ rowNumber, name: parent.name, variantName, sku: effectiveSku, category: parent.category, priceMinor: pRes.minor, costMinor, initialStock, warnings });
+      rowPreviews.push({
+        rowNumber,
+        name: parent.name,
+        variantName,
+        sku: effectiveSku,
+        barcode: barcodeRes.barcode,
+        barcodeGenerated: barcodeRes.generated,
+        category: parent.category,
+        priceMinor: pRes.minor,
+        costMinor,
+        initialStock,
+        warnings,
+      });
     } catch (e) {
       errorCount += 1;
       rowPreviews.push({ rowNumber, name: parent?.name ?? getCell(r, nameIdx), variantName, sku, priceMinor: 0, costMinor: 0, initialStock: 0, warnings: [], error: e instanceof Error ? e.message : 'Invalid variation' });
@@ -470,6 +544,7 @@ export function parseWooCommerceMatrix(
     .map(({ _fallbackPriceMinor: _f, _fallbackTaxCode: _t, ...clean }) => clean);
 
   return {
+    mode: 'catalog',
     format: 'woocommerce',
     headers,
     mapping: suggestColumnMapping(headers),
@@ -480,16 +555,131 @@ export function parseWooCommerceMatrix(
   };
 }
 
+/** Parses a lightweight SKU -> Barcode sheet for associating/generating barcodes without price/stock columns. */
+export function parseBarcodeAssociationMatrix(
+  matrix: string[][],
+  opts: {
+    mapping?: ColumnMapping;
+    autoGenerateMissingBarcodes?: boolean;
+    padNumericBarcodesToEan13?: boolean;
+  } = {},
+): ParsedCatalogResult {
+  if (matrix.length < 2) throw new Error('Spreadsheet needs a header row and at least one SKU row.');
+  const [headerRow = [], ...bodyRows] = matrix;
+  const headers = headerRow.map((h) => h.trim());
+  const mapping = opts.mapping ?? suggestColumnMapping(headers);
+  const autoGen = !!opts.autoGenerateMissingBarcodes;
+  const padEan13 = opts.padNumericBarcodesToEan13 ?? true;
+
+  if (mapping.sku < 0 || (!autoGen && mapping.barcode < 0)) {
+    return {
+      mode: 'barcode_association',
+      format: 'custom',
+      headers,
+      mapping,
+      products: [],
+      associationItems: [],
+      rowPreviews: bodyRows.map((_, i) => ({
+        rowNumber: i + 2,
+        name: '',
+        variantName: '',
+        sku: '',
+        priceMinor: 0,
+        costMinor: 0,
+        initialStock: 0,
+        warnings: [],
+        error: autoGen ? 'Map SKU column before previewing.' : 'Map SKU and Barcode columns (or enable auto-generation).',
+      })),
+      errorCount: bodyRows.length,
+      warningCount: 0,
+    };
+  }
+
+  const rowPreviews: ParsedImportRowPreview[] = [];
+  const items: BarcodeAssociationItem[] = [];
+  const seenSkus = new Set<string>();
+  const seenBarcodes = new Set<string>();
+  let errorCount = 0;
+  let warningCount = 0;
+
+  const cell = (r: string[], idx: number) => (idx >= 0 ? (r[idx] ?? '').trim() : '');
+
+  for (let i = 0; i < bodyRows.length; i += 1) {
+    const r = bodyRows[i]!;
+    const rowNumber = i + 2;
+    const sku = cell(r, mapping.sku);
+    const name = cell(r, mapping.name) || sku;
+    const rawBarcode = cell(r, mapping.barcode);
+    try {
+      if (!sku) throw new Error('SKU is required to match existing variant.');
+      const skuKey = sku.toLowerCase();
+      if (seenSkus.has(skuKey)) throw new Error(`Duplicate SKU "${sku}" in spreadsheet.`);
+      seenSkus.add(skuKey);
+
+      const warnings: string[] = [];
+      const bRes = resolveRowBarcode(rawBarcode, seenBarcodes, { padNumericToEan13: padEan13, autoGenerate: autoGen }, warnings);
+      if (!bRes.barcode) throw new Error('Barcode is empty (enable auto-generation to assign EAN-13).');
+      if (warnings.length) warningCount += 1;
+
+      items.push({ sku, barcode: bRes.barcode });
+      rowPreviews.push({
+        rowNumber,
+        name,
+        variantName: 'Default',
+        sku,
+        barcode: bRes.barcode,
+        barcodeGenerated: bRes.generated,
+        priceMinor: 0,
+        costMinor: 0,
+        initialStock: 0,
+        warnings,
+      });
+    } catch (e) {
+      errorCount += 1;
+      rowPreviews.push({
+        rowNumber,
+        name,
+        variantName: 'Default',
+        sku,
+        barcode: rawBarcode || undefined,
+        priceMinor: 0,
+        costMinor: 0,
+        initialStock: 0,
+        warnings: [],
+        error: e instanceof Error ? e.message : 'Invalid barcode row',
+      });
+    }
+  }
+
+  return {
+    mode: 'barcode_association',
+    format: 'custom',
+    headers,
+    mapping,
+    products: [],
+    associationItems: items,
+    rowPreviews,
+    errorCount,
+    warningCount,
+  };
+}
+
 export function parseSpreadsheetMatrix(
   matrix: string[][],
   opts: {
     currency: string;
+    mode?: ImportWorkflowMode;
     defaultTaxRateBps?: number;
     taxInclusive?: boolean;
     mapping?: ColumnMapping;
     forceStandard?: boolean;
+    autoGenerateMissingBarcodes?: boolean;
+    padNumericBarcodesToEan13?: boolean;
   }
 ): ParsedCatalogResult {
+  if (opts.mode === 'barcode_association') {
+    return parseBarcodeAssociationMatrix(matrix, opts);
+  }
   if (matrix.length < 2) throw new Error('Spreadsheet needs a header row and at least one product row.');
   const [headerRow = [], ...bodyRows] = matrix;
   const headers = headerRow.map((h) => h.trim());
@@ -501,6 +691,7 @@ export function parseSpreadsheetMatrix(
   const mapping = opts.mapping ?? suggestColumnMapping(headers);
   if (mapping.name < 0 || mapping.sku < 0 || mapping.price < 0) {
     return {
+      mode: 'catalog',
       format,
       headers,
       mapping,
@@ -524,10 +715,12 @@ export function parseSpreadsheetMatrix(
   const { precision, factor } = currencyScale(opts.currency);
   const defaultTaxBps = opts.defaultTaxRateBps ?? 0;
   const defaultTaxInclusive = !!opts.taxInclusive;
+  const padEan13 = opts.padNumericBarcodesToEan13 ?? true;
 
   const grouped = new Map<string, CatalogImportProductInput>();
   const rowPreviews: ParsedImportRowPreview[] = [];
   const seenSkus = new Set<string>();
+  const seenBarcodes = new Set<string>();
   let errorCount = 0;
   let warningCount = 0;
 
@@ -572,10 +765,15 @@ export function parseSpreadsheetMatrix(
       const description = cell(r, 'description').slice(0, 1000) || undefined;
       const unit = cell(r, 'unit').slice(0, 24) || 'pcs';
       const taxCode = cell(r, 'taxCode').slice(0, 32) || undefined;
-      const barcode = cell(r, 'barcode').slice(0, 80) || undefined;
 
       const warnings: string[] = [];
       if (costMinor > 0 && priceMinor < costMinor) warnings.push('Selling price is below cost.');
+      const bRes = resolveRowBarcode(
+        cell(r, 'barcode'),
+        seenBarcodes,
+        { padNumericToEan13: padEan13, autoGenerate: opts.autoGenerateMissingBarcodes },
+        warnings,
+      );
       if (warnings.length) warningCount += 1;
 
       const groupVal = cell(r, 'group');
@@ -588,7 +786,7 @@ export function parseSpreadsheetMatrix(
       product.variants.push({
         variantName,
         sku,
-        barcode,
+        barcode: bRes.barcode,
         unit,
         taxCode,
         priceMinor,
@@ -600,7 +798,19 @@ export function parseSpreadsheetMatrix(
         lowStockThreshold,
       });
 
-      rowPreviews.push({ rowNumber, name, variantName, sku, category, priceMinor, costMinor, initialStock, warnings });
+      rowPreviews.push({
+        rowNumber,
+        name,
+        variantName,
+        sku,
+        barcode: bRes.barcode,
+        barcodeGenerated: bRes.generated,
+        category,
+        priceMinor,
+        costMinor,
+        initialStock,
+        warnings,
+      });
     } catch (e) {
       errorCount += 1;
       rowPreviews.push({
@@ -665,12 +875,27 @@ export function parseImportRequest(
   const matrix = input.matrix ?? parseCsvCells(input.csvText ?? '');
   return parseSpreadsheetMatrix(matrix, {
     ...opts,
+    mode: input.mode,
     mapping: input.mapping,
     forceStandard: input.forceStandard,
+    autoGenerateMissingBarcodes: input.autoGenerateMissingBarcodes,
+    padNumericBarcodesToEan13: input.padNumericBarcodesToEan13,
   });
 }
 
-/** Combines client parse warnings/errors with server dry-run SKU skips/conflicts. */
+/** Splits barcode association items to <=100 item batches matching Worker endpoint limits. */
+export function chunkBarcodeItems(
+  items: BarcodeAssociationItem[],
+  maxItems = 100,
+): BarcodeAssociationItem[][] {
+  const chunks: BarcodeAssociationItem[][] = [];
+  for (let i = 0; i < items.length; i += maxItems) {
+    chunks.push(items.slice(i, i + maxItems));
+  }
+  return chunks;
+}
+
+/** Combines client parse warnings/errors with server dry-run SKU/barcode skips and conflicts. */
 export function mergeImportPreview(
   importId: string,
   parsed: ParsedCatalogResult,
@@ -688,61 +913,32 @@ export function mergeImportPreview(
     const skuKey = r.sku.toLowerCase();
     const serverError = skuKey ? errorsBySku.get(skuKey) : undefined;
     const skipReason = skuKey ? skippedBySku.get(skuKey) : undefined;
-    const hasError = Boolean(r.error || serverError);
-    if (hasError) {
+    const base = {
+      row: r.rowNumber,
+      name: r.name,
+      variantName: r.variantName,
+      sku: r.sku,
+      barcode: r.barcode,
+      barcodeGenerated: r.barcodeGenerated,
+      category: r.category,
+      priceMinor: r.priceMinor,
+      costMinor: r.costMinor,
+      initialStock: r.initialStock,
+    };
+    if (r.error || serverError) {
       return {
-        row: r.rowNumber,
-        name: r.name,
-        variantName: r.variantName,
-        sku: r.sku,
-        category: r.category,
-        priceMinor: r.priceMinor,
-        costMinor: r.costMinor,
-        initialStock: r.initialStock,
+        ...base,
         status: 'error',
         messages: [...(r.error ? [r.error] : []), ...(serverError ? [serverError] : []), ...r.warnings],
       };
     }
     if (skipReason) {
-      return {
-        row: r.rowNumber,
-        name: r.name,
-        variantName: r.variantName,
-        sku: r.sku,
-        category: r.category,
-        priceMinor: r.priceMinor,
-        costMinor: r.costMinor,
-        initialStock: r.initialStock,
-        status: 'skipped',
-        messages: [skipReason, ...r.warnings],
-      };
+      return { ...base, status: 'skipped', messages: [skipReason, ...r.warnings] };
     }
     if (r.warnings.length > 0) {
-      return {
-        row: r.rowNumber,
-        name: r.name,
-        variantName: r.variantName,
-        sku: r.sku,
-        category: r.category,
-        priceMinor: r.priceMinor,
-        costMinor: r.costMinor,
-        initialStock: r.initialStock,
-        status: 'warning',
-        messages: r.warnings,
-      };
+      return { ...base, status: 'warning', messages: r.warnings };
     }
-    return {
-      row: r.rowNumber,
-      name: r.name,
-      variantName: r.variantName,
-      sku: r.sku,
-      category: r.category,
-      priceMinor: r.priceMinor,
-      costMinor: r.costMinor,
-      initialStock: r.initialStock,
-      status: 'valid',
-      messages: [],
-    };
+    return { ...base, status: 'valid', messages: [] };
   });
 
   const errorCount = rows.filter((r) => r.status === 'error').length;
@@ -752,6 +948,7 @@ export function mergeImportPreview(
 
   return {
     importId,
+    mode: parsed.mode,
     format: parsed.format,
     headers: parsed.headers,
     mapping: parsed.mapping,
