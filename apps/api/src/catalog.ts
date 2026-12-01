@@ -819,7 +819,7 @@ catalog.post('/catalog/imports',async c=>{
          BigInt(balance?.totalCostMinor??0)+cost>BigInt(Number.MAX_SAFE_INTEGER))
        fail('MONEY_OVERFLOW','Imported stock asset exceeds safe integer range.',422);
       costDeltaMinor=Number(cost);
-     }else{
+     }else if(delta<0){
       const out=allocateCogsOutflow(before,Number(balance?.totalCostMinor??0),-delta,
        Number(balance?.avgCostMinor??match.costMinor));
       unitCostMinor=out.unitCostMinor;
