@@ -20,6 +20,11 @@ describe('COGS Moving Weighted Average Cost (WAC) invariants', () => {
   it('uses fallback catalog cost when stock balance cost is zero', () => {
     expect(allocateCogsOutflow(0, 0, 2, 1500)).toEqual({ unitCostMinor: 1500, totalCostMinor: 3000 });
     expect(allocateCogsOutflow(5, 0, 2, 0)).toEqual({ unitCostMinor: 0, totalCostMinor: 0 });
+    // Prevent phantom expense: current catalog cost cannot retrospectively
+    // create COGS for a zero-valued inventory asset.
+    expect(allocateCogsOutflow(5, 0, 2, 1500)).toEqual({ unitCostMinor: 0, totalCostMinor: 0 });
+    expect(() => allocateCogsOutflow(0, 5, 1, 1500)).toThrow(/nonempty cost pool/);
+    expect(() => allocateCogsOutflow(2, -1, 1, 10)).toThrow(/safe integer/);
   });
 
   it('distributes landed costs across PO lines with exact remainder conservation', () => {

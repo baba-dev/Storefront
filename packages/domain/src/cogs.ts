@@ -29,12 +29,19 @@ export function allocateCogsOutflow(
     throw new RangeError('outflowQty must be a positive safe integer');
   }
   assertNonNegInt(fallbackUnitCostMinor, 'fallbackUnitCostMinor');
-  if (onHandQty <= 0 || totalCostMinor <= 0) {
+  assertNonNegInt(onHandQty, 'onHandQty');
+  assertNonNegInt(totalCostMinor, 'totalCostMinor');
+  // A catalog's latest purchase cost is NOT an asset that can be expensed
+  // retroactively. If the authoritative on-hand WAC pool is zero valued,
+  // COGS remains zero until an authorized valuation or stock receipt posts.
+  if (onHandQty > 0 && totalCostMinor === 0)
+    return { unitCostMinor: 0, totalCostMinor: 0 };
+  if (onHandQty === 0) {
+    if (totalCostMinor > 0) throw new RangeError('nonempty cost pool with zero inventory');
     const total = BigInt(fallbackUnitCostMinor) * BigInt(outflowQty);
     if (total > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError('money overflow');
     return { unitCostMinor: fallbackUnitCostMinor, totalCostMinor: Number(total) };
   }
-  assertNonNegInt(totalCostMinor, 'totalCostMinor');
   if (outflowQty >= onHandQty) {
     const unit = roundDivBigInt(BigInt(totalCostMinor), BigInt(outflowQty));
     return { unitCostMinor: unit, totalCostMinor };

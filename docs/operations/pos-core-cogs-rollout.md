@@ -14,6 +14,7 @@
 
 - All sale amounts, payment splits, discounts, tax and cost snapshots must be computed on the server using integer minor units. Card and UPI remain **cashier attested only**, not provider-verified.
 - A transaction that changes moving-average cost between read and write must fail atomically with `WAC_COST_STALE` (HTTP 409). No partial order, refund, stock adjustment or checkout-key receipt may commit. The cashier should refresh the stock/cost view and retry the **original idempotency reference** after verifying no previous sale was accepted. Never automatically create a second sale/reference for an uncertain outcome.
+- Existing stock with an authoritative zero-valued cost pool **must not** inherit an unrelated new variant catalog cost and manufacture COGS. Require an authorized stock revaluation or receipted inventory purchase before such cost is recognized.
 - The final cent of a cost pool must be conserved: for example, two units costing 50 and 51 minor units must recognize aggregate 101 minor units of COGS when both are sold. Additional regression tests cover concurrent sales and revaluation.
 - Revaluation requires inventory and pricing permissions, an explicit reason and an immutable audit entry. Cashiers must not see cost, valuation or margin through list/detail/report routes.
 - Landed shipping/other costs must reconcile across partial purchase receipts; verify by-value and by-quantity allocations, duplicate receipt keys, transfers with mixed variants, returns with and without physical restock, and WooCommerce stock-effect retries.
