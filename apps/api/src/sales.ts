@@ -642,11 +642,6 @@ sales.post('/orders/:id/returns', async c => {
     items: z.array(z.object({ orderItemId: id, quantity: z.number().int().positive(), restock: z.boolean().default(false) })).min(1).max(100),
   });
   const body = parseBody(await jsonBody(c), schema);
-  let override: { id: string; managerId: string } | null = null;
-  if (actor.role === 'cashier' && body.overrideToken) {
-    override = await verifyOverrideToken(c, body.overrideToken, 'refund', body.registerSessionId);
-  }
-  const p = override ? actor : requirePermission(c,'sales:refund');
   if (c.req.header('Idempotency-Key') !== body.idempotencyKey)
     fail('IDEMPOTENCY_REQUIRED', 'Refund requires matching Idempotency-Key header and body.', 422);
   if (body.method === 'cash' && !body.registerSessionId)
@@ -657,13 +652,29 @@ sales.post('/orders/:id/returns', async c => {
     fail('DUPLICATE_RETURN_LINE', 'A return item cannot be repeated.', 422);
   const hash = await sha256(JSON.stringify({ orderId, ...body }));
   const loadPrior = () => c.env.DB.prepare(
-    'SELECT request_hash AS hash,response_json AS response FROM refund_request_keys WHERE organization_id=? AND key=?'
-  ).bind(p.organizationId, body.idempotencyKey).first<{ hash: string; response: string }>();
+    `SELECT k.request_hash AS hash,k.response_json AS response,r.actor_id AS actorId
+     FROM refund_request_keys k JOIN refunds r ON r.id=k.refund_id AND r.organization_id=k.organization_id
+     WHERE k.organization_id=? AND k.key=?`
+  ).bind(actor.organizationId, body.idempotencyKey).first<{ hash: string; response: string; actorId: string }>();
+  // An uncertain refund response must replay the accepted, immutable response
+  // before rejecting the consumed single-use manager token. Cashier replays are
+  // restricted to the original actor; this NEVER authorizes a new refund.
   const previous = await loadPrior();
   if (previous) {
     if (previous.hash !== hash) fail('DUPLICATE_IDEMPOTENCY_CONFLICT', 'Refund reference was used for a different request.', 409);
+    if (actor.role === 'cashier') {
+      if (previous.actorId !== actor.userId)
+        fail('FORBIDDEN', 'Only the original cashier may recover this refund reference.', 403);
+    } else {
+      requirePermission(c,'sales:refund');
+    }
     return c.json(JSON.parse(previous.response));
   }
+  let override: { id: string; managerId: string } | null = null;
+  if (actor.role === 'cashier' && body.overrideToken) {
+    override = await verifyOverrideToken(c, body.overrideToken, 'refund', body.registerSessionId);
+  }
+  const p = override ? actor : requirePermission(c,'sales:refund');
   const order = await loadOrder(c, orderId);
   if (!['completed', 'partially_returned'].includes(order.status))
     fail('ORDER_NOT_REFUNDABLE', 'Order is not eligible for another refund.', 409);

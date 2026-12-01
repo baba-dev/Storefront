@@ -221,3 +221,46 @@ test('manager-approved cashier discount remains idempotent after approval token 
   expect(changed.status()).toBe(409);
  }finally{await cashier.client.dispose();}
 });
+
+test('cashier refund manager authorization is single-use but HTTP replay remains safe',async({request})=>{
+ const owner=await registerMerchant(request,'Refund Retry Integrity');
+ const product=await post<{data:{variantId:string}}>(request,'/products',{
+  name:'Refund after network loss',sku:'RR-'+crypto.randomUUID().slice(0,8),
+  priceMinor:2500,currency:'INR',taxRateBps:0
+ },owner,201);
+ await post(request,'/inventory/adjustments',{
+  storeId:owner.storeId,variantId:product.data.variantId,delta:1,reason:'Refund test stock'
+ },owner,201);
+ const shift=await post<{data:{id:string}}>(request,'/register-sessions/open',{
+  registerId:owner.registerId,openingCashMinor:0
+ },owner,201);
+ const saleKey=crypto.randomUUID();
+ const sale=await post<{data:{id:string}}>(request,'/checkout',{
+  idempotencyKey:saleKey,registerSessionId:shift.data.id,
+  lines:[{variantId:product.data.variantId,quantity:1}],
+  tender:{method:'cash',amountMinor:2500}
+ },owner,201,saleKey);
+ const detail=await get<{data:{items:Array<{id:string}>}}>(request,'/orders/'+sale.data.id);
+ const cashier=await staff(request,owner,'cashier');
+ try{
+  const auth=await post<{data:{overrideToken:string}}>(request,'/auth/manager-override',{
+   action:'refund',registerSessionId:shift.data.id,
+   email:owner.email,password:'worker-local-testing-123456'
+  },owner,201);
+  const key=crypto.randomUUID();
+  const body={idempotencyKey:key,registerSessionId:shift.data.id,method:'cash',
+   overrideToken:auth.data.overrideToken,reason:'Refund for duplicate charge',
+   items:[{orderItemId:detail.data.items[0]!.id,quantity:1,restock:true}]};
+  const send=(payload:typeof body)=>cashier.client.post('/api/v1/orders/'+sale.data.id+'/returns',{
+   data:payload,headers:{'x-csrf-token':cashier.csrfToken,'idempotency-key':key}
+  });
+  const first=await send(body);
+  expect(first.status(),await first.text()).toBe(201);
+  const id=(await first.json()).data.id as string;
+  const retry=await send(body);
+  expect(retry.status(),await retry.text()).toBe(200);
+  expect((await retry.json()).data.id).toBe(id);
+  const changed=await send({...body,reason:'Another refund claim'});
+  expect(changed.status()).toBe(409);
+ }finally{await cashier.client.dispose();}
+});
