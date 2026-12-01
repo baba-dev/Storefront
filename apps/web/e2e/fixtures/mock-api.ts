@@ -25,6 +25,7 @@ export function createMockApi(opts: MockOptions = {}) {
     orders: [] as Record<string, unknown>[],
     idem: new Map<string, { hash: string; orderId: string }>(),
     stock: new Map<string, number>(),
+    importJobs: new Map<string,{id:string;manifest:string;hashes:string[];receipts:Map<number,unknown>;createdAt:number;}>(),
     requests: [] as { method: string; path: string; headers: Record<string, string>; body: unknown }[],
     media: new Map<string, { contentType: string; bytes: number }>(), mediaUploads: [] as { contentType: string; size: number }[],
     suppliers: [] as Record<string, any>[], pos: [] as Record<string, any>[], receipts: new Map<string, string>(), dropNextReceiveResponse: false,
@@ -95,18 +96,56 @@ export function createMockApi(opts: MockOptions = {}) {
       const cursor = url.searchParams.get('cursor'); const half = Math.ceil(all.length / 2);
       return json(route, 200, cursor ? { data: all.slice(half), page: { cursor: null } } : { data: all.slice(0, half), page: { cursor: all.length > 1 ? 'vpage2' : null } });
     }
+    if(path==='/catalog/import-jobs'&&method==='GET'){
+      return json(route,200,{data:[...s.importJobs.values()].map(job=>({
+       id:job.id,totalBatches:job.hashes.length,appliedBatches:job.receipts.size,
+       createdAt:job.createdAt,completedAt:job.receipts.size===job.hashes.length?job.createdAt:null
+      }))});
+    }
+    if(path==='/catalog/import-jobs'&&method==='POST'){
+      const manifest=JSON.stringify({storeId:body?.storeId??null,existingSkuMode:body?.existingSkuMode,
+       stockMode:body?.stockMode,hashes:body?.batchHashes});
+      let job=[...s.importJobs.values()].find(item=>item.manifest===manifest);
+      if(!job){
+        job={id:u(9000+s.importJobs.size),manifest,
+         hashes:body?.batchHashes??[],receipts:new Map(),createdAt:Math.floor(Date.now()/1000)};
+        s.importJobs.set(job.id,job);
+      }
+      const completedBatches=[...job.receipts.keys()];
+      return json(route,completedBatches.length?200:201,{data:{
+       id:job.id,totalBatches:job.hashes.length,appliedBatches:completedBatches.length,
+       completedBatches
+      }});
+    }
+    const importDetail=path.match(/^\/catalog\/import-jobs\/([^/]+)$/);
+    if(importDetail&&method==='GET'){
+      const job=s.importJobs.get(importDetail[1]!);
+      if(!job)return err(route,404,'NOT_FOUND','Import job not found');
+      return json(route,200,{data:{
+       id:job.id,totalBatches:job.hashes.length,appliedBatches:job.receipts.size,
+       receipts:[...job.receipts].map(([batchIndex,response])=>({batchIndex,response}))
+      }});
+    }
     if (path === '/catalog/imports' && method === 'POST') { // real contract: client parses Excel/CSV, server validates batches
       const products: Array<{ name: string; variants: Array<{ sku: string; barcode?: string; priceMinor: number }> }> = Array.isArray(body?.products)
         ? body.products
         : (body?.rows ?? []).map((r: { name: string; sku: string; barcode?: string; priceMinor: number }) => ({ name: r.name, variants: [{ sku: r.sku, barcode: r.barcode, priceMinor: r.priceMinor }] }));
       const totalVariants = products.reduce((sum, p) => sum + p.variants.length, 0);
-      if (body?.dryRun) return json(route, 200, { data: { dryRun: true, valid: true, count: totalVariants, skipped: [], categoriesCreated: [], errors: [] } });
+      if (body?.dryRun) return json(route, 200, { data: { dryRun: true, valid: true, count: totalVariants, skipped: [], stockChanges:[], categoriesCreated: [], errors: [] } });
+      const job=s.importJobs.get(body?.jobId??'');
+      if(body?.jobId&&(!job||!Number.isInteger(body?.batchIndex)||!job.hashes[body.batchIndex]))
+        return err(route,409,'IMPORT_PLAN_CONFLICT','Missing immutable import manifest');
+      if(job?.receipts.has(body.batchIndex))
+        return json(route,200,job.receipts.get(body.batchIndex));
       const created = products.map((p) => {
         const v0 = p.variants[0]!;
         addProduct(p.name, v0.sku, v0.barcode ?? '', v0.priceMinor);
         return { productId: s.products[s.products.length - 1]!.id };
       });
-      return json(route, 200, { data: { dryRun: false, valid: true, created, updated: [], skipped: [], categoriesCreated: [], errors: [] } });
+      const receipt={data:{dryRun:false,valid:true,created,updated:[],skipped:[],
+       categoriesCreated:[],errors:[]}};
+      if(job)job.receipts.set(body.batchIndex,receipt);
+      return json(route, 201, receipt);
     }
     if (path === '/media' && method === 'POST') {
       if (opts.noStorage) return err(route, 503, 'STORAGE_UNAVAILABLE', 'Media storage has not been configured.');
