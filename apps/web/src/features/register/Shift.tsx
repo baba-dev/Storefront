@@ -15,6 +15,7 @@ import { tenderLabel } from '../../lib/receipt-text';
 import { formatDateTime } from '../../lib/format';
 import { usePrefs } from '../../state/prefs';
 import { kickCashDrawerHardware } from '../../lib/printer';
+import { ManagerOverrideDialog } from './ManagerOverrideDialog';
 
 export function OpenShift({ registers, registerId, onPick }: { registers: Register[]; registerId: string | null; onPick: (id: string) => void }) {
   const { api, can, accountId, organizationId } = useSession();
@@ -286,19 +287,27 @@ export function CashMovementDialog({ open, sessionId, onClose }: { open: boolean
 }
 
 export function NoSaleDrawerDialog({ open, sessionId, onClose }: { open: boolean; sessionId: string; onClose: () => void }) {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const { printerTransport } = usePrefs();
   const toast = useToast();
   const [reason, setReason] = useState('Change / till check');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FriendlyError | null>(null);
+  const [approvalOpen, setApprovalOpen] = useState(false);
+  const [overrideToken, setOverrideToken] = useState<string | null>(null);
+  const needsApproval = me?.role === 'cashier';
+  useEffect(() => {
+    if (!open) { setOverrideToken(null); setApprovalOpen(false); }
+  }, [open, sessionId]);
 
   const submit = async () => {
     if (reason.trim().length < 3) return;
+    if (needsApproval && !overrideToken) { setApprovalOpen(true); return; }
     setBusy(true);
     setError(null);
     try {
-      await api.openCashDrawer(sessionId, { reason: reason.trim() });
+      await api.openCashDrawer(sessionId, { reason: reason.trim(), ...(overrideToken ? { overrideToken } : {}) });
+      setOverrideToken(null);
       if (printerTransport !== 'browser') {
         await kickCashDrawerHardware(printerTransport).catch((err) => {
           toast.show(err instanceof Error ? err.message : 'Hardware drawer pulse failed', 'danger');
@@ -324,7 +333,7 @@ export function NoSaleDrawerDialog({ open, sessionId, onClose }: { open: boolean
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button icon={<Banknote size={16} aria-hidden />} loading={busy} disabled={reason.trim().length < 3} onClick={() => void submit()}>
-            Open drawer
+            {needsApproval && !overrideToken ? 'Manager approval required' : 'Open drawer'}
           </Button>
         </>
       }
@@ -334,7 +343,18 @@ export function NoSaleDrawerDialog({ open, sessionId, onClose }: { open: boolean
         <Field label="Reason" required hint="Minimum 3 characters">
           <Input value={reason} maxLength={180} onChange={(e) => setReason(e.target.value)} data-autofocus />
         </Field>
+        {needsApproval ? <Banner tone="warn" title="Manager approval required">
+          Cashiers must receive a single-use manager authorization before the drawer can open without a sale.
+        </Banner> : null}
       </div>
+      <ManagerOverrideDialog
+        open={approvalOpen}
+        action="drawer_open"
+        registerSessionId={sessionId}
+        description="Authorize this audited No Sale cash drawer opening."
+        onCancel={() => setApprovalOpen(false)}
+        onApproved={(token) => { setOverrideToken(token); setApprovalOpen(false); }}
+      />
     </Dialog>
   );
 }

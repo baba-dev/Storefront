@@ -144,6 +144,8 @@ sales.post('/register-sessions/:id/drawer-open', async c => {
     overrideToken: z.string().min(16).max(256).optional(),
   }));
   const session = await activeSession(c, sessionId);
+  if (p.role === 'cashier' && !body.overrideToken)
+    fail('FORBIDDEN', 'Cashier No Sale drawer openings require manager approval.', 403);
   const override = body.overrideToken ? await verifyOverrideToken(c, body.overrideToken, 'drawer_open', session.id) : null;
   const ts = now();
   const stmts: D1PreparedStatement[] = [

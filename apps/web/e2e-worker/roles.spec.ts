@@ -154,3 +154,32 @@ test('foreign tenant IDs cannot be read or mutated across business resources',as
   expect((await get<{data:{organizationId:string}}>(outsider,'/auth/me')).data.organizationId).toBe(other.organizationId);
  }finally{await outsider.dispose();}
 });
+
+test('cashier No Sale drawer requires single-use manager approval scoped to the correct shift',async({request})=>{
+ const owner=await registerMerchant(request,'No Sale Security');
+ const shift=await post<{data:{id:string}}>(request,'/register-sessions/open',{
+  registerId:owner.registerId,openingCashMinor:1000
+ },owner,201);
+ const cashier=await staff(request,owner,'cashier');
+ try{
+  const denied=await cashier.client.post('/api/v1/register-sessions/'+shift.data.id+'/drawer-open',{
+   data:{reason:'Till check, no sale'},headers:{'x-csrf-token':cashier.csrfToken}
+  });
+  expect(denied.status()).toBe(403);
+  const approved=await post<{data:{overrideToken:string}}>(request,'/auth/manager-override',{
+   action:'drawer_open',registerSessionId:shift.data.id,
+   email:owner.email,password:'worker-local-testing-123456'
+  },owner,201);
+  const postDrawer=(sessionId:string)=>cashier.client.post('/api/v1/register-sessions/'+sessionId+'/drawer-open',{
+   data:{reason:'Till check, no sale',overrideToken:approved.data.overrideToken},
+   headers:{'x-csrf-token':cashier.csrfToken}
+  });
+  const wrong=await postDrawer(crypto.randomUUID());
+  expect(wrong.status()).toBe(409); // no open foreign shift
+  const first=await postDrawer(shift.data.id);
+  expect(first.status(),await first.text()).toBe(201);
+  const used=await postDrawer(shift.data.id);
+  expect(used.status()).toBe(409);
+  expect((await used.json()).error.code).toBe('OVERRIDE_ALREADY_USED');
+ }finally{await cashier.client.dispose();}
+});
