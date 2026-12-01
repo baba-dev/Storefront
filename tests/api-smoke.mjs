@@ -423,7 +423,7 @@ assert.equal(ignoreApplied.data.data.skipped.length,1);
 // existingSkuMode: 'update' updates price/details, increments stock cleanly via Moving WAC, and enforces idempotencyKey
 const updKey=crypto.randomUUID();
 const updatePayload={
-  dryRun:false,storeId:owner.storeId,existingSkuMode:'update',idempotencyKey:updKey,
+  dryRun:false,storeId:owner.storeId,existingSkuMode:'update',stockMode:'add',idempotencyKey:updKey,
   products:[{
     name:'House Espresso Updated '+trace,brand:'Roasters Reserve',
     variants:[{
