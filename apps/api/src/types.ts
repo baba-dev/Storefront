@@ -45,6 +45,8 @@ export function sqlError(error:unknown):never {
  const raw=String(error instanceof Error?error.message:error);
  if(raw.includes('PLAN_LIMIT')) return fail('PLAN_LIMIT','Your plan limit has been reached.',403);
  if(raw.includes('INSUFFICIENT_STOCK')) return fail('STOCK_CONFLICT','Insufficient stock to complete this operation.',409);
+ if(raw.includes('STOCK_TRACKING_IN_USE'))return fail('STOCK_TRACKING_IN_USE','Cannot disable stock tracking while this item has inventory in any store. Reconcile all outstanding units first.',409);
+ if(raw.includes('UNTRACKED_STOCK_MOVEMENT'))return fail('UNTRACKED_STOCK_MOVEMENT','This item does not track inventory. Enable stock tracking before receiving, transferring or restocking it.',409);
  if(raw.includes('IMPORT_STOCK_STALE'))return fail('IMPORT_STOCK_STALE','Inventory changed after preview. No import stock update was committed; refresh and review the live stock before retrying.',409);
  if(raw.includes('WAC_COST_STALE'))return fail('WAC_COST_STALE','Inventory valuation changed during this operation. No stock or sale was committed. Review and safely retry using the same original reference.',409);
  if(raw.includes('INVALID_STOCK_TENANT')) return fail('INVALID_STOCK_SCOPE','Stock reference does not belong to this store.',409);
