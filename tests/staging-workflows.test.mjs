@@ -2,6 +2,31 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read=p=>readFileSync('.github/workflows/'+p,'utf8');
+
+test('L1 workflow audits staging D1 read-only and produces only safe evidence',()=>{
+ const l1=read('staging-l1-preflight.yml');
+ assert.match(l1,/workflow_dispatch:/);
+ assert.match(l1,/refs\/heads\/main/);
+ assert.match(l1,/expected_main_sha/);
+ assert.match(l1,/staging-l1\.mjs baseline/);
+ assert.match(l1,/staging-l1\.mjs evaluate/);
+ assert.match(l1,/staging-l1-read-only-evidence/);
+ assert.match(l1,/group: staging-d1-and-deploy/);
+ for(const forbidden of ['wrangler d1 migrations apply','d1 export','r2 object put',
+  'r2 object get','time-travel restore']){
+  assert.ok(!l1.includes(forbidden),'L1 must not run '+forbidden);
+ }
+ const gate=read('staging-d1-migrate.yml');
+ assert.match(gate,/L1 read-only audit must be clean/);
+ assert.ok(gate.indexOf('staging-l1.mjs evaluate') <
+  gate.indexOf('d1 export'),'L1 must run before any database export');
+ assert.ok(gate.indexOf('staging-l1.mjs evaluate') <
+  gate.indexOf('wrangler d1 migrations apply'),'L1 must run before schema writes');
+ const ci=read('ci.yml');
+ assert.match(ci,/staging-l1-preflight\.yml/);
+ assert.match(ci,/staging-l1\.test\.mjs/);
+});
+
 test('ordinary staging code deploy cannot run remote migrations or alternate branches',()=>{
  const d=read('deploy-staging.yml');
  assert.match(d,/branches:\s*\[main\]/);
@@ -59,4 +84,5 @@ test('manual migration captures D1 Time Travel recovery bookmark before mutation
  const apply=file.indexOf('wrangler d1 migrations apply');
  assert.ok(info>=0&&apply>info);
  assert.match(file,/Pre-change D1 Time Travel bookmark/);
+ assert.match(file,/time-travel info storefront-staging \\\n\s*--config wrangler\.staging\.jsonc/);
 });
