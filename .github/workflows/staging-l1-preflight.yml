@@ -1,0 +1,81 @@
+name: Staging L1 preflight (read-only; no database mutations)
+on:
+  workflow_dispatch:
+    inputs:
+      expected_main_sha:
+        description: Full 40-character main SHA to audit (no stale workflow dispatches)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: staging-d1-and-deploy
+  cancel-in-progress: false
+jobs:
+  l1-read-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      EXPECTED_MAIN: ${{ inputs.expected_main_sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin exact current main; refuse stale audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_SHA" = "$EXPECTED_MAIN"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$EXPECTED_MAIN"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.29.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pnpm install --no-frozen-lockfile
+      - name: Validate L1 checks locally before reading staging
+        run: node --test tests/staging-l1.test.mjs tests/d1-ops.test.mjs
+      - name: Read remote migration inventory (read-only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command 'SELECT name FROM d1_migrations ORDER BY id' > "$RUNNER_TEMP/l1-history.json"
+          node tests/staging-l1.mjs baseline "$RUNNER_TEMP/l1-history.json"
+      - name: Check migration collision and money-integrity invariants (read-only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          install -d -m 700 "$RUNNER_TEMP/l1-checks"
+          while IFS= read -r id; do
+            [[ "$id" =~ ^[a-z][a-z0-9_]*$ ]]
+            query="$(node tests/staging-l1.mjs sql "$id")"
+            pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+              --remote --config wrangler.staging.jsonc --json \
+              --command "$query" > "$RUNNER_TEMP/l1-checks/$id.json"
+          done < <(node tests/staging-l1.mjs ids)
+      - name: Produce sanitized go/no-go evidence, never expose merchant rows
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          node tests/staging-l1.mjs evaluate \
+            "$RUNNER_TEMP/l1-history.json" "$RUNNER_TEMP/l1-checks" \
+            "$GITHUB_SHA" "$RUNNER_TEMP/l1-safe-report.json"
+      - name: Attach sanitized L1 evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-l1-read-only-evidence
+          path: ${{ runner.temp }}/l1-safe-report.json
+          retention-days: 14
+          if-no-files-found: ignore
