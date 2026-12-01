@@ -68,3 +68,34 @@ ALTER TABLE order_items ADD COLUMN cogs_total_minor INTEGER NOT NULL DEFAULT 0 C
 
 ALTER TABLE refunds ADD COLUMN cogs_reversed_minor INTEGER NOT NULL DEFAULT 0 CHECK(cogs_reversed_minor >= 0);
 ALTER TABLE refund_items ADD COLUMN cogs_minor INTEGER NOT NULL DEFAULT 0 CHECK(cogs_minor >= 0);
+
+-- The application calculates moving-WAC outflow before opening the atomic
+-- D1 batch. A competing sale, return or receipt can alter the authoritative
+-- pool before the batch runs. Refuse a stale cost snapshot rather than record
+-- phantom COGS or silently clamp the remaining pool to zero.
+-- The SQLite writer evaluates this immediately before the movement INSERT.
+-- Do NOT silently retry by generating a new idempotency reference.
+CREATE TRIGGER IF NOT EXISTS stock_outflow_wac_guard
+BEFORE INSERT ON stock_movements
+WHEN NEW.delta < 0
+BEGIN
+  SELECT RAISE(ABORT, 'WAC_COST_STALE')
+  WHERE EXISTS (
+    SELECT 1
+    FROM stock_balances sb
+    WHERE sb.organization_id=NEW.organization_id
+      AND sb.store_id=NEW.store_id
+      AND sb.variant_id=NEW.variant_id
+      AND sb.quantity > 0
+      AND sb.total_cost_minor > 0
+      AND NEW.cost_delta_minor != -(
+        CASE WHEN -NEW.delta >= sb.quantity THEN sb.total_cost_minor
+        ELSE
+          -- Integer-only half-up prorating; avoid floating-point money math.
+          (sb.total_cost_minor / sb.quantity) * (-NEW.delta)
+          + ((sb.total_cost_minor % sb.quantity) * (-NEW.delta) * 2 + sb.quantity)
+              / (2 * sb.quantity)
+        END
+      )
+  );
+END;

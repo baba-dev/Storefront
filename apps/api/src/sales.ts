@@ -57,10 +57,10 @@ async function verifyOverrideToken(
       id: string; managerId: string; action: string; registerSessionId: string | null; expiresAt: number; usedAt: number | null;
     }>();
   if (!row || row.action !== action) fail('INVALID_OVERRIDE', 'Manager override token is invalid.', 403);
+  if (row.registerSessionId !== null && row.registerSessionId !== (registerSessionId ?? null))
+    fail('INVALID_OVERRIDE', 'Manager override belongs to another shift.', 403);
   if (row.usedAt !== null) fail('OVERRIDE_ALREADY_USED', 'Manager override has already been used.', 409);
   if (row.expiresAt < now()) fail('OVERRIDE_EXPIRED', 'Manager override token has expired.', 403);
-  if (row.registerSessionId && registerSessionId && row.registerSessionId !== registerSessionId)
-    fail('INVALID_OVERRIDE', 'Manager override belongs to another shift.', 403);
   return { id: row.id, managerId: row.managerId };
 }
 
@@ -358,18 +358,21 @@ sales.post('/checkout', async c => {
     if (t.method !== 'cash' && t.attestedByCashier !== true)
       fail('ATTESTATION_REQUIRED', 'Card and UPI require explicit cashier attestation; no gateway payment is verified.', 422);
   }
-  const hasDiscount = body.lines.some(line => (line.discountMinor ?? 0) > 0);
-  let override: { id: string; managerId: string } | null = null;
-  if (hasDiscount && p.role === 'cashier') {
-    if (!body.overrideToken) fail('FORBIDDEN', 'Cashiers require manager approval for discounts.', 403);
-    override = await verifyOverrideToken(c, body.overrideToken, 'discount', body.registerSessionId);
-  }
+  // A previously accepted checkout must replay before checking its now-used
+  // single-use override token. Otherwise a dropped HTTP response produces
+  // "override already used" even though the full sale was committed.
   const hash = await sha256(JSON.stringify(body));
   const prior = await c.env.DB.prepare('SELECT request_hash AS hash,response FROM idempotency_keys WHERE organization_id=? AND key=?')
     .bind(p.organizationId, body.idempotencyKey).first<{ hash: string; response: string }>();
   if (prior) {
     if (prior.hash !== hash) fail('DUPLICATE_IDEMPOTENCY_CONFLICT', 'The idempotency key was used for another request.', 409);
     return c.json(JSON.parse(prior.response));
+  }
+  const hasDiscount = body.lines.some(line => (line.discountMinor ?? 0) > 0);
+  let override: { id: string; managerId: string } | null = null;
+  if (hasDiscount && p.role === 'cashier') {
+    if (!body.overrideToken) fail('FORBIDDEN', 'Cashiers require manager approval for discounts.', 403);
+    override = await verifyOverrideToken(c, body.overrideToken, 'discount', body.registerSessionId);
   }
   const session = await activeSession(c, body.registerSessionId);
   if (body.customerId) {
@@ -426,8 +429,12 @@ sales.post('/checkout', async c => {
     if (!state || !state.trackStock) {
       const unit = state?.costMinor ?? line.costMinorSnapshot;
       const totalBig = BigInt(unit) * BigInt(line.quantity);
-      const total = Number(totalBig > BigInt(Number.MAX_SAFE_INTEGER) ? BigInt(Number.MAX_SAFE_INTEGER) : totalBig);
+      if (totalBig > BigInt(Number.MAX_SAFE_INTEGER))
+        fail('MONEY_OVERFLOW', 'Untracked product COGS would exceed integer precision.', 422);
+      const total = Number(totalBig);
       orderCostTotalMinor += total;
+      if (!Number.isSafeInteger(orderCostTotalMinor))
+        fail('MONEY_OVERFLOW', 'Order COGS exceeds supported integer precision.', 422);
       return { unitCostMinor: unit, cogsTotalMinor: total };
     }
     const fallback = state.avgCostMinor > 0 ? state.avgCostMinor : state.costMinor;
@@ -435,6 +442,8 @@ sales.post('/checkout', async c => {
     state.onHand = Math.max(0, state.onHand - line.quantity);
     state.totalCostMinor = Math.max(0, state.totalCostMinor - out.totalCostMinor);
     orderCostTotalMinor += out.totalCostMinor;
+    if (!Number.isSafeInteger(orderCostTotalMinor))
+      fail('MONEY_OVERFLOW', 'Order COGS exceeds supported integer precision.', 422);
     return { unitCostMinor: out.unitCostMinor, cogsTotalMinor: out.totalCostMinor };
   });
   const orderId = apiId(), timestamp = now(), change = quote!.changeMinor, amount = quote!.totals.totalMinor;

@@ -49,9 +49,12 @@ test('owner/manager/cashier/inventory capability boundaries hold in real D1',asy
    data:{priceMinor:0},headers:{'x-csrf-token':cashier.csrfToken}
   });
   expect(edit.status()).toBe(403);
+  const deniedRefundKey=crypto.randomUUID();
   const cashierRefund=await cashier.client.post('/api/v1/orders/'+crypto.randomUUID()+'/returns',{
-   data:{idempotencyKey:crypto.randomUUID(),method:'cash',reason:'Not authorized',items:[]},
-   headers:{'x-csrf-token':cashier.csrfToken}
+   data:{idempotencyKey:deniedRefundKey,registerSessionId:crypto.randomUUID(),
+    method:'cash',reason:'Not authorized',
+    items:[{orderItemId:crypto.randomUUID(),quantity:1,restock:false}]},
+   headers:{'x-csrf-token':cashier.csrfToken,'idempotency-key':deniedRefundKey}
   });
   expect(cashierRefund.status()).toBe(403);
   const cashierReport=await cashier.client.get('/api/v1/reports/summary');

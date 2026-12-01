@@ -91,7 +91,7 @@ test('offline cash is provisional and recovers into one confirmed real D1 order'
  const charge=page.getByTestId('charge');
  await page.context().setOffline(true);
  await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
- await expect(page.getByText(/Card and UPI cannot be accepted offline/)).toBeVisible();
+ await expect(page.getByText(/Split, card and UPI payments cannot be accepted offline/)).toBeVisible();
  await expect(charge).toBeDisabled();
  const consent=page.getByRole('checkbox',{name:/I have received this cash/});
  await consent.check();
