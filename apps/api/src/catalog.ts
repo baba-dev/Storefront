@@ -145,6 +145,7 @@ catalog.post('/variants',async c=>{
 });
 catalog.patch('/variants/:id',async c=>{
  const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),variantPatch);
+ if(body.trackStock!==undefined)requirePermission(c,'inventory:write');
  if(body.priceMinor!==undefined||body.costMinor!==undefined||body.taxRateBps!==undefined||body.taxMode!==undefined)
   requirePermission(c,'catalog:price');
  const row=await c.env.DB.prepare('SELECT * FROM variants WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<Record<string,unknown>>();

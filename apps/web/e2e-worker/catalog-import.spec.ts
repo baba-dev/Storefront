@@ -80,7 +80,7 @@ test('absolute stock set is not addition, additive requires explicit choice and 
  expect(after.data.find(x=>x.variantId===p.data.variantId)).toMatchObject({quantity:4,totalCostMinor:400});
 });
 
-test('untracked variants with positive opening stock cannot create stock or products',async({request})=>{
+test('tracking and stock mutations fail closed, including racing receipt and direct toggle',async({request})=>{
  const m=await registerMerchant(request,'Untracked Import Validation');
  const sku=unique('UNTRACKED-');
  const invalid:Item={name:'Untracked imported variant',variants:[{
@@ -96,6 +96,84 @@ test('untracked variants with positive opening stock cannot create stock or prod
  expect(commit.data.valid).toBe(false);
  const variants=await get<{data:Array<{sku:string}>}>(request,'/variants');
  expect(variants.data.find(v=>v.sku===sku)).toBeUndefined();
+
+ // Reuse this same isolated tenant for further tracking tests to avoid
+ // exhausting production-like signup rate limits in the Worker suite.
+ {
+ const sku=unique('TRACK-');
+ const product=await post<{data:{variantId:string}}>(request,'/products',{
+  name:'Tracked Product',sku,currency:'INR',priceMinor:1100,costMinor:125,taxRateBps:0
+ },m);
+ const variantId=product.data.variantId;
+ await post(request,'/inventory/adjustments',{
+  storeId:m.storeId,variantId,delta:4,unitCostMinor:125,reason:'Initial inventory'
+ },m);
+ const stockBefore=await get<{data:Array<{variantId:string;quantity:number;totalCostMinor:number}>}>(
+  request,'/inventory?storeId='+m.storeId);
+ expect(stockBefore.data.find(x=>x.variantId===variantId)).toMatchObject({quantity:4,totalCostMinor:500});
+ const denied=await request.patch('/api/v1/variants/'+variantId,{
+  data:{trackStock:false},headers:{'x-csrf-token':m.csrfToken}
+ });
+ expect(denied.status(),await denied.text()).toBe(409);
+ expect((await denied.json()).error.code).toBe('STOCK_TRACKING_IN_USE');
+ const still=await get<{data:Array<{id:string;trackStock:number}>}>(request,'/variants?sku='+sku);
+ expect(still.data.find(x=>x.id===variantId)?.trackStock).toBe(1);
+ await post(request,'/inventory/adjustments',{
+  storeId:m.storeId,variantId,delta:-4,reason:'Reconciled out for service conversion'
+ },m);
+ const changed=await request.patch('/api/v1/variants/'+variantId,{
+  data:{trackStock:false},headers:{'x-csrf-token':m.csrfToken}
+ });
+ expect(changed.status(),await changed.text()).toBe(200);
+ const deniedReceipt=await request.post('/api/v1/inventory/adjustments',{
+  data:{storeId:m.storeId,variantId,delta:1,unitCostMinor:125,reason:'Reject untracked stock'},
+  headers:{'x-csrf-token':m.csrfToken}
+ });
+ expect(deniedReceipt.status(),await deniedReceipt.text()).toBe(409);
+ expect((await deniedReceipt.json()).error.code).toBe('UNTRACKED_STOCK_MOVEMENT');
+ const after=await get<{data:Array<{variantId:string;quantity:number;totalCostMinor:number}>}>(
+  request,'/inventory?storeId='+m.storeId);
+ expect(after.data.find(x=>x.variantId===variantId)).toMatchObject({quantity:0,totalCostMinor:0});
+ }
+ // SQLite must serialize the two writes: either disable tracking wins,
+ // or the physical stock receipt wins, never both.
+ {
+ for(let n=0;n<4;n++){
+  const sku=unique('RACE-');
+  const product=await post<{data:{variantId:string}}>(request,'/products',{
+   name:'Tracking Race '+n,sku,currency:'INR',priceMinor:1000,costMinor:140
+  },m);
+  const variantId=product.data.variantId;
+  const [toggle,receipt]=await Promise.all([
+   request.patch('/api/v1/variants/'+variantId,{
+    data:{trackStock:false},headers:{'x-csrf-token':m.csrfToken}
+   }),
+   request.post('/api/v1/inventory/adjustments',{
+    data:{storeId:m.storeId,variantId,delta:2,unitCostMinor:140,reason:'Race receipt'},
+    headers:{'x-csrf-token':m.csrfToken}
+   })
+  ]);
+  const toggleStatus=toggle.status(),receiptStatus=receipt.status();
+  expect([200,409]).toContain(toggleStatus);
+  expect([201,409]).toContain(receiptStatus);
+  expect((toggleStatus===200)!==(receiptStatus===201)).toBe(true);
+  const vars=await get<{data:Array<{id:string;trackStock:number}>}>(request,'/variants?sku='+sku);
+  const balances=await get<{data:Array<{variantId:string;quantity:number;totalCostMinor:number}>}>(
+   request,'/inventory?storeId='+m.storeId);
+  const tracked=vars.data.find(v=>v.id===variantId)?.trackStock;
+  const balance=balances.data.find(b=>b.variantId===variantId);
+  if(toggleStatus===200){
+   expect(tracked).toBe(0);
+   expect(balance?.quantity??0).toBe(0);
+   expect(receiptStatus).toBe(409);
+   expect((await receipt.json()).error.code).toBe('UNTRACKED_STOCK_MOVEMENT');
+  }else{
+   expect(tracked).toBe(1);
+   expect(balance).toMatchObject({quantity:2,totalCostMinor:280});
+   expect((await toggle.json()).error.code).toBe('STOCK_TRACKING_IN_USE');
+  }
+ }
+ }
 });
 
 test('job receipt survives interrupted upload and blocks a changed or foreign payload',async({request})=>{
