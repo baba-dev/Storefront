@@ -232,6 +232,7 @@ export const demoApi: Api = {
   }, 'catalog:write'),
   updateVariant: (idv, body) => run(() => { const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found'); Object.assign(hit.v, body); return hit.v as Variant; }, 'catalog:write'),
   findVariantByCode: (code) => run(() => allVariants().find(({ v }) => v.barcode === code || v.sku === code)?.v ?? null, 'catalog:read'),
+  listImportJobs:()=>run(()=>[], 'catalog:write'),
   previewImport: (input: string | ImportRequest): Promise<ImportPreview> => run(() => {
     const parsed = parseImportRequest(input, {
       currency: db.org.currency,

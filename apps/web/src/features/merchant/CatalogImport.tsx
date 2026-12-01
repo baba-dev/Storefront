@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileSpreadsheet, SlidersHorizontal, Upload, X } from 'lucide-react';
 import { Banner, Button, DataGrid, Field, Select, StatusBadge, Textarea } from '@storefront/ui';
-import type { ExistingSkuMode, ImportFieldKey, ImportFormat, ImportPreview } from '../../api';
+import type { ExistingSkuMode, ImportStockMode, ImportFieldKey, ImportFormat, ImportPreview } from '../../api';
 import { detectImportFormat, parseCsvCells, suggestColumnMapping } from '../../api/catalog-import';
 import { downloadProductExcelTemplate, readExcelSheetsMatrix } from '../../api/excel-template';
 import { useSession } from '../../state/session';
@@ -61,6 +61,10 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
   const [showMapper, setShowMapper] = useState(false);
 
   const [existingSkuMode, setExistingSkuMode] = useState<ExistingSkuMode>('ignore');
+  const [stockMode,setStockMode]=useState<ImportStockMode>('preserve');
+  const [confirmStockChange,setConfirmStockChange]=useState(false);
+  const recentJobs=useQuery({queryKey:['catalog-import-jobs',org?.id],
+    queryFn:()=>api.listImportJobs(),enabled:Boolean(org?.id),staleTime:30000});
   const [storeId, setStoreId] = useState<string>(opts.defaultStoreId ?? '');
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [error, setError] = useState<FriendlyError | null>(null);
@@ -91,6 +95,7 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     setMatrix(null);
     setFileName(null);
     setPreview(null);
+    setConfirmStockChange(false);
     setError(null);
     if (!text.trim()) {
       setHeaders([]);
@@ -110,6 +115,7 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
   const loadFile = async (file: File) => {
     setError(null);
     setPreview(null);
+    setConfirmStockChange(false);
     if (file.size > 10_000_000) {
       setError(describeError(new Error('Spreadsheets up to 10 MB are supported per upload.')));
       return;
@@ -147,6 +153,8 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     setPreview(null);
     setError(null);
     setProgress(null);
+    setStockMode('preserve');
+    setConfirmStockChange(false);
   };
 
   const downloadTemplate = async () => {
@@ -183,6 +191,7 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
         ...(matrix ? { matrix } : { csvText: csv }),
         storeId: storeId || undefined,
         existingSkuMode,
+        stockMode,
         ...(shouldPassMapping && mapping ? { mapping, forceStandard: overrideWooMapping } : {}),
         fileName: fileName ?? undefined,
       });
@@ -198,6 +207,10 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
 
   const runCommit = async () => {
     if (!preview) return null;
+    if(stockMode!=='preserve'&&!confirmStockChange){
+      setError({kind:'validation',title:'Confirm stock change',message:'Review the affected stock quantities and acknowledge the reconciliation mode before committing.',retryable:false});
+      return null;
+    }
     setBusy(true);
     setError(null);
     setProgress({ done: 0, total: 1 });
@@ -205,6 +218,7 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
       const result = await api.commitImport(preview.importId, {
         onProgress: (done, total) => setProgress({ done, total }),
       });
+      void recentJobs.refetch();
       return result;
     } catch (e) {
       setError(describeError(e));
@@ -232,6 +246,10 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     busy,
     downloading,
     progress,
+    recentJobs:recentJobs.data??[],
+    stockMode,
+    confirmStockChange,
+    readyToCommit:Boolean(preview&&preview.validCount>0&&preview.errorCount===0&&!preview.needsStore&&(stockMode==='preserve'||confirmStockChange)),
     hasSource,
     dataRowCount,
     setCsvText,
@@ -244,7 +262,12 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
       setMapping((prev) => (prev ? { ...prev, [key]: colIndex } : prev));
       setPreview(null);
     },
-    setExistingSkuMode: (mode: ExistingSkuMode) => { setExistingSkuMode(mode); setPreview(null); },
+    setExistingSkuMode: (mode: ExistingSkuMode) => {
+      setExistingSkuMode(mode); setPreview(null); setConfirmStockChange(false);
+      if(mode==='ignore')setStockMode('preserve');
+    },
+    setStockMode:(mode:ImportStockMode)=>{setStockMode(mode);setPreview(null);setConfirmStockChange(false);},
+    setConfirmStockChange,
     setStoreId: (id: string) => { setStoreId(id); setPreview(null); },
     runPreview,
     runCommit,
@@ -390,6 +413,17 @@ export function CatalogImportBody({
             <option value="update">Update matching SKUs &amp; increment stock</option>
           </Select>
         </Field>
+        {state.existingSkuMode==='update' ? (
+          <Field label="Existing SKU stock behavior">
+            <Select aria-label="Existing SKU stock behavior" disabled={state.busy}
+              value={state.stockMode}
+              onChange={(e)=>state.setStockMode(e.target.value as ImportStockMode)}>
+              <option value="preserve">Preserve existing stock (recommended)</option>
+              <option value="set">Set current stock to file quantity (absolute WooCommerce)</option>
+              <option value="add">Add file quantity as a stock receipt (incremental)</option>
+            </Select>
+          </Field>
+        ):null}
         {state.stores.length > 0 ? (
           <Field label="Store for opening / restock qty">
             <Select
@@ -407,6 +441,25 @@ export function CatalogImportBody({
         ) : null}
       </div>
 
+      <p className="muted">
+        Imports are backed by an audited, resumable server job. If a connection
+        fails, upload the <strong>same file with the same settings</strong> to
+        recover completed batches without duplicating stock. Never select
+        incremental receipts for a WooCommerce current-stock snapshot.
+      </p>
+      {state.recentJobs.length>0 ? (
+        <div className="sf-panel" style={{padding:'10px 14px'}}>
+          <strong>Recent import jobs</strong>
+          <ul className="stack" style={{gap:4,marginTop:8}}>
+            {state.recentJobs.slice(0,5).map((job)=>(
+              <li key={job.id}>
+                {job.appliedBatches}/{job.totalBatches} batches · {job.completedAt?'Completed':'Resumable'} ·
+                {' '}{new Date(job.createdAt*1000).toLocaleString()}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ):null}
       {state.progress ? (
         <Banner tone="info" title={`Importing batch ${state.progress.done} of ${state.progress.total}…`}>
           Please keep this window open while products and opening stock are saved.
@@ -415,6 +468,23 @@ export function CatalogImportBody({
 
       {state.preview ? (
         <div className="stack" style={{ gap: 8 }}>
+          {(state.preview.stockChanges?.length??0)>0? (
+            <Banner tone="warn" title={state.stockMode==='preserve'?'New product opening stock':'Stock movement review'}>
+              {state.preview.stockChanges?.length} variants will change stock. Additions:
+              {' '}{state.preview.stockChanges?.filter(v=>v.delta>0).reduce((n,v)=>n+v.delta,0)??0};
+              removals: {state.preview.stockChanges?.filter(v=>v.delta<0).reduce((n,v)=>n-v.delta,0)??0}.
+              {state.stockMode==='set'?' Target quantities will be reconciled to the file, not added to the balance.':''}
+            </Banner>
+          ):null}
+          {state.stockMode!=='preserve'?(
+            <label className="row" style={{gap:10,alignItems:'flex-start'}}>
+              <input type="checkbox" checked={state.confirmStockChange}
+                onChange={(e)=>state.setConfirmStockChange(e.target.checked)}/>
+              <span>I have verified the target store and stock quantities. I understand
+                this can change inventory valuation and that committed batches
+                cannot be reversed by closing this dialog.</span>
+            </label>
+          ):null}
           <Banner
             tone={state.preview.errorCount || state.preview.needsStore ? 'warn' : 'success'}
             title={`${state.preview.validCount} ready, ${state.preview.errorCount} with problems.`}

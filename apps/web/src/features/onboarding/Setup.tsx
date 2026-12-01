@@ -109,7 +109,7 @@ export function Setup() {
               ) : (
                 <Button
                   loading={imp.busy}
-                  disabled={imp.preview.validCount === 0 || imp.preview.errorCount > 0 || !!imp.preview.needsStore}
+                  disabled={!imp.readyToCommit}
                   onClick={() => void (async () => {
                     const r = await imp.runCommit();
                     if (!r) return;

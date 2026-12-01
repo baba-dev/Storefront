@@ -207,7 +207,7 @@ function ImportDialog({ categories, open, onClose }: { categories: Category[]; o
           ) : (
             <Button
               loading={imp.busy}
-              disabled={imp.preview.validCount === 0 || imp.preview.errorCount > 0 || !!imp.preview.needsStore}
+              disabled={!imp.readyToCommit}
               onClick={() => void handleCommit()}
             >
               Import {imp.preview.validCount} valid rows
