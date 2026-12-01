@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateCart, calculateLine } from './money';
+import { calculateCart, calculateLine, fiscalYearCode, formatOrderNumber, roundCashMinor } from './money';
 
 describe('money invariants', () => {
   it('calculates integer minor-unit totals', () => {
@@ -23,5 +23,22 @@ describe('money invariants', () => {
   });
   it('rejects unsafe totals', () => {
     expect(() => calculateCart([{ variantId: 'a', quantity: 2, unitPriceMinor: Number.MAX_SAFE_INTEGER }])).toThrow();
+  });
+  it('rounds cash half-up in integer minor units', () => {
+    expect(roundCashMinor(10024, 50)).toBe(10000);
+    expect(roundCashMinor(10025, 50)).toBe(10050);
+    expect(roundCashMinor(10049, 100)).toBe(10000);
+    expect(roundCashMinor(10050, 100)).toBe(10100);
+    expect(roundCashMinor(10037, 0)).toBe(10037);
+  });
+  it('computes fiscal year codes and formatted order numbers', () => {
+    const dec2026 = Math.floor(Date.UTC(2026, 11, 1, 10, 0, 0) / 1000);
+    const feb2027 = Math.floor(Date.UTC(2027, 1, 15, 10, 0, 0) / 1000);
+    const apr2027 = Math.floor(Date.UTC(2027, 3, 1, 0, 0, 0) / 1000);
+    expect(fiscalYearCode(dec2026, 4, 'Asia/Kolkata')).toBe('FY2627');
+    expect(fiscalYearCode(feb2027, 4, 'Asia/Kolkata')).toBe('FY2627');
+    expect(fiscalYearCode(apr2027, 4, 'Asia/Kolkata')).toBe('FY2728');
+    expect(fiscalYearCode(dec2026, 1, 'UTC')).toBe('FY2026');
+    expect(formatOrderNumber('FY2627', 'Main 01', 42)).toBe('FY2627-MAIN01-000042');
   });
 });

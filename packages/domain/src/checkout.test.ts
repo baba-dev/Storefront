@@ -14,4 +14,35 @@ describe('authoritative checkout quoting', () => {
     expect(() => quoteSale([{variantId:'sku-1',quantity:1},{variantId:'sku-1',quantity:1}],catalog,{method:'cash',amountMinor:50000})).toThrow('duplicate');
     expect(() => quoteSale([{variantId:'sku-1',quantity:1}],catalog,{method:'manual_upi',amountMinor:11900})).toThrow('NONCASH_TENDER_MISMATCH');
   });
+  it('supports split tenders and cash rounding with exact drawer settlement', () => {
+    const quoted = quoteSale(
+      [{ variantId: 'sku-1', quantity: 1 }],
+      catalog,
+      [
+        { method: 'manual_upi', amountMinor: 5000, reference: 'UTR12345' },
+        { method: 'cash', amountMinor: 7000 },
+      ],
+      { cashRoundingMinor: 50 }
+    );
+    expect(quoted.totals.totalMinor).toBe(11800);
+    expect(quoted.changeMinor).toBe(200);
+    expect(quoted.appliedPayments).toEqual([
+      { method: 'manual_upi', amountMinor: 5000, changeMinor: 0, reference: 'UTR12345' },
+      { method: 'cash', amountMinor: 6800, changeMinor: 200, reference: null },
+    ]);
+  });
+  it('applies cash rounding to remaining cash due', () => {
+    const oddItem: SaleVariant = { ...item, priceMinor: 10037, taxRateBps: 0 };
+    const map = new Map([[oddItem.id, oddItem]]);
+    const quoted = quoteSale(
+      [{ variantId: 'sku-1', quantity: 1 }],
+      map,
+      [{ method: 'cash', amountMinor: 10100 }],
+      { cashRoundingMinor: 50 }
+    );
+    expect(quoted.roundingMinor).toBe(13);
+    expect(quoted.totals.totalMinor).toBe(10050);
+    expect(quoted.changeMinor).toBe(50);
+    expect(quoted.appliedPayments[0]?.amountMinor).toBe(10050);
+  });
 });

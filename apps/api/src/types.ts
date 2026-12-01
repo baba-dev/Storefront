@@ -52,6 +52,7 @@ export function sqlError(error:unknown):never {
  if(raw.includes('REFUND_STALE'))return fail('REFUND_STALE','Refund quantities changed during processing; review and retry.',409);
  if(raw.includes('REFUND_QUANTITY_EXCEEDED')) return fail('REFUND_QUANTITY_EXCEEDED','Refund quantity exceeds purchased quantity.',409);
  if(raw.includes('REFUND_ORDER_MISMATCH')) return fail('REFUND_ORDER_MISMATCH','Refund line belongs to another order.',409);
+ if(raw.includes('OVERRIDE_ALREADY_USED')) return fail('OVERRIDE_ALREADY_USED','Manager override has already been used.',409);
  if(/UNIQUE constraint failed|SQLITE_CONSTRAINT_UNIQUE|constraint failed/i.test(raw)) return fail('CONFLICT','A conflicting record already exists.',409);
  throw error;
 }

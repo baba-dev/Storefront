@@ -1,9 +1,9 @@
 import { Hono } from 'hono';
-import { currencyMinorDigits } from '@storefront/domain';
+import { currencyMinorDigits, normalizeStoreCode } from '@storefront/domain';
 import { z } from 'zod';
 import type { AppEnv } from './types';
-import { apiId,now,asData,fail,jsonBody,parseBody,principal,requirePermission,sqlError } from './types';
-import { PASSWORD_KEY_PATTERN,hashCredential,verifyCredential,issueSession,applySessionCookie,clearSessionCookie,throttle,authenticated,requireOrigin,randomToken,sha256,pepper } from './security';
+import { apiId,now,asData,fail,jsonBody,pageLimit,parseBody,principal,requirePermission,sqlError } from './types';
+import { PASSWORD_KEY_PATTERN,hashCredential,verifyCredential,hashPin,verifyPin,issueSession,applySessionCookie,clearSessionCookie,throttle,authenticated,requireOrigin,randomToken,sha256,pepper } from './security';
 import { emailToken,consumeToken,sendEmail,frontendLink } from './email';
 const auth=new Hono<AppEnv>();
 const email=z.string().email().max(254).transform(s=>s.trim().toLowerCase());
@@ -28,7 +28,7 @@ auth.post('/auth/register',async c=>{
    c.env.DB.prepare('INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)').bind(uid,body.email,hash,ts),
    c.env.DB.prepare('INSERT INTO organizations(id,name,currency,created_at) VALUES(?,?,?,?)').bind(org,body.organizationName,body.currency,ts),
    c.env.DB.prepare('INSERT INTO memberships(organization_id,user_id,role) VALUES(?,?,?)').bind(org,uid,'owner'),
-   c.env.DB.prepare('INSERT INTO stores(id,organization_id,name,timezone,created_at) VALUES(?,?,?,?,?)').bind(store,org,body.storeName,'Asia/Kolkata',ts),
+   c.env.DB.prepare('INSERT INTO stores(id,organization_id,name,timezone,code,created_at) VALUES(?,?,?,?,?,?)').bind(store,org,body.storeName,'Asia/Kolkata',normalizeStoreCode(null,body.storeName),ts),
    c.env.DB.prepare('INSERT INTO registers(id,organization_id,store_id,name) VALUES(?,?,?,?)').bind(reg,org,store,'Register 01'),
    c.env.DB.prepare('INSERT INTO plan_entitlements(organization_id,plan,max_stores,max_registers,max_products,created_at) VALUES(?,?,?,?,?,?)').bind(org,'free',1,1,500,ts)
   ]);
@@ -47,11 +47,12 @@ auth.post('/auth/login',async c=>{
  const body=parseBody(await jsonBody(c),loginInput);
  const ip=c.req.header('cf-connecting-ip')??'unknown';
  await throttle(c,'signin',ip+':'+body.email,8);
- const row=await c.env.DB.prepare(`SELECT u.id,u.email,u.password_hash,u.email_verified_at AS emailVerifiedAt,m.organization_id,m.role FROM users u
- LEFT JOIN memberships m ON m.user_id=u.id WHERE u.email=? ORDER BY m.organization_id LIMIT 1`)
- .bind(body.email).first<{id:string;email:string;password_hash:string|null;emailVerifiedAt:number|null;organization_id:string|null;role:string|null}>();
+ const row=await c.env.DB.prepare(`SELECT u.id,u.email,u.password_hash,u.email_verified_at AS emailVerifiedAt,m.organization_id,m.role,m.status FROM users u
+ LEFT JOIN memberships m ON m.user_id=u.id WHERE u.email=? ORDER BY m.status='active' DESC, m.organization_id LIMIT 1`)
+ .bind(body.email).first<{id:string;email:string;password_hash:string|null;emailVerifiedAt:number|null;organization_id:string|null;role:string|null;status:string|null}>();
  if(!row?.password_hash || !row.organization_id || !await verifyCredential(c,body,row.password_hash))
   return fail('INVALID_CREDENTIALS','Invalid email address or password.',401);
+ if(row.status!=='active')return fail('ACCOUNT_DISABLED','Your access to this business has been disabled.',403);
  if(c.env.APP_ENV!=='development'&&!row.emailVerifiedAt)fail('EMAIL_UNVERIFIED','Please verify your email before signing in.',403);
  const session=await issueSession(c,row.id,row.organization_id);applySessionCookie(c,session.token);
  return c.json(asData({id:row.id,email:row.email,organizationId:row.organization_id,role:row.role,csrfToken:session.csrfToken}));
@@ -136,13 +137,13 @@ auth.post('/auth/invitations/accept',async c=>{
 
 // Mount middleware only on this module's protected paths.
 // A catch-all here would unintentionally intercept the public WooCommerce webhook in the root router.
-for(const route of ['/auth/me','/auth/logout','/auth/select-organization','/organization','/stores*','/registers*','/team*'])
+for(const route of ['/auth/me','/auth/logout','/auth/select-organization','/auth/pin-switch','/auth/manager-override','/organization','/stores*','/registers*','/team*','/audit-log'])
  auth.use(route,authenticated);
 auth.get('/auth/me',async c=>{
  const p=principal(c);
  const verified=await c.env.DB.prepare('SELECT email_verified_at AS verifiedAt FROM users WHERE id=?').bind(p.userId).first<{verifiedAt:number|null}>();
  const memberships=await c.env.DB.prepare(`SELECT m.organization_id AS organizationId,o.name,m.role FROM memberships m
- JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? ORDER BY o.created_at`).bind(p.userId).all();
+ JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? AND m.status='active' ORDER BY o.created_at`).bind(p.userId).all();
  return c.json(asData({id:p.userId,email:p.email,emailVerified:!!verified?.verifiedAt,organizationId:p.organizationId,role:p.role,csrfToken:p.csrfToken,organizations:memberships.results}));
 });
 auth.post('/auth/logout',async c=>{
@@ -151,58 +152,230 @@ auth.post('/auth/logout',async c=>{
 });
 auth.post('/auth/select-organization',async c=>{
  const p=principal(c);const body=parseBody(await jsonBody(c),z.object({organizationId:z.string().uuid()}));
- const membership=await c.env.DB.prepare('SELECT 1 AS ok FROM memberships WHERE organization_id=? AND user_id=?').bind(body.organizationId,p.userId).first();
+ const membership=await c.env.DB.prepare("SELECT 1 AS ok FROM memberships WHERE organization_id=? AND user_id=? AND status='active'").bind(body.organizationId,p.userId).first();
  if(!membership)return fail('FORBIDDEN','You are not a member of this organization.',403);
  await c.env.DB.prepare('UPDATE auth_sessions SET organization_id=?,csrf_token=? WHERE id=?').bind(body.organizationId,crypto.randomUUID(),p.sessionId).run();
  const session=await c.env.DB.prepare('SELECT csrf_token FROM auth_sessions WHERE id=?').bind(p.sessionId).first<{csrf_token:string}>();
  return c.json(asData({organizationId:body.organizationId,csrfToken:session?.csrf_token}));
 });
+const pinPattern=/^\d{4,6}$/;
+auth.post('/auth/pin-switch',async c=>{
+ const p=principal(c);
+ const body=parseBody(await jsonBody(c),z.object({userId:z.string().uuid(),pin:z.string().regex(pinPattern)}));
+ const ip=c.req.header('cf-connecting-ip')??'unknown';
+ await throttle(c,'pin-switch',`${p.organizationId}:${ip}:${body.userId}`,6);
+ const member=await c.env.DB.prepare(`SELECT m.user_id AS userId,m.role,m.pin_hash AS pinHash,u.email
+  FROM memberships m JOIN users u ON u.id=m.user_id
+  WHERE m.organization_id=? AND m.user_id=? AND m.status='active'`).bind(p.organizationId,body.userId).first<{userId:string;role:string;pinHash:string|null;email:string}>();
+ if(!member||!await verifyPin(c,member.userId,p.organizationId,body.pin,member.pinHash))
+  return fail('INVALID_PIN','Incorrect staff PIN.',401);
+ const nextCsrf=randomToken(),ts=now();
+ await c.env.DB.batch([
+  c.env.DB.prepare('UPDATE auth_sessions SET user_id=?,csrf_token=? WHERE id=? AND organization_id=?')
+   .bind(member.userId,nextCsrf,p.sessionId,p.organizationId),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,member.userId,'auth.pin_switched',member.userId,JSON.stringify({previousUserId:p.userId}),ts)
+ ]);
+ return c.json(asData({id:member.userId,email:member.email,organizationId:p.organizationId,role:member.role,csrfToken:nextCsrf}));
+});
+auth.post('/auth/manager-override',async c=>{
+ const p=principal(c);
+ const body=parseBody(await jsonBody(c),z.object({
+  action:z.enum(['discount','refund','drawer_open']),
+  registerSessionId:z.string().uuid().optional(),
+  managerUserId:z.string().uuid().optional(),
+  pin:z.string().regex(pinPattern).optional(),
+  email:email.optional(),
+  password:z.string().min(1).max(256).optional(),
+  passwordKey:passwordKey.optional()
+ }));
+ const ip=c.req.header('cf-connecting-ip')??'unknown';
+ await throttle(c,'override',`${p.organizationId}:${ip}`,8);
+ if(body.registerSessionId){
+  const s=await c.env.DB.prepare('SELECT 1 FROM register_sessions WHERE id=? AND organization_id=? AND closed_at IS NULL')
+   .bind(body.registerSessionId,p.organizationId).first();
+  if(!s)fail('SESSION_CLOSED','Register session is not open.',409);
+ }
+ type ManagerRow={userId:string;role:string;pinHash:string|null;passwordHash:string|null};
+ let mgr:ManagerRow|null=null;
+ if(body.managerUserId&&body.pin){
+  mgr=await c.env.DB.prepare(`SELECT m.user_id AS userId,m.role,m.pin_hash AS pinHash,u.password_hash AS passwordHash
+   FROM memberships m JOIN users u ON u.id=m.user_id
+   WHERE m.organization_id=? AND m.user_id=? AND m.status='active' AND m.role IN ('owner','manager')`)
+   .bind(p.organizationId,body.managerUserId).first<ManagerRow>();
+  if(!mgr||!await verifyPin(c,mgr.userId,p.organizationId,body.pin,mgr.pinHash))
+   return fail('INVALID_CREDENTIALS','Invalid manager PIN.',401);
+ }else if(body.email&&(body.passwordKey||body.password)){
+  mgr=await c.env.DB.prepare(`SELECT m.user_id AS userId,m.role,m.pin_hash AS pinHash,u.password_hash AS passwordHash
+   FROM memberships m JOIN users u ON u.id=m.user_id
+   WHERE m.organization_id=? AND u.email=? AND m.status='active' AND m.role IN ('owner','manager')`)
+   .bind(p.organizationId,body.email).first<ManagerRow>();
+  if(!mgr?.passwordHash||!await verifyCredential(c,{password:body.password,passwordKey:body.passwordKey},mgr.passwordHash))
+   return fail('INVALID_CREDENTIALS','Invalid manager credentials.',401);
+ }else{
+  return fail('VALIDATION_ERROR','Provide manager PIN or credentials.',422);
+ }
+ const rawToken=randomToken(),tokenHash=await sha256(pepper(c)+':override:'+rawToken);
+ const idValue=apiId(),ts=now(),expiresAt=ts+180;
+ await c.env.DB.batch([
+  c.env.DB.prepare('INSERT INTO override_tokens(id,organization_id,manager_id,action,register_session_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)')
+   .bind(idValue,p.organizationId,mgr.userId,body.action,body.registerSessionId??null,tokenHash,expiresAt,ts),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,mgr.userId,'auth.manager_override_issued',p.userId,JSON.stringify({action:body.action,registerSessionId:body.registerSessionId??null}),ts)
+ ]);
+ return c.json(asData({overrideToken:rawToken,managerId:mgr.userId,expiresAt}),201);
+});
 auth.get('/organization',async c=>{
- const p=principal(c),org=await c.env.DB.prepare('SELECT id,name,currency,created_at AS createdAt FROM organizations WHERE id=?').bind(p.organizationId).first();
- return c.json(asData(org));
+ const p=principal(c),org=await c.env.DB.prepare(`SELECT id,name,currency,default_tax_rate_bps AS defaultTaxRateBps,
+  tax_inclusive AS taxInclusive,cash_rounding_minor AS cashRoundingMinor,receipt_header AS receiptHeader,
+  receipt_footer AS receiptFooter,tax_id AS taxId,fiscal_year_start_month AS fiscalYearStartMonth,
+  created_at AS createdAt FROM organizations WHERE id=?`).bind(p.organizationId).first<Record<string,unknown>>();
+ if(!org)fail('NOT_FOUND','Organization not found.',404);
+ return c.json(asData({...org,taxInclusive:Boolean(org!.taxInclusive)}));
 });
 auth.patch('/organization',async c=>{
  const p=requirePermission(c,'members:manage');
- const body=parseBody(await jsonBody(c),z.object({name:z.string().trim().min(2).max(120)}));
- await c.env.DB.prepare('UPDATE organizations SET name=? WHERE id=?').bind(body.name,p.organizationId).run();
- return c.json(asData({id:p.organizationId,name:body.name}));
+ const body=parseBody(await jsonBody(c),z.object({
+  name:z.string().trim().min(2).max(120).optional(),
+  defaultTaxRateBps:z.number().int().min(0).max(10000).optional(),
+  taxInclusive:z.boolean().optional(),
+  cashRoundingMinor:z.number().int().min(0).max(10000).optional(),
+  receiptHeader:z.string().trim().max(240).nullish(),
+  receiptFooter:z.string().trim().max(400).nullish(),
+  taxId:z.string().trim().max(40).nullish(),
+  fiscalYearStartMonth:z.number().int().min(1).max(12).optional()
+ }));
+ const cur=await c.env.DB.prepare(`SELECT id,name,currency,default_tax_rate_bps AS defaultTaxRateBps,
+  tax_inclusive AS taxInclusive,cash_rounding_minor AS cashRoundingMinor,receipt_header AS receiptHeader,
+  receipt_footer AS receiptFooter,tax_id AS taxId,fiscal_year_start_month AS fiscalYearStartMonth
+  FROM organizations WHERE id=?`).bind(p.organizationId).first<{
+  id:string;name:string;currency:string;defaultTaxRateBps:number;taxInclusive:number;
+  cashRoundingMinor:number;receiptHeader:string|null;receiptFooter:string|null;taxId:string|null;fiscalYearStartMonth:number
+ }>();
+ if(!cur)fail('NOT_FOUND','Organization not found.',404);
+ const next={
+  name:body.name??cur!.name,
+  defaultTaxRateBps:body.defaultTaxRateBps??cur!.defaultTaxRateBps,
+  taxInclusive:body.taxInclusive===undefined?Boolean(cur!.taxInclusive):body.taxInclusive,
+  cashRoundingMinor:body.cashRoundingMinor??cur!.cashRoundingMinor,
+  receiptHeader:body.receiptHeader===undefined?cur!.receiptHeader:(body.receiptHeader||null),
+  receiptFooter:body.receiptFooter===undefined?cur!.receiptFooter:(body.receiptFooter||null),
+  taxId:body.taxId===undefined?cur!.taxId:(body.taxId||null),
+  fiscalYearStartMonth:body.fiscalYearStartMonth??cur!.fiscalYearStartMonth
+ };
+ await c.env.DB.batch([
+  c.env.DB.prepare(`UPDATE organizations SET name=?,default_tax_rate_bps=?,tax_inclusive=?,
+   cash_rounding_minor=?,receipt_header=?,receipt_footer=?,tax_id=?,fiscal_year_start_month=? WHERE id=?`)
+   .bind(next.name,next.defaultTaxRateBps,next.taxInclusive?1:0,next.cashRoundingMinor,
+    next.receiptHeader,next.receiptFooter,next.taxId,next.fiscalYearStartMonth,p.organizationId),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,p.userId,'organization.updated',p.organizationId,JSON.stringify(body),now())
+ ]);
+ return c.json(asData({id:p.organizationId,currency:cur!.currency,...next}));
 });
 auth.get('/stores',async c=>{
- const p=principal(c),r=await c.env.DB.prepare('SELECT id,name,timezone,created_at AS createdAt FROM stores WHERE organization_id=? ORDER BY created_at').bind(p.organizationId).all();
- return c.json(asData(r.results));
+ const p=principal(c);
+ const scoped=p.role==='owner'||p.role==='manager'?null:await c.env.DB.prepare(
+  'SELECT store_id AS storeId FROM membership_stores WHERE organization_id=? AND user_id=?'
+ ).bind(p.organizationId,p.userId).all<{storeId:string}>();
+ const rows=await c.env.DB.prepare('SELECT id,name,timezone,address,code,active,created_at AS createdAt FROM stores WHERE organization_id=? ORDER BY created_at').bind(p.organizationId).all<Record<string,unknown>>();
+ const allowed=scoped&&scoped.results.length>0?new Set(scoped.results.map(x=>x.storeId)):null;
+ const items=rows.results.filter(s=>!allowed||allowed.has(String(s.id))).map(s=>({...s,active:Boolean(s.active)}));
+ return c.json(asData(items));
 });
 auth.post('/stores',async c=>{
- const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({name:z.string().min(2).max(120),timezone:z.string().min(3).max(80).default('Asia/Kolkata')}));
+ const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({
+  name:z.string().trim().min(2).max(120),
+  timezone:z.string().trim().min(3).max(80).default('Asia/Kolkata'),
+  address:z.string().trim().max(400).nullish(),
+  code:z.string().trim().max(12).nullish()
+ }));
  const quota=await c.env.DB.prepare('SELECT max_stores AS limitStores FROM plan_entitlements WHERE organization_id=?').bind(p.organizationId).first<{limitStores:number}>();
  const count=await c.env.DB.prepare('SELECT COUNT(*) AS used FROM stores WHERE organization_id=?').bind(p.organizationId).first<{used:number}>();
  if((count?.used??0)>=(quota?.limitStores??1))fail('PLAN_LIMIT','Store limit reached for this plan.',403);
- const id=apiId();await c.env.DB.prepare('INSERT INTO stores(id,organization_id,name,timezone,created_at) VALUES(?,?,?,?,?)').bind(id,p.organizationId,body.name,body.timezone,now()).run();
- return c.json(asData({id,...body}),201);
+ const id=apiId(),code=normalizeStoreCode(body.code,body.name);
+ await c.env.DB.prepare('INSERT INTO stores(id,organization_id,name,timezone,address,code,active,created_at) VALUES(?,?,?,?,?,?,1,?)')
+  .bind(id,p.organizationId,body.name,body.timezone,body.address??null,code,now()).run();
+ return c.json(asData({id,name:body.name,timezone:body.timezone,address:body.address??null,code,active:true}),201);
 });
 auth.patch('/stores/:id',async c=>{
- const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({name:z.string().min(2).max(120)}));
- const result=await c.env.DB.prepare('UPDATE stores SET name=? WHERE id=? AND organization_id=?').bind(body.name,c.req.param('id'),p.organizationId).run();
- if(!result.meta.changes)return fail('NOT_FOUND','Store not found.',404);
- return c.json(asData({id:c.req.param('id'),name:body.name}));
+ const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({
+  name:z.string().trim().min(2).max(120).optional(),
+  timezone:z.string().trim().min(3).max(80).optional(),
+  address:z.string().trim().max(400).nullish(),
+  code:z.string().trim().max(12).nullish(),
+  active:z.boolean().optional()
+ }));
+ const cur=await c.env.DB.prepare('SELECT id,name,timezone,address,code,active FROM stores WHERE id=? AND organization_id=?')
+  .bind(c.req.param('id'),p.organizationId).first<{id:string;name:string;timezone:string;address:string|null;code:string|null;active:number}>();
+ if(!cur)return fail('NOT_FOUND','Store not found.',404);
+ const next={
+  name:body.name??cur.name,
+  timezone:body.timezone??cur.timezone,
+  address:body.address===undefined?cur.address:(body.address||null),
+  code:body.code===undefined?cur.code:normalizeStoreCode(body.code,body.name??cur.name),
+  active:body.active===undefined?Boolean(cur.active):body.active
+ };
+ await c.env.DB.prepare('UPDATE stores SET name=?,timezone=?,address=?,code=?,active=? WHERE id=? AND organization_id=?')
+  .bind(next.name,next.timezone,next.address,next.code,next.active?1:0,cur.id,p.organizationId).run();
+ return c.json(asData({id:cur.id,...next}));
 });
 auth.get('/registers',async c=>{
- const p=principal(c);const r=await c.env.DB.prepare('SELECT id,store_id AS storeId,name FROM registers WHERE organization_id=? ORDER BY name').bind(p.organizationId).all();
- return c.json(asData(r.results));
+ const p=principal(c);const r=await c.env.DB.prepare('SELECT id,store_id AS storeId,name,active FROM registers WHERE organization_id=? ORDER BY name').bind(p.organizationId).all<Record<string,unknown>>();
+ return c.json(asData(r.results.map(x=>({...x,active:Boolean(x.active)}))));
 });
 auth.post('/registers',async c=>{
- const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({storeId:z.string().uuid(),name:z.string().min(2).max(100)}));
+ const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({storeId:z.string().uuid(),name:z.string().trim().min(2).max(100)}));
  const store=await c.env.DB.prepare('SELECT 1 AS ok FROM stores WHERE id=? AND organization_id=?').bind(body.storeId,p.organizationId).first();
  if(!store)return fail('NOT_FOUND','Store not found.',404);
  const quota=await c.env.DB.prepare('SELECT max_registers AS limitRegisters FROM plan_entitlements WHERE organization_id=?').bind(p.organizationId).first<{limitRegisters:number}>();
  const count=await c.env.DB.prepare('SELECT COUNT(*) AS used FROM registers WHERE organization_id=?').bind(p.organizationId).first<{used:number}>();
  if((count?.used??0)>=(quota?.limitRegisters??1))fail('PLAN_LIMIT','Register limit reached for this plan.',403);
- const id=apiId();await c.env.DB.prepare('INSERT INTO registers(id,organization_id,store_id,name) VALUES(?,?,?,?)').bind(id,p.organizationId,body.storeId,body.name).run();
- return c.json(asData({id,...body}),201);
+ const id=apiId();await c.env.DB.prepare('INSERT INTO registers(id,organization_id,store_id,name,active) VALUES(?,?,?,?,1)').bind(id,p.organizationId,body.storeId,body.name).run();
+ return c.json(asData({id,...body,active:true}),201);
+});
+auth.patch('/registers/:id',async c=>{
+ const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({
+  name:z.string().trim().min(2).max(100).optional(),
+  active:z.boolean().optional()
+ }));
+ const cur=await c.env.DB.prepare('SELECT id,store_id AS storeId,name,active FROM registers WHERE id=? AND organization_id=?')
+  .bind(c.req.param('id'),p.organizationId).first<{id:string;storeId:string;name:string;active:number}>();
+ if(!cur)return fail('NOT_FOUND','Register not found.',404);
+ const next={name:body.name??cur.name,active:body.active===undefined?Boolean(cur.active):body.active};
+ await c.env.DB.prepare('UPDATE registers SET name=?,active=? WHERE id=? AND organization_id=?')
+  .bind(next.name,next.active?1:0,cur.id,p.organizationId).run();
+ return c.json(asData({id:cur.id,storeId:cur.storeId,...next}));
+});
+auth.get('/team/operators',async c=>{
+ const p=principal(c);
+ const rows=await c.env.DB.prepare(`SELECT u.id,u.email,m.role,(m.pin_hash IS NOT NULL) AS hasPin
+  FROM memberships m JOIN users u ON u.id=m.user_id
+  WHERE m.organization_id=? AND m.status='active' ORDER BY u.email`).bind(p.organizationId).all<Record<string,unknown>>();
+ return c.json(asData(rows.results.map(r=>({...r,hasPin:Boolean(r.hasPin)}))));
+});
+auth.post('/team/me/pin',async c=>{
+ const p=principal(c);
+ const body=parseBody(await jsonBody(c),z.object({pin:z.string().regex(pinPattern).nullable()}));
+ const hashed=body.pin?await hashPin(c,p.userId,p.organizationId,body.pin):null;
+ await c.env.DB.batch([
+  c.env.DB.prepare('UPDATE memberships SET pin_hash=? WHERE organization_id=? AND user_id=?')
+   .bind(hashed,p.organizationId,p.userId),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,p.userId,body.pin?'team.pin_set':'team.pin_cleared',p.userId,now())
+ ]);
+ return c.json(asData({hasPin:Boolean(body.pin)}));
 });
 auth.get('/team',async c=>{
- const p=requirePermission(c,'members:manage');const rows=await c.env.DB.prepare(`SELECT u.id,u.email,m.role FROM memberships m JOIN users u ON u.id=m.user_id
- WHERE m.organization_id=? ORDER BY u.email`).bind(p.organizationId).all();
- return c.json(asData(rows.results));
+ const p=requirePermission(c,'members:manage');
+ const rows=await c.env.DB.prepare(`SELECT u.id,u.email,m.role,m.status,(m.pin_hash IS NOT NULL) AS hasPin
+  FROM memberships m JOIN users u ON u.id=m.user_id
+  WHERE m.organization_id=? ORDER BY u.email`).bind(p.organizationId).all<Record<string,unknown>>();
+ const storeRows=await c.env.DB.prepare('SELECT user_id AS userId,store_id AS storeId FROM membership_stores WHERE organization_id=?')
+  .bind(p.organizationId).all<{userId:string;storeId:string}>();
+ const byUser=new Map<string,string[]>();
+ for(const s of storeRows.results)byUser.set(s.userId,[...(byUser.get(s.userId)??[]),s.storeId]);
+ return c.json(asData(rows.results.map(r=>({...r,hasPin:Boolean(r.hasPin),storeIds:byUser.get(String(r.id))??[]}))));
 });
 
 auth.post('/team/invitations',async c=>{
@@ -234,21 +407,46 @@ auth.get('/team/invitations',async c=>{
  return c.json(asData(rows.results));
 });
 auth.patch('/team/:id',async c=>{
- const p=requirePermission(c,'members:manage');
- const body=parseBody(await jsonBody(c),z.object({role:z.enum(['manager','cashier','inventory'])}));
+ const p=requirePermission(c,'members:manage'),targetId=c.req.param('id');
+ const body=parseBody(await jsonBody(c),z.object({
+  role:z.enum(['manager','cashier','inventory']).optional(),
+  status:z.enum(['active','disabled']).optional(),
+  storeIds:z.array(z.string().uuid()).max(50).optional(),
+  pin:z.string().regex(pinPattern).nullable().optional()
+ }));
  if(body.role==='manager'&&p.role!=='owner')fail('FORBIDDEN','Only owners may appoint managers.',403);
- const target=await c.env.DB.prepare('SELECT role FROM memberships WHERE organization_id=? AND user_id=?')
-  .bind(p.organizationId,c.req.param('id')).first<{role:string}>();
+ const target=await c.env.DB.prepare('SELECT role,status FROM memberships WHERE organization_id=? AND user_id=?')
+  .bind(p.organizationId,targetId).first<{role:string;status:string}>();
  if(!target)fail('NOT_FOUND','Team member not found.',404);
- if(target.role==='owner')fail('PROTECTED_OWNER','Organization owners cannot be modified through this route.',403);
- if(target.role==='manager'&&p.role!=='owner')fail('FORBIDDEN','Only owners may modify managers.',403);
- await c.env.DB.batch([
-  c.env.DB.prepare('UPDATE memberships SET role=? WHERE organization_id=? AND user_id=?')
-   .bind(body.role,p.organizationId,c.req.param('id')),
-  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
-   .bind(apiId(),p.organizationId,p.userId,'team.role_changed',c.req.param('id'),JSON.stringify(body),now())
- ]);
- return c.json(asData({userId:c.req.param('id'),role:body.role}));
+ if(target.role==='owner'&&(body.role!==undefined||body.status==='disabled'))
+  fail('PROTECTED_OWNER','Organization owners cannot be modified through this route.',403);
+ if(target.role==='manager'&&p.role!=='owner'&&(body.role!==undefined||body.status!==undefined))
+  fail('FORBIDDEN','Only owners may modify managers.',403);
+ const nextRole=body.role??target.role,nextStatus=body.status??target.status,ts=now();
+ const stmts:D1PreparedStatement[]=[
+  c.env.DB.prepare('UPDATE memberships SET role=?,status=? WHERE organization_id=? AND user_id=?')
+   .bind(nextRole,nextStatus,p.organizationId,targetId)
+ ];
+ if(body.pin!==undefined){
+  const hashed=body.pin?await hashPin(c,targetId,p.organizationId,body.pin):null;
+  stmts.push(c.env.DB.prepare('UPDATE memberships SET pin_hash=? WHERE organization_id=? AND user_id=?').bind(hashed,p.organizationId,targetId));
+ }
+ if(nextStatus==='disabled'){
+  stmts.push(c.env.DB.prepare('UPDATE auth_sessions SET revoked_at=? WHERE organization_id=? AND user_id=? AND revoked_at IS NULL')
+   .bind(ts,p.organizationId,targetId));
+ }
+ if(body.storeIds!==undefined){
+  stmts.push(c.env.DB.prepare('DELETE FROM membership_stores WHERE organization_id=? AND user_id=?').bind(p.organizationId,targetId));
+  for(const sid of new Set(body.storeIds)){
+   const exists=await c.env.DB.prepare('SELECT 1 FROM stores WHERE id=? AND organization_id=?').bind(sid,p.organizationId).first();
+   if(!exists)fail('NOT_FOUND','Store not found.',404);
+   stmts.push(c.env.DB.prepare('INSERT INTO membership_stores(organization_id,user_id,store_id) VALUES(?,?,?)').bind(p.organizationId,targetId,sid));
+  }
+ }
+ stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+  .bind(apiId(),p.organizationId,p.userId,'team.member_updated',targetId,JSON.stringify({role:nextRole,status:nextStatus,pinChanged:body.pin!==undefined,storeIds:body.storeIds}),ts));
+ await c.env.DB.batch(stmts);
+ return c.json(asData({userId:targetId,role:nextRole,status:nextStatus}));
 });
 auth.delete('/team/:id',async c=>{
  const p=requirePermission(c,'members:manage');
@@ -258,6 +456,7 @@ auth.delete('/team/:id',async c=>{
  if(target.role==='owner')fail('PROTECTED_OWNER','Organization owner cannot be removed.',403);
  if(target.role==='manager'&&p.role!=='owner')fail('FORBIDDEN','Only an owner may remove managers.',403);
  await c.env.DB.batch([
+  c.env.DB.prepare('DELETE FROM membership_stores WHERE organization_id=? AND user_id=?').bind(p.organizationId,c.req.param('id')),
   c.env.DB.prepare('DELETE FROM memberships WHERE organization_id=? AND user_id=?').bind(p.organizationId,c.req.param('id')),
   c.env.DB.prepare('UPDATE auth_sessions SET revoked_at=? WHERE organization_id=? AND user_id=? AND revoked_at IS NULL')
    .bind(now(),p.organizationId,c.req.param('id')),
@@ -265,6 +464,30 @@ auth.delete('/team/:id',async c=>{
    .bind(apiId(),p.organizationId,p.userId,'team.member_removed',c.req.param('id'),now())
  ]);
  return c.json(asData({removed:true,userId:c.req.param('id')}));
+});
+auth.get('/audit-log',async c=>{
+ const p=requirePermission(c,'members:manage');
+ const limit=pageLimit(c.req.query('limit'));
+ const cursor=c.req.query('cursor')??'';
+ let beforeAt=0,beforeId='';
+ if(cursor){
+  const [t,idPart,...extra]=cursor.split(':');
+  beforeAt=Number(t);beforeId=idPart??'';
+  if(extra.length||!Number.isSafeInteger(beforeAt)||beforeAt<0||!z.string().uuid().safeParse(beforeId).success)
+   fail('VALIDATION_ERROR','Invalid audit log cursor.',422);
+ }
+ const range=cursor?' AND (al.created_at<? OR (al.created_at=? AND al.id<?))':'';
+ const params:unknown[]=[p.organizationId];
+ if(cursor)params.push(beforeAt,beforeAt,beforeId);
+ params.push(limit+1);
+ const rows=await c.env.DB.prepare(`SELECT al.id,al.actor_id AS actorId,u.email AS actorEmail,
+  al.action,al.target_id AS targetId,al.detail_json AS detailJson,al.created_at AS createdAt
+  FROM audit_log al LEFT JOIN users u ON u.id=al.actor_id
+  WHERE al.organization_id=?${range} ORDER BY al.created_at DESC,al.id DESC LIMIT ?`).bind(...params).all<{
+   id:string;actorId:string|null;actorEmail:string|null;action:string;targetId:string|null;detailJson:string|null;createdAt:number
+  }>();
+ const items=rows.results.slice(0,limit),last=items.at(-1);
+ return c.json({data:items,page:{cursor:rows.results.length>limit&&last?`${last.createdAt}:${last.id}`:null}});
 });
 
 export default auth;

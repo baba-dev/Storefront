@@ -72,6 +72,23 @@ export async function verifyCredential(c:ApiContext,input:CredentialInput,stored
  if(scheme==='pbkdf2'&&input.password&&c.env.APP_ENV==='development')return passwordVerify(input.password,stored);
  return false;
 }
+const PIN_SCHEME='pin1';
+async function pinMac(c:ApiContext,salt:Uint8Array,userId:string,organizationId:string,pin:string):Promise<Uint8Array>{
+ const key=await crypto.subtle.importKey('raw',utf8.encode(pepper(c)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ const material=utf8.encode(`storefront:pin:v1:${organizationId}:${userId}:${pin}`);
+ const message=new Uint8Array(salt.length+material.length);message.set(salt,0);message.set(material,salt.length);
+ return new Uint8Array(await crypto.subtle.sign('HMAC',key,message));
+}
+export async function hashPin(c:ApiContext,userId:string,organizationId:string,pin:string):Promise<string>{
+ const salt=random(16);
+ return `${PIN_SCHEME}$${base64(salt)}$${base64(await pinMac(c,salt,userId,organizationId,pin))}`;
+}
+export async function verifyPin(c:ApiContext,userId:string,organizationId:string,pin:string,stored:string|null|undefined):Promise<boolean>{
+ if(!stored)return false;
+ const [scheme,saltText,macText]=stored.split('$');
+ if(scheme!==PIN_SCHEME||!saltText||!macText)return false;
+ return equalConstantTime(await pinMac(c,unbase64(saltText),userId,organizationId,pin),unbase64(macText));
+}
 export function pepper(c:ApiContext):string{
  const key=c.env.SESSION_PEPPER;
  if(!key||key.length<32)return fail('SERVICE_NOT_CONFIGURED','Session encryption secret is not configured.',503);
@@ -116,7 +133,7 @@ export async function sessionContext(c:ApiContext):Promise<Principal|null>{
  const row=await c.env.DB.prepare(`SELECT s.id,s.user_id,s.organization_id,s.csrf_token,u.email,m.role
  FROM auth_sessions s JOIN users u ON u.id=s.user_id
  JOIN memberships m ON m.user_id=s.user_id AND m.organization_id=s.organization_id
- WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? LIMIT 1`)
+ WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND m.status='active' LIMIT 1`)
  .bind(tokenHash,now()).first<Row>();
  if(!row||!['owner','manager','cashier','inventory'].includes(row.role))return null;
  return {sessionId:row.id,userId:row.user_id,email:row.email,organizationId:row.organization_id,role:row.role as Principal['role'],csrfToken:row.csrf_token};

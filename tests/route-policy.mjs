@@ -13,14 +13,16 @@ export const routePolicy=Object.fromEntries(Object.entries({
  ],
  session:[
   'GET /auth/me','POST /auth/logout','POST /auth/select-organization',
+  'POST /auth/pin-switch','POST /auth/manager-override',
+  'GET /team/operators','POST /team/me/pin',
   'GET /organization','GET /stores','GET /registers'
  ],
  'members:manage':[
-  'PATCH /organization','POST /stores','PATCH /stores/:id','POST /registers',
+  'PATCH /organization','POST /stores','PATCH /stores/:id','POST /registers','PATCH /registers/:id',
   'GET /team','POST /team/invitations','GET /team/invitations',
-  'PATCH /team/:id','DELETE /team/:id'
+  'PATCH /team/:id','DELETE /team/:id','GET /audit-log'
  ],
- 'catalog:read':['GET /categories','GET /products','GET /products/:id','GET /variants','GET /media/:id'],
+ 'catalog:read':['GET /categories','GET /products','GET /products/:id','GET /variants','GET /media/:id','GET /pos/bootstrap'],
  'catalog:write':['POST /categories','PATCH /products/:id','PATCH /variants/:id','POST /media'],
  'catalog:price':['POST /products','POST /variants','POST /catalog/imports'],
  'inventory:read':[
@@ -28,18 +30,18 @@ export const routePolicy=Object.fromEntries(Object.entries({
  ],
  'purchasing:read':['GET /suppliers','GET /purchase-orders','GET /purchase-orders/:id'],
  'inventory:write':[
-  'POST /inventory/adjustments','POST /inventory/transfers','POST /inventory/transfers/:id/receive',
+  'POST /inventory/adjustments','POST /inventory/revalue','PATCH /inventory/threshold','POST /inventory/transfers','POST /inventory/transfers/:id/receive',
   'POST /suppliers','PATCH /suppliers/:id','POST /purchase-orders','POST /purchase-orders/:id/receive'
  ],
  'sales:create':['POST /checkout','GET /customers','POST /customers','GET /customers/:id'],
  'sales:read':['PATCH /customers/:id','GET /orders','GET /orders/:id','GET /orders/:id/receipt'],
  'sales:refund':['POST /orders/:id/returns','POST /offline-recovery/reviews'],
- 'register:open':['POST /register-sessions/open','GET /register-sessions/active'],
+ 'register:open':['GET /register-sessions','POST /register-sessions/open','GET /register-sessions/active','POST /register-sessions/:id/drawer-open'],
  'register:close':[
   'GET /register-sessions/:id/summary','GET /register-sessions/:id/cash-movements','POST /register-sessions/:id/cash-movements',
   'POST /register-sessions/:id/close'
  ],
- 'reports:read':['GET /reports/summary','GET /reports/products'],
+ 'reports:read':['GET /reports/summary','GET /reports/products','GET /reports/cashiers','GET /reports/valuation'],
  'billing:manage':['GET /billing/plan'],
  'integrations:manage':[
   'POST /integrations/woocommerce/connect','GET /integrations/woocommerce/status',
