@@ -245,6 +245,23 @@ test('job receipt survives interrupted upload and blocks a changed or foreign pa
  const firstDeliveryId=(await firstDelivery.json()).data.id as string;
  expect((await duplicateDelivery.json()).data.id).toBe(firstDeliveryId);
  expect(firstDeliveryId).not.toBe(original.data.id);
+ const forgedNewBatch=await request.post('/api/v1/catalog/imports',{
+  data:{...payload({...item,name:'Tampered supplier delivery'},'add',m.storeId,'update'),
+   jobId:firstDeliveryId,batchIndex:0},
+  headers:{'x-csrf-token':m.csrfToken}
+ });
+ expect(forgedNewBatch.status()).toBe(409);
+ expect((await forgedNewBatch.json()).error.code).toBe('IMPORT_PLAN_CONFLICT');
+ const malformedReference=await request.post(newDeliveryURL,{
+  data:{deliveryReference:'INV-INVALID\\nREFERENCE',confirmPhysicalReceipt:true},
+  headers:{'x-csrf-token':m.csrfToken}
+ });
+ expect(malformedReference.status()).toBe(422);
+ const withoutAttestation=await request.post(newDeliveryURL,{
+  data:{deliveryReference:'INV-MISSING-ACK',confirmPhysicalReceipt:false},
+  headers:{'x-csrf-token':m.csrfToken}
+ });
+ expect(withoutAttestation.status()).toBe(422);
  await submit(firstDeliveryId,crypto.randomUUID());
  const replay=await post<{data:{updated:Array<{stockDelta:number}>}}>(
   request,'/catalog/imports',{
