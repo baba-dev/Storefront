@@ -18,6 +18,22 @@ Cloudflare's D1 SQL export **blocks other database requests while it runs**. The
 
 Create a **private, unexposed R2 bucket** exclusively for D1 backups. Deny public access, require least privilege, choose retention/lifecycle and backup export security policy, and keep Cloudflare secrets out of logs. This workflow no longer uploads raw SQL as a short-lived Actions artifact. Restore evidence and hashes alone may be attached to workflow runs.
 
+## PR-L1: preflight before migration
+
+The read-only, pinned-main-SHA **Staging L1 preflight** workflow is documented in
+[staging-l1-preflight.md](staging-l1-preflight.md). It evaluates 16 no-PII
+aggregate checks on the live staging D1 database: 0034 catalog uniqueness,
+0035 tracking invariants, 0032 WAC backfill safety, 0031 transfer uniqueness,
+stock/ledger tenant scope, refunds, Woo sync integrity and register closure.
+A **NO_GO** or **REVIEW_REQUIRED** response fails the preflight without database
+writes. The protected staging migration workflow also runs L1 after its
+closed-shift gate and **before remote export** or schema changes. The local CI
+fixture suite is not evidence the remote staging data has passed.
+
+As of the December 1, 2026 staging deployment, eight migrations (0029–0036)
+were still pending. Re-run the read-only L1 action on the exact current main
+SHA and archive the sanitized report before scheduling L2 and L3.
+
 ## I1: migration deployment safety
 
 1. Code merges to `main` trigger `Deploy staging (pos.bababuilds.com)`, which typechecks, runs tests, builds assets, and **checks** that all checked-in D1 migrations have already been applied. This workflow has **no `d1 migrations apply` command**.
@@ -50,7 +66,7 @@ This local SQLite restore **does not prove a full D1 Time Travel restore** or an
 
 ## Exit criteria and unresolved release gates
 
-- All PR-I unit/negative tests, application CI and existing 11-suite real Worker matrix pass on the exact final PR head.
+- All PR-I unit/negative tests, application CI and existing 13-suite real Worker matrix pass on the exact final PR head.
 - No automatic remote schema mutation remains in the ordinary deploy workflow.
 - Backup workflow demonstrably restores a populated export in a disposable database, and remote R2 read-back SHA matches the exported bytes.
 - All manual environments, protected reviewers, credentials, dedicated staging tenant and alert ownership are configured **outside** Git.
