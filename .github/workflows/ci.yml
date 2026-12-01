@@ -44,11 +44,12 @@ jobs:
             .github/workflows/deploy-staging.yml \
             .github/workflows/deploy-d1-backup.yml \
             .github/workflows/staging-d1-migrate.yml \
+            .github/workflows/staging-l1-preflight.yml \
             .github/workflows/staging-acceptance.yml \
             .github/workflows/staging-ops-monitor.yml
       - name: Staging operation gates, fault injection and workflow safety
         run: |
-          node --test tests/d1-ops.test.mjs tests/staging-health.test.mjs tests/ops-metrics.test.mjs tests/staging-workflows.test.mjs tests/migration-immutability.test.mjs tests/staging-quiescence.test.mjs
+          node --test tests/d1-ops.test.mjs tests/staging-health.test.mjs tests/ops-metrics.test.mjs tests/staging-workflows.test.mjs tests/migration-immutability.test.mjs tests/staging-quiescence.test.mjs tests/staging-l1.test.mjs
           python3 -m unittest discover -s tests -p 'test_d1_restore_drill.py'
           python3 -m unittest discover -s tests -p 'test_stock_tracking_guard.py'
       - name: Reject rewrites or deletions of previously merged migrations
