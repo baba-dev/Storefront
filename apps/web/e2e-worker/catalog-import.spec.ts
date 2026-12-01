@@ -94,7 +94,7 @@ test('untracked variants with positive opening stock cannot create stock or prod
  const commit=await post<{data:{valid:boolean;errors:Array<{code:string}>}}>(
   request,'/catalog/imports',requestBody,m,200);
  expect(commit.data.valid).toBe(false);
- const variants=await get<{data:Array<{sku:string}>}>(request,'/variants',m);
+ const variants=await get<{data:Array<{sku:string}>}>(request,'/variants');
  expect(variants.data.find(v=>v.sku===sku)).toBeUndefined();
 });
 
