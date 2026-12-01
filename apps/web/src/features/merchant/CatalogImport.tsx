@@ -52,7 +52,7 @@ const FORMAT_META: Record<ImportFormat, { label: string; tone: 'info' | 'success
 };
 
 export function useCatalogImport(opts: { defaultStoreId?: string | null; categories?: string[] }) {
-  const { api, me } = useSession();
+  const { api, me, mode } = useSession();
   const stores = useQuery({ queryKey: ['stores'], queryFn: () => api.listStores(), staleTime: 60_000 });
   const org = me?.organization ?? null;
 
@@ -108,6 +108,7 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     setFileName(null);
     setPreview(null);
     setConfirmStockChange(false);
+    setConfirmNewDelivery(false);
     setError(null);
     if (!text.trim()) {
       setHeaders([]);
@@ -128,6 +129,7 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     setError(null);
     setPreview(null);
     setConfirmStockChange(false);
+    setConfirmNewDelivery(false);
     if (file.size > 10_000_000) {
       setError(describeError(new Error('Spreadsheets up to 10 MB are supported per upload.')));
       return;
@@ -271,6 +273,7 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     downloading,
     progress,
     recentJobs:recentJobs.data??[],
+    isLive:mode==='live',
     stockMode,
     confirmStockChange,
     deliveryMode,
@@ -287,10 +290,11 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     clearSource,
     downloadTemplate,
     setShowMapper,
-    setOverrideWooMapping: (val: boolean) => { setOverrideWooMapping(val); setPreview(null); },
+    setOverrideWooMapping: (val: boolean) => { setOverrideWooMapping(val); setPreview(null);setConfirmNewDelivery(false); },
     updateMappingField: (key: ImportFieldKey, colIndex: number) => {
       setMapping((prev) => (prev ? { ...prev, [key]: colIndex } : prev));
       setPreview(null);
+      setConfirmNewDelivery(false);
     },
     setExistingSkuMode: (mode: ExistingSkuMode) => {
       setExistingSkuMode(mode); setPreview(null); setConfirmStockChange(false);
@@ -474,7 +478,7 @@ export function CatalogImportBody({
         ) : null}
       </div>
 
-      {state.existingSkuMode==='update'&&state.stockMode==='add'?(
+      {state.isLive&&state.existingSkuMode==='update'&&state.stockMode==='add'?(
         <div className="sf-panel stack" style={{padding:'12px 14px'}}>
           <strong>Physical delivery intent</strong>
           <Field label="How should this upload be handled?">
