@@ -145,7 +145,7 @@ export type WooStatus = {
 export type WooEvent = { id: Id; type: string; status: 'ok' | 'retrying' | 'failed'; at: string; message?: string | null; attempts?: number };
 export type ExistingSkuMode = 'ignore' | 'update';
 export type ImportStockMode = 'preserve' | 'add' | 'set';
-export type ImportJobSummary = {id:string;storeId:string|null;existingSkuMode:string;stockMode:ImportStockMode;totalBatches:number;appliedBatches:number;createdAt:number;updatedAt:number;completedAt:number|null};
+export type ImportJobSummary = {id:string;storeId:string|null;existingSkuMode:string;stockMode:ImportStockMode;totalBatches:number;appliedBatches:number;createdAt:number;updatedAt:number;completedAt:number|null;sourceJobId?:string|null;deliveryReference?:string|null};
 
 export type ImportFormat = 'woocommerce' | 'storefront' | 'custom';
 
@@ -200,6 +200,7 @@ export type ImportCommitResult = {
   categoriesCreated?: string[];
   recoveredBatches?: number;
   jobId?: string;
+  deliveryReference?: string;
 };
 
 export type Transfer = { id: Id; fromStoreId: Id; toStoreId: Id; status: 'in_transit' | 'received'; lines: { variantId: Id; quantity: number }[]; createdAt: string; receivedAt?: string | null };
@@ -261,7 +262,7 @@ export interface Api {
   findVariantByCode(code: string): Promise<Variant | null>;
   previewImport(input: string | ImportRequest): Promise<ImportPreview>;
   listImportJobs(): Promise<ImportJobSummary[]>;
-  commitImport(importId: Id, opts?: { onProgress?: (done: number, total: number) => void }): Promise<ImportCommitResult>;
+  commitImport(importId: Id, opts?: { onProgress?: (done: number, total: number) => void; newDeliveryReference?: string }): Promise<ImportCommitResult>;
   listInventory(storeId: Id): Promise<InventoryItem[]>;
   updateStockThreshold(body: { storeId: Id; variantId: Id; lowStockThreshold: number }): Promise<void>;
   listMovements(storeId: Id, variantId?: Id): Promise<InventoryMovement[]>;
