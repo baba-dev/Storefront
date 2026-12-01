@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { can, allocateCogsOutflow, generateInternalEan13 } from '@storefront/domain';
+import { can, allocateCogsOutflow, expandBarcodeLookupCandidates, generateInternalEan13, validateRawBarcodeString } from '@storefront/domain';
 import { productInputSchema } from '@storefront/contracts';
 import { sha256 } from './security';
 import type { AppEnv, ApiContext } from './types';
@@ -8,10 +8,18 @@ import { asData,apiId,now,fail,jsonBody,pageLimit,parseBody,principal,requirePer
 
 const catalog=new Hono<AppEnv>();
 const id=z.string().uuid();
+const optionalBarcode=z.string().trim().max(80).nullish().transform(v=>{
+ const clean=v?.trim()??'';
+ return clean===''?null:clean;
+}).superRefine((val,ctx)=>{
+ if(!val)return;
+ const err=validateRawBarcodeString(val);
+ if(err)ctx.addIssue({code:z.ZodIssueCode.custom,message:err});
+});
 const categoryInput=z.object({name:z.string().trim().min(1).max(100)});
 const variantInput=z.object({
  productId:id, name:z.string().trim().min(1).max(180),
- sku:z.string().trim().max(80).nullish(),barcode:z.string().trim().max(80).nullish(),
+ sku:z.string().trim().max(80).nullish(),barcode:optionalBarcode,
  unit:z.string().trim().min(1).max(24).default('pcs'),taxCode:z.string().trim().max(32).nullish(),
  priceMinor:z.number().int().nonnegative().safe(),costMinor:z.number().int().nonnegative().safe().default(0),taxRateBps:z.number().int().min(0).max(10000).default(0),
  taxMode:z.enum(['exclusive','inclusive']).default('exclusive'),trackStock:z.boolean().default(true)
@@ -71,7 +79,7 @@ catalog.get('/products',async c=>{
 });
 catalog.post('/products',async c=>{
  const p=requirePermission(c,'catalog:price'),body=parseBody(await jsonBody(c),productInputSchema.extend({
-  categoryId:id.nullish(),variantName:z.string().max(180).optional(),barcode:z.string().max(80).optional(),
+  categoryId:id.nullish(),variantName:z.string().max(180).optional(),barcode:optionalBarcode,
   description:z.string().trim().max(1000).nullish(),brand:z.string().trim().max(120).nullish(),
   unit:z.string().trim().min(1).max(24).default('pcs'),taxCode:z.string().trim().max(32).nullish()
  }));
@@ -125,12 +133,14 @@ catalog.patch('/products/:id',async c=>{
  return c.json(asData({id:row.id,...next}));
 });
 catalog.get('/variants',async c=>{
- const p=requirePermission(c,'catalog:read'),search=(c.req.query('sku')??c.req.query('barcode')??'').slice(0,80);
+ const p=requirePermission(c,'catalog:read'),search=(c.req.query('sku')??c.req.query('barcode')??'').trim().slice(0,80);
  const productId=c.req.query('productId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
+ const candidates=search?expandBarcodeLookupCandidates(search).slice(0,10):[];
+ const barcodeClause=candidates.length?`v.barcode IN (${candidates.map(()=>'?').join(',')})`:'0=1';
  const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock
  FROM variants v WHERE v.organization_id=? AND (?='' OR v.product_id=?)
- AND (?='' OR v.sku=? OR v.barcode=?) AND v.id>? ORDER BY v.id LIMIT ?`)
- .bind(p.organizationId,productId,productId,search,search,search,cursor,limit+1).all();
+ AND (?='' OR v.sku=? OR ${barcodeClause}) AND v.id>? ORDER BY v.id LIMIT ?`)
+ .bind(p.organizationId,productId,productId,search,search,...candidates,cursor,limit+1).all();
  const data=rows.results as Record<string,unknown>[];
  return c.json({data:p.role==='cashier'?data.slice(0,limit).map(({costMinor,...row})=>row):data.slice(0,limit),page:{cursor:data.length>limit?String(data[limit-1]?.id):null}});
 });
@@ -412,7 +422,7 @@ catalog.post('/catalog/imports',async c=>{
  const importVariantSchema=z.object({
   variantName:z.string().trim().min(1).max(180).optional(),
   sku:z.string().trim().min(1).max(80),
-  barcode:z.string().trim().max(80).nullish(),
+  barcode:optionalBarcode,
   unit:z.string().trim().min(1).max(24).default('pcs'),
   taxCode:z.string().trim().max(32).nullish(),
   priceMinor:z.number().int().nonnegative().safe(),
@@ -525,6 +535,16 @@ catalog.post('/catalog/imports',async c=>{
 
  const skipped:{index:number;sku:string;reason:string}[]=[];
  let needsStore=false,newProductsCount=0,iCursor=0;
+ const updatedFinalBarcodes=new Map<string,string|null>();
+ for(const prod of productsInput){
+  for(const v of prod.variants){
+   const match=existingBySkuLower.get(v.sku.toLowerCase());
+   if(match&&body.existingSkuMode==='update'){
+    updatedFinalBarcodes.set(match.id,v.barcode?.trim()||null);
+   }
+  }
+ }
+ const swapReleaseVariantIds=new Set<string>();
  const plan=productsInput.map(prod=>{
   const prodStart=iCursor;
   const variantPlans=prod.variants.map(v=>{
@@ -533,7 +553,12 @@ catalog.post('/catalog/imports',async c=>{
    const cleanBarcode=v.barcode?.trim()||undefined;
    const barcodeOwner=cleanBarcode?existingByBarcode.get(cleanBarcode):undefined;
    if(barcodeOwner&&barcodeOwner.id!==match?.id){
-    errors.push({index:idx,code:'EXISTING_BARCODE',message:`Barcode "${cleanBarcode}" is already assigned to SKU ${barcodeOwner.sku??barcodeOwner.id}.`});
+    const ownerRelinquishes=updatedFinalBarcodes.has(barcodeOwner.id)&&updatedFinalBarcodes.get(barcodeOwner.id)!==cleanBarcode;
+    if(ownerRelinquishes){
+     swapReleaseVariantIds.add(barcodeOwner.id);
+    }else{
+     errors.push({index:idx,code:'EXISTING_BARCODE',message:`Barcode "${cleanBarcode}" is already assigned to SKU ${barcodeOwner.sku??barcodeOwner.id}.`});
+    }
    }
    if(match){
     if(body.existingSkuMode==='strict'){
@@ -591,6 +616,9 @@ catalog.post('/catalog/imports',async c=>{
 
  for(const cat of categoriesCreated){
   stmts.push(c.env.DB.prepare('INSERT INTO categories(id,organization_id,name) VALUES(?,?,?)').bind(cat.id,p.organizationId,cat.name));
+ }
+ for(const swapId of swapReleaseVariantIds){
+  stmts.push(c.env.DB.prepare('UPDATE variants SET barcode=NULL WHERE id=? AND organization_id=?').bind(swapId,p.organizationId));
  }
 
  const created:{productId:string;variantId:string;sku:string}[]=[];
@@ -677,7 +705,7 @@ catalog.post('/catalog/imports',async c=>{
 const barcodeAssignItem=z.object({
  variantId:id.optional(),
  sku:z.string().trim().min(1).max(80).optional(),
- barcode:z.string().trim().max(80).nullish(),
+ barcode:optionalBarcode,
  autoGenerate:z.boolean().default(false),
 }).refine(x=>Boolean(x.variantId||x.sku),{message:'Specify variantId or sku.'});
 
@@ -782,28 +810,30 @@ catalog.post('/catalog/barcodes',async c=>{
   assigned.push({variantId:target.id,sku:target.sku,barcode:clean});
  }
 
- // Verify freshly generated 20x candidates do not collide with any pre-existing org barcode in D1.
- if(generatedCandidates.length>0){
+ // Verify freshly generated 20x candidates do not collide with any pre-existing org barcode in D1 (up to 3 bounded checks).
+ let pendingCheck=[...generatedCandidates];
+ for(let round=0;round<3&&pendingCheck.length>0;round+=1){
   const collisions=new Set<string>();
-  for(let i=0;i<generatedCandidates.length;i+=80){
-   const slice=generatedCandidates.slice(i,i+80);
+  for(let i=0;i<pendingCheck.length;i+=80){
+   const slice=pendingCheck.slice(i,i+80);
    const marks=slice.map(()=>'?').join(',');
    const hit=await c.env.DB.prepare(`SELECT barcode FROM variants WHERE organization_id=? AND barcode IN (${marks})`)
     .bind(p.organizationId,...slice).all<{barcode:string}>();
    for(const r of hit.results)collisions.add(r.barcode);
   }
-  if(collisions.size>0){
-   for(const u of updates){
-    if(u.barcode&&collisions.has(u.barcode)){
-     let next=generateInternalEan13(reservedBarcodes);
-     while(collisions.has(next))next=generateInternalEan13(reservedBarcodes);
-     reservedBarcodes.add(next);
-     u.barcode=next;
-     const a=assigned.find(x=>x.variantId===u.variantId);
-     if(a)a.barcode=next;
-    }
+  if(collisions.size===0)break;
+  const rerolled:string[]=[];
+  for(const u of updates){
+   if(u.barcode&&collisions.has(u.barcode)){
+    const next=generateInternalEan13(reservedBarcodes);
+    reservedBarcodes.add(next);
+    u.barcode=next;
+    rerolled.push(next);
+    const a=assigned.find(x=>x.variantId===u.variantId);
+    if(a)a.barcode=next;
    }
   }
+  pendingCheck=rerolled;
  }
 
  if(body.dryRun||errors.length>0){

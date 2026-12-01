@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Copy, Printer, Share2, Banknote } from 'lucide-react';
 import { Button, Select, useToast } from '@storefront/ui';
 import type { Receipt as ReceiptData } from '../../api';
@@ -115,7 +116,14 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
             } catch { /* user cancelled share */ }
           }}>{typeof navigator.share === 'function' ? 'Share' : 'Copy text'}</Button>
       </div>
-      <div className="receipt-sheet" data-paper={paper} aria-hidden="true"><ReceiptView receipt={receipt} paper={paper} demo={demo} provisionalLabel={provisionalLabel} printCopy /></div>
+      {typeof document !== 'undefined'
+        ? createPortal(
+            <div className="receipt-sheet" data-paper={paper} aria-hidden="true">
+              <ReceiptView receipt={receipt} paper={paper} demo={demo} provisionalLabel={provisionalLabel} printCopy />
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

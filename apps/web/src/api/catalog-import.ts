@@ -64,12 +64,39 @@ export type ParsedCatalogResult = {
   warningCount: number;
 };
 
+export const MAX_IMPORT_ROWS = 5000;
+
+function detectCsvDelimiter(text: string): ',' | ';' | '\t' {
+  let quoted = false;
+  let commas = 0;
+  let semis = 0;
+  let tabs = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i]!;
+    if (c === '"') {
+      if (quoted && text[i + 1] === '"') { i += 1; continue; }
+      quoted = !quoted;
+    } else if (!quoted) {
+      if (c === ',') commas += 1;
+      else if (c === ';') semis += 1;
+      else if (c === '\t') tabs += 1;
+      else if (c === '\r' || c === '\n') {
+        if (commas > 0 || semis > 0 || tabs > 0) break;
+      }
+    }
+  }
+  if (commas === 0 && tabs > 0 && tabs >= semis) return '\t';
+  if (commas === 0 && semis > 0) return ';';
+  return ',';
+}
+
 export function parseCsvCells(source: string): string[][] {
   const result: string[][] = [];
   let row: string[] = [];
   let cell = '';
   let quoted = false;
   const text = source.replace(/^\uFEFF/, '');
+  const delimiter = detectCsvDelimiter(text);
   for (let i = 0; i < text.length; i += 1) {
     const c = text[i]!;
     if (c === '"') {
@@ -83,7 +110,7 @@ export function parseCsvCells(source: string): string[][] {
       } else {
         throw new Error('Invalid CSV quoting at character ' + (i + 1));
       }
-    } else if (c === ',' && !quoted) {
+    } else if (c === delimiter && !quoted) {
       row.push(cell);
       cell = '';
     } else if ((c === '\r' || c === '\n') && !quoted) {
@@ -565,6 +592,9 @@ export function parseBarcodeAssociationMatrix(
   } = {},
 ): ParsedCatalogResult {
   if (matrix.length < 2) throw new Error('Spreadsheet needs a header row and at least one SKU row.');
+  if (matrix.length - 1 > MAX_IMPORT_ROWS) {
+    throw new Error(`Spreadsheets with up to ${MAX_IMPORT_ROWS.toLocaleString()} rows are supported per upload.`);
+  }
   const [headerRow = [], ...bodyRows] = matrix;
   const headers = headerRow.map((h) => h.trim());
   const mapping = opts.mapping ?? suggestColumnMapping(headers);
@@ -681,6 +711,9 @@ export function parseSpreadsheetMatrix(
     return parseBarcodeAssociationMatrix(matrix, opts);
   }
   if (matrix.length < 2) throw new Error('Spreadsheet needs a header row and at least one product row.');
+  if (matrix.length - 1 > MAX_IMPORT_ROWS) {
+    throw new Error(`Spreadsheets with up to ${MAX_IMPORT_ROWS.toLocaleString()} rows are supported per upload.`);
+  }
   const [headerRow = [], ...bodyRows] = matrix;
   const headers = headerRow.map((h) => h.trim());
   const format = opts.forceStandard ? 'storefront' : detectImportFormat(headers);

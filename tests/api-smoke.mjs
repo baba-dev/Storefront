@@ -477,4 +477,26 @@ assert.equal(dupBarcodeDry.data.data.errors[0].code,'EXISTING_BARCODE');
 // Cashier role is forbidden from mutating barcodes
 await req('POST','/catalog/barcodes',{items:[{sku:'ESP-250-'+trace,autoGenerate:true}]},cogsCashier,403);
 
-console.log('Storefront API smoke passed: session auth, CSRF, tenant boundaries, catalog, stock, concurrent checkout, order, return, cash reconciliation, COGS valuation, Excel/WooCommerce import and barcode association/generation.');
+// Production hardening: scientific-notation rejection (422), UPC-A <-> leading-zero EAN-13 scanner lookup & intra-batch swap
+await req('POST','/catalog/barcodes',{items:[{sku:'ESP-250-'+trace,barcode:'8.90123E+12'}]},owner,422);
+
+const upcTestBarcode='0036000291452';
+await req('POST','/catalog/barcodes',{items:[{sku:'ESP-250-'+trace,barcode:upcTestBarcode}]},owner,200);
+const upcScanHit=await req('GET','/variants?barcode=036000291452',undefined,owner);
+assert.equal(upcScanHit.data.data.some(v=>v.sku==='ESP-250-'+trace),true);
+
+// Intra-batch barcode swap under existingSkuMode: 'update' must not collide mid-batch
+const swapBatch={
+  dryRun:false,storeId:owner.storeId,existingSkuMode:'update',
+  products:[{
+    name:'House Espresso '+trace,
+    variants:[
+      {variantName:'250g',sku:'ESP-250-'+trace,barcode:genBarcode,priceMinor:28000,costMinor:15000},
+      {variantName:'1kg',sku:'ESP-1KG-'+trace,barcode:upcTestBarcode,priceMinor:85000,costMinor:42000}
+    ]
+  }]
+};
+const swapRes=await req('POST','/catalog/imports',swapBatch,owner,201);
+assert.equal(swapRes.data.data.updated.length,2);
+
+console.log('Storefront API smoke passed: session auth, CSRF, tenant boundaries, catalog, stock, concurrent checkout, order, return, cash reconciliation, COGS valuation, Excel/WooCommerce import and barcode hardening.');

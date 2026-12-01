@@ -1,5 +1,6 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
+import { expandBarcodeLookupCandidates } from '@storefront/domain';
 import type {
   Api, AuditLogEntry, BarcodeAssociationItem, BulkBarcodeResult, CashierReportRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
   ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
@@ -240,7 +241,8 @@ export const liveApi: Api = {
   },
   findVariantByCode: async (code) => {
     const found = await many<ServerVariant>('/api/v1/variants' + qs({ barcode: code }));
-    const match = found.find((v) => v.barcode === code || v.sku === code);
+    const candidates = expandBarcodeLookupCandidates(code);
+    const match = found.find((v) => v.sku === code || (v.barcode && candidates.includes(v.barcode)));
     return match ? normalizeVariant(match) : null;
   },
   associateBarcodes: async (items, opts): Promise<BulkBarcodeResult> => {

@@ -1,3 +1,5 @@
+import { expandBarcodeLookupCandidates } from '@storefront/domain';
+
 export type Searchable = { id?: string; name: string; sku?: string; barcode?: string | null };
 
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
@@ -29,18 +31,21 @@ export function scoreText(query: string, text: string): number {
 export function fuzzySearch<T extends Searchable>(items: readonly T[], query: string, limit = 60): T[] {
   const q = query.trim();
   if (!q) return items.slice(0, limit);
+  const candidates = expandBarcodeLookupCandidates(q).map(norm);
   const scored: { item: T; score: number }[] = [];
   for (const item of items) {
-    const exact = (item.barcode && norm(item.barcode) === norm(q)) || (item.sku && norm(item.sku) === norm(q));
+    const exact = (item.barcode && candidates.includes(norm(item.barcode))) || (item.sku && norm(item.sku) === norm(q));
     const score = exact ? 1000 : Math.max(scoreText(q, item.name), item.sku ? scoreText(q, item.sku) * 0.9 : 0, item.barcode ? scoreText(q, item.barcode) * 0.9 : 0);
     if (score > 0) scored.push({ item, score });
   }
   return scored.sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name)).slice(0, limit).map((s) => s.item);
 }
 
-/** Exact barcode or SKU hit, used by scanners and Enter-to-add. */
+/** Exact barcode or SKU hit (including UPC-A/EAN-13 leading-zero variants), used by scanners and Enter-to-add. */
 export function exactMatch<T extends Searchable>(items: readonly T[], code: string): T | undefined {
-  const c = norm(code.trim());
-  if (!c) return undefined;
-  return items.find((i) => (i.barcode && norm(i.barcode) === c) || (i.sku && norm(i.sku) === c));
+  const clean = code.trim();
+  if (!clean) return undefined;
+  const c = norm(clean);
+  const candidates = expandBarcodeLookupCandidates(clean).map(norm);
+  return items.find((i) => (i.barcode && candidates.includes(norm(i.barcode))) || (i.sku && norm(i.sku) === c));
 }

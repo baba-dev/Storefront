@@ -163,4 +163,20 @@ describe('Excel template, WooCommerce CSV & custom spreadsheet import',()=>{
   expect(assoc.associationItems?.[1]?.barcode?.startsWith('20')).toBe(true);
   expect(isValidEan13(assoc.associationItems![1]!.barcode!)).toBe(true);
  });
+
+ it('auto-detects semicolon and tab CSV delimiters and rejects files > 5,000 rows',()=>{
+  const semi=parseSpreadsheetMatrix(
+   parseCsvCells('Name;SKU;Price;Barcode\nEspresso;ESP-9;150;8901234567890\n'),
+   {currency:'INR'},
+  );
+  expect(semi.errorCount).toBe(0);
+  expect(semi.products[0]?.name).toBe('Espresso');
+
+  const tsv=parseBarcodeAssociationMatrix(parseCsvCells('SKU\tBarcode\nESP-9\t42\n'));
+  expect(tsv.errorCount).toBe(0);
+  expect(tsv.associationItems?.[0]?.barcode).toBe('0000000000420');
+
+  const huge:string[][]=[['Name','SKU','Price'],...Array.from({length:5001},(_,i)=>[`P${i}`,`S${i}`,'10'])];
+  expect(()=>parseSpreadsheetMatrix(huge,{currency:'INR'})).toThrow(/5,000/);
+ });
 });

@@ -6,7 +6,7 @@
  */
 import {
   allocateCogsOutflow, allocateLandedCost, allocateReturnCogs, calculateCart, calculateMarginBps, can,
-  fiscalYearCode, formatOrderNumber, generateInternalEan13, prorateLineLandedCost, quoteSale, type SaleVariant, type StorefrontRole,
+  expandBarcodeLookupCandidates, fiscalYearCode, formatOrderNumber, generateInternalEan13, prorateLineLandedCost, quoteSale, validateRawBarcodeString, type SaleVariant, type StorefrontRole,
 } from '@storefront/domain';
 import { StorefrontApiError } from '../../lib/api';
 import type { CatalogImportProductInput } from '@storefront/contracts';
@@ -141,6 +141,11 @@ function applyBarcodeBatch(
       continue;
     }
     if (clean) {
+      const bad = validateRawBarcodeString(clean);
+      if (bad) {
+        errors.push({ index: i, code: 'INVALID_BARCODE', message: bad });
+        continue;
+      }
       const owner = existingBarcodeOwner.get(clean);
       if (owner && owner.id !== target.id) {
         errors.push({ index: i, code: 'EXISTING_BARCODE', message: `Barcode "${clean}" is already assigned to SKU ${owner.sku}.` });
@@ -310,7 +315,10 @@ export const demoApi: Api = {
     const v: Variant = { ...rest, unit: rest.unit ?? 'pcs', taxCode: rest.taxCode ?? null, id: uid(), productId: p.id }; p.variants.push(v); return v;
   }, 'catalog:write'),
   updateVariant: (idv, body) => run(() => { const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found'); Object.assign(hit.v, body); return hit.v as Variant; }, 'catalog:write'),
-  findVariantByCode: (code) => run(() => allVariants().find(({ v }) => v.barcode === code || v.sku === code)?.v ?? null, 'catalog:read'),
+  findVariantByCode: (code) => run(() => {
+    const candidates = expandBarcodeLookupCandidates(code);
+    return allVariants().find(({ v }) => v.sku === code || (v.barcode && candidates.includes(v.barcode)))?.v ?? null;
+  }, 'catalog:read'),
   associateBarcodes: (items, opts) => run(() => applyBarcodeBatch(items, opts), 'catalog:write'),
   previewImport: (input: string | ImportRequest): Promise<ImportPreview> => run(() => {
     const parsed = parseImportRequest(input, {

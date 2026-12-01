@@ -137,13 +137,12 @@
 .sf-barcode-label[data-style="minimal"] .lbl-title { border-bottom: 1px solid #e2e8f0; padding-bottom: 3px; }
 .sf-barcode-label[data-style="warehouse"] { border-style: solid; border-color: #0f172a; }
 @media print {
-  body * { visibility: hidden; }
-  .receipt-sheet, .receipt-sheet *, .label-sheet, .label-sheet * { visibility: visible; }
-  .receipt-sheet, .label-sheet { display: block; position: absolute; inset: 0 auto auto 0; width: 100%; }
+  body > *:not(.receipt-sheet):not(.label-sheet) { display: none !important; }
+  .receipt-sheet, .label-sheet { display: block !important; position: static; width: 100%; }
   .receipt-sheet .receipt { border: 0; max-width: none; padding: 0; margin: 0; }
   .receipt-sheet[data-paper="thermal"] .receipt { width: 72mm; max-width: 72mm; }
   .label-sheet-grid { display: grid; justify-content: start; align-content: start; }
-  .label-sheet .sf-barcode-label { border-radius: 0; }
+  .label-sheet .sf-barcode-label { border-radius: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   @page { margin: 6mm; }
   .demo-banner { display: none !important; }
 }

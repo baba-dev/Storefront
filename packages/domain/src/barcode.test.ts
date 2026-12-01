@@ -3,6 +3,7 @@ import {
   CODE128_PATTERNS,
   computeGs1CheckDigit,
   encodeBarcode,
+  expandBarcodeLookupCandidates,
   generateInternalEan13,
   isValidEan13,
   isValidEan8,
@@ -103,5 +104,14 @@ describe('GS1 & Code-128 barcode engine', () => {
     expect(sku.fallbackReason).toBeTruthy();
     expect(sku.modules.startsWith('11010010000')).toBe(true); // Start B (104: 211214)
     expect(sku.modules.endsWith('1100011101011')).toBe(true); // Stop (106: 2331112)
+  });
+
+  it('expands UPC-A, leading-zero EAN-13 and short numeric lookup candidates cleanly', () => {
+    expect(expandBarcodeLookupCandidates('036000291452')).toContain('0036000291452');
+    expect(expandBarcodeLookupCandidates('0036000291452')).toContain('036000291452');
+    const padded = padToEan13('42').ean13;
+    expect(expandBarcodeLookupCandidates('42')).toContain(padded);
+    expect(expandBarcodeLookupCandidates(padded)).toContain('42');
+    expect(expandBarcodeLookupCandidates('SKU-ABC')).toEqual(['SKU-ABC']);
   });
 });

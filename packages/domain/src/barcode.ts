@@ -134,20 +134,51 @@ export function padToEan13(rawDigits: string): { ean13: string; checkDigitAppend
   return { ean13: base12 + computeGs1CheckDigit(base12), checkDigitAppended: true };
 }
 
+function randomDigit(): number {
+  const c = (globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } }).crypto;
+  if (c && typeof c.getRandomValues === 'function') {
+    const buf = new Uint8Array(4);
+    for (let k = 0; k < 8; k += 1) {
+      c.getRandomValues(buf);
+      for (const byte of buf) {
+        if (byte < 250) return byte % 10;
+      }
+    }
+  }
+  return Math.floor(Math.random() * 10);
+}
+
 /**
- * Generates a valid GS1 in-store EAN-13 (`20` prefix + 10 zero-padded digits + check digit).
+ * Generates a valid GS1 in-store EAN-13 (`20` prefix + 10 cryptographically random digits + check digit).
  * Prefixes `200`-`299` are reserved by GS1 for restricted in-store retail use so they never clash with manufacturer GTINs.
  */
 export function generateInternalEan13(existingBarcodes?: ReadonlySet<string>): string {
   for (let attempt = 0; attempt < 128; attempt += 1) {
     let body = '20';
     for (let i = 0; i < 10; i += 1) {
-      body += String(Math.floor(Math.random() * 10));
+      body += String(randomDigit());
     }
     const candidate = body + computeGs1CheckDigit(body);
     if (!existingBarcodes?.has(candidate)) return candidate;
   }
   throw new Error('Could not allocate a unique internal EAN-13 barcode.');
+}
+
+/** Detects corrupted spreadsheet exports or unsafe control characters in raw barcode values. */
+export function validateRawBarcodeString(trimmed: string): string | null {
+  if (/^[+-]?\d+(?:\.\d+)?[eE][+-]?\d+$/.test(trimmed)) {
+    return `Barcode "${trimmed}" was formatted as Excel scientific notation. Reformat the column as Text and re-export.`;
+  }
+  if (/^#(?:N\/A|(?:VALUE|REF|NAME|NUM|DIV\/0|NULL|SPILL)!)$/i.test(trimmed)) {
+    return `Barcode contains spreadsheet error "${trimmed}".`;
+  }
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) {
+    return 'Barcode cannot contain control characters, tabs, or line breaks.';
+  }
+  if (trimmed.length > 80) {
+    return 'Barcode exceeds maximum length of 80 characters.';
+  }
+  return null;
 }
 
 /** Normalizes and validates an imported spreadsheet/scanner barcode string without silent Excel corruption. */
@@ -157,21 +188,8 @@ export function normalizeImportedBarcode(
 ): NormalizedBarcodeResult {
   const trimmed = raw.trim();
   if (!trimmed) return { barcode: null };
-  if (/^[+-]?\d+(?:\.\d+)?[eE][+-]?\d+$/.test(trimmed)) {
-    return {
-      barcode: null,
-      error: `Barcode "${trimmed}" was formatted as Excel scientific notation. Reformat the column as Text and re-export.`,
-    };
-  }
-  if (/^#(?:N\/A|(?:VALUE|REF|NAME|NUM|DIV\/0|NULL|SPILL)!)$/i.test(trimmed)) {
-    return { barcode: null, error: `Barcode contains spreadsheet error "${trimmed}".` };
-  }
-  if (/[\r\n\t]/.test(trimmed)) {
-    return { barcode: null, error: 'Barcode cannot contain tabs or line breaks.' };
-  }
-  if (trimmed.length > 80) {
-    return { barcode: null, error: 'Barcode exceeds maximum length of 80 characters.' };
-  }
+  const bad = validateRawBarcodeString(trimmed);
+  if (bad) return { barcode: null, error: bad };
 
   if (/^\d+$/.test(trimmed)) {
     if (trimmed.length === 13) {
@@ -423,4 +441,33 @@ export function encodeBarcode(
     guardIndices: new Set(),
     fallbackReason: 'Alphanumeric SKU/code rendered as Code-128.',
   };
+}
+
+/**
+ * Expands a scanned barcode or code query to include equivalent GS1 representations:
+ * - 12-digit UPC-A <-> '0' + 12-digit EAN-13
+ * - <13-digit numeric <-> zero-padded 13-digit EAN-13 (and reverse unpadded match for valid zero-prefixed EAN-13s)
+ */
+export function expandBarcodeLookupCandidates(rawCode: string): string[] {
+  const clean = rawCode.trim();
+  if (!clean) return [];
+  const out = new Set<string>([clean]);
+  if (/^\d{12}$/.test(clean) && isValidUpcA(clean)) {
+    out.add('0' + clean);
+  }
+  if (/^0\d{12}$/.test(clean) && isValidEan13(clean)) {
+    out.add(clean.slice(1));
+  }
+  if (/^\d{1,12}$/.test(clean)) {
+    try {
+      out.add(padToEan13(clean).ean13);
+    } catch {
+      // Ignore unexpected overflow
+    }
+  }
+  if (/^0{2,}\d+$/.test(clean) && clean.length === 13 && isValidEan13(clean)) {
+    const trimmed = clean.slice(0, 12).replace(/^0+/, '');
+    if (trimmed) out.add(trimmed);
+  }
+  return [...out];
 }

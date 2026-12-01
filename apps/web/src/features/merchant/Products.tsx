@@ -12,7 +12,7 @@ import { BarcodeLabelStudio } from './BarcodeLabelStudio';
 import { CatalogImportBody, useCatalogImport } from './CatalogImport';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
-import { calculateMarginBps, generateInternalEan13 } from '@storefront/domain';
+import { calculateMarginBps, generateInternalEan13, validateRawBarcodeString } from '@storefront/domain';
 import { formatMoney, minorDigits, parseMajor } from '../../lib/money';
 
 type VariantDraft = { id?: string; name: string; sku: string; barcode: string; unit: string; taxCode: string; price: string; cost: string; taxPct: string; taxMode: 'exclusive' | 'inclusive'; trackStock: boolean };
@@ -38,8 +38,9 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
     price: parseMajor(v.price, currency, locale),
     cost: v.cost.trim() === '' ? 0 : parseMajor(v.cost, currency, locale),
     tax: v.taxPct === '' ? undefined : Math.round(Number(v.taxPct) * 100),
+    barcodeError: v.barcode.trim() ? validateRawBarcodeString(v.barcode.trim()) : null,
   }));
-  const invalid = !name.trim() || variants.some((v, i) => !v.sku.trim() || !v.name.trim() || parsed[i]!.price === null || parsed[i]!.cost === null || (parsed[i]!.tax !== undefined && !(parsed[i]!.tax! >= 0 && parsed[i]!.tax! <= 10000)));
+  const invalid = !name.trim() || variants.some((v, i) => !v.sku.trim() || !v.name.trim() || Boolean(parsed[i]!.barcodeError) || parsed[i]!.price === null || parsed[i]!.cost === null || (parsed[i]!.tax !== undefined && !(parsed[i]!.tax! >= 0 && parsed[i]!.tax! <= 10000)));
 
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
@@ -138,7 +139,7 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
             <div className="sf-form-grid">
               <Field label="Variant name" required><Input value={v.name} disabled={readOnly} onChange={(e) => upd(i, { name: e.target.value })} /></Field>
               <Field label="SKU" required><Input value={v.sku} disabled={readOnly} onChange={(e) => upd(i, { sku: e.target.value })} /></Field>
-              <Field label="Barcode">
+              <Field label="Barcode" error={parsed[i]!.barcodeError ?? undefined}>
                 <div className="row" style={{ gap: 6 }}>
                   <Input value={v.barcode} inputMode="numeric" disabled={readOnly} onChange={(e) => upd(i, { barcode: e.target.value })} style={{ flex: 1 }} />
                   {!readOnly ? (

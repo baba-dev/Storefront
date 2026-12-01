@@ -46,6 +46,14 @@ describe('fuzzy search', () => {
     expect(exactMatch(items, 'mug-007')?.id).toBe('2');
     expect(exactMatch(items, 'mug')).toBeUndefined();
   });
+  it('exactMatch resolves UPC-A <-> leading-zero EAN-13 and short padded numeric codes', () => {
+    const gs1Items = [
+      { id: 'u1', name: 'Soda', sku: 'SODA-1', barcode: '0036000291452' },
+      { id: 's1', name: 'Cookie', sku: 'COOK-1', barcode: '42' },
+    ];
+    expect(exactMatch(gs1Items, '036000291452')?.id).toBe('u1');
+    expect(exactMatch(gs1Items, '0000000000420')?.id).toBe('s1');
+  });
 });
 
 describe('describeError', () => {

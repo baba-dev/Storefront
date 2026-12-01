@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Printer, Sparkles } from 'lucide-react';
-import { encodeBarcode, type BarcodeSymbology } from '@storefront/domain';
+import { encodeBarcode, padToEan13, type BarcodeSymbology } from '@storefront/domain';
 import { Banner, Button, Checkbox, Dialog, Field, Input, Select, StatusBadge, useToast } from '@storefront/ui';
 import type { Product, Variant } from '../../api';
 import { BarcodeSvg, buildStandaloneBarcodeSvg } from '../../components/BarcodeSvg';
@@ -297,20 +297,54 @@ export function BarcodeLabelStudio({
 
   const preset = LABEL_PRESETS[presetId];
   const orgName = me?.organization?.name ?? '';
+  const MAX_PRINT_LABELS = 500;
 
-  const printQueue = useMemo(() => {
+  const { printQueue, totalRequested } = useMemo(() => {
     const out: LabelItem[] = [];
+    let total = 0;
     for (const item of allItems) {
-      const count = Math.min(500, Math.max(0, copies[item.variant.id] ?? 0));
-      for (let k = 0; k < count; k += 1) out.push(item);
+      const count = Math.min(MAX_PRINT_LABELS, Math.max(0, copies[item.variant.id] ?? 0));
+      total += count;
+      for (let k = 0; k < count && out.length < MAX_PRINT_LABELS; k += 1) out.push(item);
     }
-    return out;
+    return { printQueue: out, totalRequested: total };
   }, [allItems, copies]);
 
   const missingInQueue = useMemo(
     () => allItems.filter((it) => !it.variant.barcode && ((copies[it.variant.id] ?? 0) > 0 || selectedProductIds.size > 0)),
     [allItems, copies, selectedProductIds.size],
   );
+
+  const shortNumericInQueue = useMemo(
+    () =>
+      symbology === 'ean13'
+        ? allItems
+            .filter((it) => (copies[it.variant.id] ?? 0) > 0 && Boolean(it.variant.barcode && /^\d{1,12}$/.test(it.variant.barcode.trim())))
+            .map((it) => ({ item: it, padded: padToEan13(it.variant.barcode!.trim()).ean13 }))
+            .filter((x) => x.padded !== x.item.variant.barcode)
+        : [],
+    [allItems, copies, symbology],
+  );
+
+  const padShortBarcodes = async () => {
+    if (shortNumericInQueue.length === 0) return;
+    setBusyGen(true);
+    try {
+      const res = await api.associateBarcodes(
+        shortNumericInQueue.map((x) => ({ variantId: x.item.variant.id, barcode: x.padded })),
+        { overwriteExisting: true },
+      );
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['products'] }),
+        qc.invalidateQueries({ queryKey: ['catalog'] }),
+      ]);
+      toast.show(`Normalized ${res.assigned.length} barcode${res.assigned.length === 1 ? '' : 's'} to 13-digit EAN-13`);
+    } catch (e) {
+      toast.show(describeError(e).message, 'danger');
+    } finally {
+      setBusyGen(false);
+    }
+  };
 
   const generateBarcodesFor = async (targets: LabelItem[]) => {
     if (targets.length === 0) return;
@@ -357,7 +391,7 @@ export function BarcodeLabelStudio({
     a.href = url;
     a.download = `${sample.variant.sku.replace(/[^a-zA-Z0-9_-]/g, '_')}-barcode.svg`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const pageCssText = preset.isRoll
@@ -475,6 +509,23 @@ export function BarcodeLabelStudio({
                   Generate {missingInQueue.length} EAN-13 barcode{missingInQueue.length === 1 ? '' : 's'}
                 </Button>
               </div>
+            </Banner>
+          ) : null}
+
+          {shortNumericInQueue.length > 0 && canWrite ? (
+            <Banner tone="warn" title={`${shortNumericInQueue.length} barcode${shortNumericInQueue.length === 1 ? '' : 's'} shorter than 13 digits will be zero-padded on EAN-13 stickers`}>
+              <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+                <span>Normalize the stored catalog barcodes too so database records and printed stickers match verbatim.</span>
+                <Button size="sm" variant="secondary" loading={busyGen} onClick={() => void padShortBarcodes()}>
+                  Normalize {shortNumericInQueue.length} to EAN-13
+                </Button>
+              </div>
+            </Banner>
+          ) : null}
+
+          {totalRequested > MAX_PRINT_LABELS ? (
+            <Banner tone="warn" title={`Print job capped at ${MAX_PRINT_LABELS} labels (${totalRequested} requested)`}>
+              Split large print runs into batches of up to {MAX_PRINT_LABELS} stickers to keep browser printing responsive.
             </Banner>
           ) : null}
 

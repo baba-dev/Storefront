@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { createMockApi } from './fixtures/mock-api';
 import { enterDemo } from './helpers';
 
@@ -191,12 +192,15 @@ test.describe('barcode import association & label studio', () => {
     expect(reqBody?.items?.[0]?.sku).toBe('MUG-1');
     expect(reqBody?.items?.[0]?.barcode).toMatch(/^000000000042\d$/);
 
-    // Open Barcode & sticker label studio and confirm vector EAN-13 SVG renders
+    // Open Barcode & sticker label studio and confirm vector EAN-13 SVG renders, portal & WCAG AA accessibility pass
     await page.getByRole('button', { name: 'Print labels' }).click();
     const studio = page.getByRole('dialog', { name: 'Barcode & sticker label studio' });
     await expect(studio).toBeVisible();
     await expect(studio.getByRole('img', { name: /Barcode .*EAN13/i }).first()).toBeVisible();
     await studio.getByLabel('Paper / sticker preset').selectOption('a4_24');
     await expect(studio.getByText('63.5 × 33.9 mm · 3 per row')).toBeVisible();
+    await expect(page.locator('.label-sheet')).toHaveCount(1);
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa']).analyze();
+    expect(axe.violations).toEqual([]);
   });
 });
