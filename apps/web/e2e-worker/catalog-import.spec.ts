@@ -253,7 +253,7 @@ test('job receipt survives interrupted upload and blocks a changed or foreign pa
  expect(forgedNewBatch.status()).toBe(409);
  expect((await forgedNewBatch.json()).error.code).toBe('IMPORT_PLAN_CONFLICT');
  const malformedReference=await request.post(newDeliveryURL,{
-  data:{deliveryReference:'INV-INVALID\\nREFERENCE',confirmPhysicalReceipt:true},
+  data:{deliveryReference:'INV-INVALID\nREFERENCE',confirmPhysicalReceipt:true},
   headers:{'x-csrf-token':m.csrfToken}
  });
  expect(malformedReference.status()).toBe(422);
