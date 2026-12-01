@@ -170,9 +170,21 @@ function parseMoneyCell(raw: string, headerText: string, precision: number, fact
   if (!isMinor && (clean.split('.')[1] ?? '').length > precision) {
     throw new Error(`${label} "${raw}" exceeds ${precision}-decimal currency precision.`);
   }
-  const minor = isMinor ? Number(clean) : Math.round(Number(clean) * factor);
-  if (!Number.isSafeInteger(minor) || minor < 0) throw new Error(`Invalid ${label} "${raw}".`);
-  return minor;
+  if (isMinor && clean.includes('.')) throw new Error(`Invalid fractional minor-unit ${label} "${raw}".`);
+  const [whole, fractional = ''] = clean.split('.');
+  const exact = BigInt(whole!) * BigInt(factor) +
+    (isMinor ? 0n : BigInt(fractional.padEnd(precision, '0') || '0'));
+  if (exact > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`Invalid ${label} "${raw}": exceeds currency precision.`);
+  return Number(exact);
+}
+
+function parseWholeStock(raw:string,label:string):number{
+ const value=raw.trim();
+ if(!value)return 0;
+ if(!/^(0|[1-9][0-9]*)$/.test(value))throw new Error(`Invalid ${label} "${raw}": use a whole nonnegative quantity.`);
+ const count=Number(value);
+ if(!Number.isSafeInteger(count)||count>1000000)throw new Error(`Invalid ${label} "${raw}": exceeds 1,000,000 units.`);
+ return count;
 }
 
 function parseBoolCell(raw: string, defaultVal: boolean): boolean {
@@ -359,15 +371,14 @@ export function parseWooCommerceMatrix(
       if (costMinor > 0 && pRes.minor < costMinor) warnings.push('Price is below cost.');
       const taxStatus = getCell(r, taxStatusIdx).toLowerCase();
       const taxRateBps = taxStatus === 'none' ? 0 : defaultTaxBps;
-      const trackStock = manageStockIdx >= 0 ? parseBoolCell(getCell(r, manageStockIdx), true) : true;
-      const stockRaw = getCell(r, stockIdx);
-      const initialStock = trackStock && stockRaw ? Math.max(0, Math.floor(Number(stockRaw))) : 0;
-      if (stockRaw && !Number.isInteger(Number(stockRaw))) throw new Error(`Invalid stock "${stockRaw}".`);
-      const lowRaw = getCell(r, lowStockIdx);
-      const lowStockThreshold = lowRaw ? Math.floor(Number(lowRaw)) : undefined;
-      if (lowStockThreshold !== undefined && (!Number.isInteger(lowStockThreshold) || lowStockThreshold < 0)) {
-        throw new Error(`Invalid low stock threshold "${lowRaw}".`);
-      }
+      const managed= getCell(r,manageStockIdx);
+      const trackStock= managed ? parseBoolCell(managed,true):undefined;
+      const stockRaw=getCell(r,stockIdx);
+      const initialStock=parseWholeStock(stockRaw,'stock');
+      const stockProvided=stockRaw!=='' && trackStock!==false;
+      if(trackStock===false && initialStock>0)warnings.push('WooCommerce reports stock while management is disabled; imported quantity ignored.');
+      const lowRaw=getCell(r,lowStockIdx);
+      const lowStockThreshold=lowRaw ? parseWholeStock(lowRaw,'low stock threshold'):undefined;
 
       const barcode = getCell(r, barcodeIdx).slice(0, 80) || undefined;
       const taxCode = getCell(r, hsnIdx).slice(0, 32) || undefined;
@@ -386,11 +397,11 @@ export function parseWooCommerceMatrix(
           unit: 'pcs',
           taxCode,
           priceMinor: pRes.minor,
-          costMinor,
-          taxRateBps,
-          taxMode: defaultTaxMode,
-          trackStock,
-          initialStock,
+          ...(costRaw ? {costMinor}:{}),
+          ...(taxStatus ? {taxRateBps}:{}),
+          ...(managed ? {trackStock}:{}),
+          initialStock:trackStock===false?0:initialStock,
+          stockProvided,
           lowStockThreshold,
         }],
       });
@@ -434,14 +445,14 @@ export function parseWooCommerceMatrix(
       if (costMinor > 0 && pRes.minor < costMinor) warnings.push('Price is below cost.');
       const taxStatus = getCell(r, taxStatusIdx).toLowerCase();
       const taxRateBps = taxStatus === 'none' ? 0 : defaultTaxBps;
-      const trackStock = manageStockIdx >= 0 ? parseBoolCell(getCell(r, manageStockIdx), true) : true;
-      const stockRaw = getCell(r, stockIdx);
-      const initialStock = trackStock && stockRaw ? Math.max(0, Math.floor(Number(stockRaw))) : 0;
-      const lowRaw = getCell(r, lowStockIdx);
-      const lowStockThreshold = lowRaw ? Math.floor(Number(lowRaw)) : undefined;
-      if (lowStockThreshold !== undefined && (!Number.isInteger(lowStockThreshold) || lowStockThreshold < 0)) {
-        throw new Error(`Invalid low stock threshold "${lowRaw}".`);
-      }
+      const managed=getCell(r,manageStockIdx);
+      const trackStock=managed?parseBoolCell(managed,true):undefined;
+      const stockRaw=getCell(r,stockIdx);
+      const initialStock=parseWholeStock(stockRaw,'variation stock');
+      const stockProvided=stockRaw!=='' && trackStock!==false;
+      if(trackStock===false && initialStock>0)warnings.push('Stock management is disabled; stock quantity ignored.');
+      const lowRaw=getCell(r,lowStockIdx);
+      const lowStockThreshold=lowRaw ? parseWholeStock(lowRaw,'low stock threshold'):undefined;
 
       parent.variants.push({
         variantName,
@@ -450,11 +461,11 @@ export function parseWooCommerceMatrix(
         unit: 'pcs',
         taxCode: getCell(r, hsnIdx).slice(0, 32) || parent._fallbackTaxCode || undefined,
         priceMinor: pRes.minor,
-        costMinor,
-        taxRateBps,
-        taxMode: defaultTaxMode,
-        trackStock,
-        initialStock,
+        ...(costRaw ? {costMinor}:{}),
+        ...(taxStatus ? {taxRateBps}:{}),
+        ...(managed ? {trackStock}:{}),
+        initialStock:trackStock===false?0:initialStock,
+        stockProvided,
         lowStockThreshold,
       });
       if (warnings.length) warningCount += 1;
@@ -553,24 +564,22 @@ export function parseSpreadsheetMatrix(
 
       const priceMinor = parseMoneyCell(cell(r, 'price'), headers[mapping.price] ?? 'price', precision, factor, 'price');
       const costRaw = cell(r, 'cost');
-      const costMinor = costRaw ? parseMoneyCell(costRaw, headers[mapping.cost] ?? 'cost', precision, factor, 'cost') : 0;
-      const taxRateBps = mapping.taxRate >= 0 ? parseTaxRateCell(cell(r, 'taxRate'), headers[mapping.taxRate] ?? 'tax', defaultTaxBps) : defaultTaxBps;
-      const taxMode = mapping.taxMode >= 0 ? parseTaxModeCell(cell(r, 'taxMode'), defaultTaxInclusive) : (defaultTaxInclusive ? 'inclusive' : 'exclusive');
-      const trackStock = mapping.trackStock >= 0 ? parseBoolCell(cell(r, 'trackStock'), true) : true;
+      const costMinor=costRaw?parseMoneyCell(costRaw,headers[mapping.cost]??'cost',precision,factor,'cost'):undefined;
+      const taxRaw=cell(r,'taxRate');
+      const taxRateBps=taxRaw?parseTaxRateCell(taxRaw,headers[mapping.taxRate]??'tax',defaultTaxBps):undefined;
+      const taxModeRaw=cell(r,'taxMode');
+      const taxMode=taxModeRaw?parseTaxModeCell(taxModeRaw,defaultTaxInclusive):undefined;
+      const trackingRaw=cell(r,'trackStock');
+      const trackStock=trackingRaw?parseBoolCell(trackingRaw,true):undefined;
       const stockRaw = cell(r, 'initialStock');
-      const initialStock = stockRaw ? Number(stockRaw) : 0;
-      if (!Number.isInteger(initialStock) || initialStock < 0 || initialStock > 1_000_000) {
-        throw new Error(`Invalid opening stock "${stockRaw}".`);
-      }
-      const lowRaw = cell(r, 'lowStockThreshold');
-      const lowStockThreshold = lowRaw ? Number(lowRaw) : undefined;
-      if (lowStockThreshold !== undefined && (!Number.isInteger(lowStockThreshold) || lowStockThreshold < 0 || lowStockThreshold > 1_000_000)) {
-        throw new Error(`Invalid low-stock alert "${lowRaw}".`);
-      }
+      const initialStock=parseWholeStock(stockRaw,'opening stock');
+      const stockProvided=stockRaw!=='';
+      const lowRaw=cell(r,'lowStockThreshold');
+      const lowStockThreshold=lowRaw?parseWholeStock(lowRaw,'low-stock alert'):undefined;
       const status = mapping.status >= 0 ? parseStatusCell(cell(r, 'status')) : 'active';
       const brand = cell(r, 'brand').slice(0, 120) || undefined;
       const description = cell(r, 'description').slice(0, 1000) || undefined;
-      const unit = cell(r, 'unit').slice(0, 24) || 'pcs';
+      const unit = cell(r, 'unit').slice(0, 24) || undefined;
       const taxCode = cell(r, 'taxCode').slice(0, 32) || undefined;
       const barcode = cell(r, 'barcode').slice(0, 80) || undefined;
 
@@ -579,7 +588,9 @@ export function parseSpreadsheetMatrix(
       if (warnings.length) warningCount += 1;
 
       const groupVal = cell(r, 'group');
-      const groupKey = (groupVal || name).toLowerCase();
+      // Never silently merge different products just because they share a
+      // display name. Multi-variant imports require an explicit Group column.
+      const groupKey = groupVal ? 'group:'+groupVal.toLowerCase() : 'row:'+rowNumber;
       let product = grouped.get(groupKey);
       if (!product) {
         product = { name: name.slice(0, 180), category, brand, description, status, variants: [] };
@@ -592,11 +603,12 @@ export function parseSpreadsheetMatrix(
         unit,
         taxCode,
         priceMinor,
-        costMinor,
-        taxRateBps,
-        taxMode,
-        trackStock,
+        ...(costMinor!==undefined?{costMinor}:{}),
+        ...(taxRateBps!==undefined?{taxRateBps}:{}),
+        ...(taxMode!==undefined?{taxMode}:{}),
+        ...(trackStock!==undefined?{trackStock}:{}),
         initialStock,
+        stockProvided,
         lowStockThreshold,
       });
 
