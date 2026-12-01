@@ -127,6 +127,7 @@ jobs:
           set -euo pipefail
           umask 077
           pnpm --filter @storefront/api exec wrangler d1 time-travel info storefront-staging \
+            --config wrangler.staging.jsonc \
             > "$RUNNER_TEMP/d1-prechange-bookmark.txt"
           BOOKMARK="$(grep -Eo '[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}' \
             "$RUNNER_TEMP/d1-prechange-bookmark.txt" | head -n 1)"
