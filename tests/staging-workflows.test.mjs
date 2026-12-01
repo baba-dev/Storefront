@@ -84,4 +84,5 @@ test('manual migration captures D1 Time Travel recovery bookmark before mutation
  const apply=file.indexOf('wrangler d1 migrations apply');
  assert.ok(info>=0&&apply>info);
  assert.match(file,/Pre-change D1 Time Travel bookmark/);
+ assert.match(file,/time-travel info storefront-staging \\\n\s*--config wrangler\.staging\.jsonc/);
 });
