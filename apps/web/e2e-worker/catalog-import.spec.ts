@@ -58,6 +58,14 @@ test('absolute stock set is not addition, additive requires explicit choice and 
  const replay=await post<{data:{stockChanges:Array<{delta:number}>}}>(
   request,'/catalog/imports',{...payload(setItem,'set',m.storeId),idempotencyKey:k1},m,200,k1);
  expect(replay.data.stockChanges[0]?.delta).toBe(3);
+ // A second absolute reconciliation to the same quantity must be harmless
+ // while still checking for concurrent changes at the D1 write boundary.
+ const noopKey=crypto.randomUUID();
+ const same:Item={name:'Stock Modes',variants:[{sku,priceMinor:1000,
+  initialStock:13,stockProvided:true}]};
+ await post(request,'/catalog/imports',{
+  ...payload(same,'set',m.storeId),idempotencyKey:noopKey
+ },m,201,noopKey);
  const adding:Item={name:'Stock Modes',variants:[{sku,priceMinor:1000,initialStock:2,stockProvided:true}]};
  const k2=crypto.randomUUID();
  await post(request,'/catalog/imports',{...payload(adding,'add',m.storeId),idempotencyKey:k2},m,201,k2);

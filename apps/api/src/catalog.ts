@@ -805,7 +805,10 @@ catalog.post('/catalog/imports',async c=>{
      .bind(v.variantName??null,v.barcode??null,v.unit??null,v.taxCode??null,
       v.priceMinor,v.costMinor??null,v.trackStock===undefined?null:(v.trackStock?1:0),
       v.taxRateBps??null,v.taxMode??null,match.id,p.organizationId));
-    if(body.storeId&&delta!==0){
+    // An absolute reconciliation of unchanged quantity still requires
+    // a SQL-atomic snapshot check: otherwise a sale racing after the
+    // pre-read can silently invalidate an apparently no-op "set".
+    if(body.storeId&&(delta!==0||(body.stockMode==='set'&&stockIncluded))){
      let unitCostMinor=0,costDeltaMinor=0;
      if(delta>0){
       // With no CSV cost column, use existing weighted average; do not
