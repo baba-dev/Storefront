@@ -10,8 +10,8 @@ describe('real Excel product template round-trip',()=>{
   const {default:readXlsx}=await import('read-excel-file/node');
   const sheets=buildTemplateSheets({currency:'INR',categories:['Beverages','Apparel'],
    defaultTaxRateBps:1800,taxInclusive:false});
-  const blob=await writeXlsx(sheets).toBlob();
-  const decoded=await readXlsx(Buffer.from(await blob.arrayBuffer()));
+  const bytes=await writeXlsx(sheets).toBuffer();
+  const decoded=await readXlsx(bytes);
   const products=decoded.find(x=>x.sheet==='Products');
   expect(products).toBeDefined();
   const matrix=products!.data.map(row=>row.map(c=>c===null||c===undefined?'':String(c)));
