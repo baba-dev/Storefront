@@ -42,9 +42,10 @@ export async function submitCheckout(args:{
 }):Promise<SubmitResult>{
  const {api,scope,body,summary,online,provisionalEnabled}=args;
  const offline=describeError(new StorefrontApiError('NETWORK_UNAVAILABLE','Offline',0));
- if(!online&&(!provisionalEnabled||body.tender.method!=='cash'))
+ const isSingleCash=body.tender.method==='cash'&&(!body.tenders||(body.tenders.length===1&&body.tenders[0]?.method==='cash'));
+ if(!online&&(!provisionalEnabled||!isSingleCash))
   return {kind:'rejected',error:offline};
- if(!online&&body.tender.method==='cash'&&summary.method!=='cash')
+ if(!online&&isSingleCash&&summary.method!=='cash')
   return {kind:'rejected',error:offline};
  let record:PendingSaleRecord;
  try{

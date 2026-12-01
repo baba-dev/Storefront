@@ -17,7 +17,7 @@ function CustomerSheet({ customer, onClose }: { customer: Customer | 'new'; onCl
   const qc = useQueryClient();
   const toast = useToast();
   const existing = customer === 'new' ? null : customer;
-  const [f, setF] = useState({ name: existing?.name ?? '', email: existing?.email ?? '', phone: existing?.phone ?? '', notes: existing?.notes ?? '' });
+  const [f, setF] = useState({ name: existing?.name ?? '', email: existing?.email ?? '', phone: existing?.phone ?? '', taxId: existing?.taxId ?? '', notes: existing?.notes ?? '' });
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
   const canHistory = can('sales:read') && !!existing && !!workspace.storeId;
@@ -26,7 +26,7 @@ function CustomerSheet({ customer, onClose }: { customer: Customer | 'new'; onCl
   const save = async () => {
     setBusy(true); setError(null);
     try {
-      const body = { name: f.name.trim(), email: f.email.trim() || undefined, phone: f.phone.trim() || undefined, notes: f.notes.trim() || undefined };
+      const body = { name: f.name.trim(), email: f.email.trim() || undefined, phone: f.phone.trim() || undefined, taxId: f.taxId.trim() || undefined, notes: f.notes.trim() || undefined };
       if (existing) await api.updateCustomer(existing.id, body); else await api.createCustomer(body);
       await qc.invalidateQueries({ queryKey: ['customers'] }); toast.show(existing ? 'Customer updated' : 'Customer added'); onClose();
     } catch (e) { setError(describeError(e)); } finally { setBusy(false); }
@@ -39,6 +39,7 @@ function CustomerSheet({ customer, onClose }: { customer: Customer | 'new'; onCl
         <Field label="Name" required error={error?.fieldErrors.name}><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} data-autofocus /></Field>
         <Field label="Email"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
         <Field label="Phone"><Input type="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
+        <Field label="Tax ID / GSTIN (optional)"><Input value={f.taxId} maxLength={40} onChange={(e) => setF({ ...f, taxId: e.target.value })} /></Field>
         <Field label="Notes"><Textarea value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
         {existing ? (
           <section aria-label="Purchase history" className="stack" style={{ gap: 8 }}>

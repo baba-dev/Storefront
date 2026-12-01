@@ -31,7 +31,7 @@ export function Orders() {
   const [status, setStatus] = useState('all');
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (lookup) searchRef.current?.focus(); }, [lookup]);
-  const orders = useQuery({ queryKey: ['orders', storeId, from, to], enabled: !!storeId, queryFn: () => api.listOrders({ storeId: storeId!, from, to }) });
+  const orders = useQuery({ queryKey: ['orders', storeId, from, to, q, status], enabled: !!storeId, queryFn: () => api.listOrders({ storeId: storeId!, from, to, search: q.trim() || undefined, status }) });
   const rows = useMemo(() => (orders.data ?? [])
     .filter((o) => (status === 'all' || o.status === status) && (!q.trim() || `${o.number} ${o.customerName ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [orders.data, q, status]);
@@ -55,7 +55,10 @@ export function Orders() {
               { key: 'n', header: 'Order', sortValue: (o) => o.number, render: (o) => <Link className="link" to={`/orders/${o.id}`} onClick={(e) => e.stopPropagation()}>{o.number}</Link> },
               { key: 'w', header: 'When', sortValue: (o) => o.createdAt, render: (o) => formatDateTime(o.createdAt) },
               { key: 'c', header: 'Customer', render: (o) => o.customerName ?? <span className="muted">Walk-in</span> },
-              { key: 'p', header: 'Payment', render: (o) => [...new Set(o.payments.filter((p) => p.amountMinor > 0).map((p) => tenderLabel[p.method]))].join(', ') },
+              { key: 'p', header: 'Payment', render: (o) => {
+                const methods = o.paymentMethods?.length ? o.paymentMethods : [...new Set(o.payments.filter((p) => p.amountMinor > 0).map((p) => p.method))];
+                return methods.map((m) => tenderLabel[m]).join(', ');
+              } },
               { key: 's', header: 'Status', render: (o) => <StatusBadge tone={statusTone(o.status)}>{statusLabel(o.status)}</StatusBadge> },
               { key: 't', header: 'Total', align: 'right', sortValue: (o) => o.totalMinor, render: (o) => fmt(o.totalMinor) },
             ]} />
@@ -160,8 +163,8 @@ export function OrderDetail() {
                 ]} />
               </Panel>
               <div className="stack">
-                <Panel title="Totals"><ul className="list"><li><span>Subtotal</span><span className="mono">{fmt(o.subtotalMinor)}</span></li>{o.discountMinor ? <li><span>Discount</span><span className="mono">−{fmt(o.discountMinor)}</span></li> : null}<li><span>Tax</span><span className="mono">{fmt(o.taxMinor)}</span></li><li><strong>Total</strong><strong className="mono">{fmt(o.totalMinor)}</strong></li></ul></Panel>
-                <Panel title="Payments"><ul className="list">{o.payments.map((p) => <li key={p.id}><span>{p.amountMinor < 0 ? 'Refund · ' : ''}{tenderLabel[p.method]}{p.confirmedBy === 'cashier' && p.method !== 'cash' ? <small style={{ display: 'block' }}>Confirmed manually by cashier</small> : null}</span><span className="mono">{fmt(p.amountMinor)}</span></li>)}</ul></Panel>
+                <Panel title="Totals"><ul className="list"><li><span>Subtotal</span><span className="mono">{fmt(o.subtotalMinor)}</span></li>{o.discountMinor ? <li><span>Discount</span><span className="mono">−{fmt(o.discountMinor)}</span></li> : null}<li><span>Tax</span><span className="mono">{fmt(o.taxMinor)}</span></li>{o.roundingMinor ? <li><span>Rounding</span><span className="mono">{o.roundingMinor > 0 ? '+' : '−'}{fmt(Math.abs(o.roundingMinor))}</span></li> : null}<li><strong>Total</strong><strong className="mono">{fmt(o.totalMinor)}</strong></li></ul></Panel>
+                <Panel title="Payments"><ul className="list">{o.payments.map((p) => <li key={p.id}><span>{p.amountMinor < 0 ? 'Refund · ' : ''}{tenderLabel[p.method]}{p.reference ? <small style={{ display: 'block' }}>Ref: {p.reference}</small> : null}{p.confirmedBy === 'cashier' && p.method !== 'cash' ? <small style={{ display: 'block' }}>Confirmed manually by cashier</small> : null}</span><span className="mono">{fmt(p.amountMinor)}</span></li>)}</ul></Panel>
               </div>
             </div>
             <ReturnDialog order={o} open={ret} onClose={() => setRet(false)} />

@@ -4,11 +4,14 @@
  * so every UI flow is demonstrable without a backend. It never talks to the network, never touches
  * Dexie live caches (demo uses its own namespace) and every screen shows an unmistakable DEMO banner.
  */
-import { calculateCart, can, type StorefrontRole } from '@storefront/domain';
+import {
+  allocateCogsOutflow, allocateLandedCost, allocateReturnCogs, calculateCart, calculateMarginBps, can,
+  fiscalYearCode, formatOrderNumber, prorateLineLandedCost, quoteSale, type SaleVariant, type StorefrontRole,
+} from '@storefront/domain';
 import { StorefrontApiError } from '../../lib/api';
 import type {
-  Api, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
-  RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TenderMethod, Transfer, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
+  Api, AuditLogEntry, CashierReportRow, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
+  RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
 
@@ -16,7 +19,11 @@ type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
   inventory: InventoryItem[]; movements: InventoryMovement[]; sessions: RegisterSession[]; orders: Order[]; customers: Customer[];
   idem: Record<string, { hash: string; orderId: string }>; seq: number; role: StorefrontRole; woo: { connected: boolean; siteUrl?: string; lastSyncAt?: string | null };
-  imports: Record<string, { csv: string }>; transfers?: Transfer[]; cashMovements?: Record<string, number>; cashMovementEntries?: Record<string,CashMovement[]>; suppliers?: Supplier[]; purchaseOrders?: PurchaseOrderDetail[]; receipts?: Record<string, string>;
+  imports: Record<string, { csv: string }>; transfers?: Transfer[]; transferCosts?: Record<string, Record<string, { unitCostMinor: number; totalCostMinor: number }>>;
+  orderCogs?: Record<string, { total: number; items: Record<string, number> }>;
+  returnCogs?: Record<string, { amountReversed: number; storeId: string; createdAt: string; byVariant: Record<string, number> }[]>;
+  cashMovements?: Record<string, number>; cashMovementEntries?: Record<string, CashMovement[]>; suppliers?: Supplier[]; purchaseOrders?: PurchaseOrderDetail[]; receipts?: Record<string, string>;
+  pins?: Record<string, string>; auditLog?: AuditLogEntry[]; activeUserId?: string;
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -76,18 +83,65 @@ const dayStart = (d: string) => new Date(`${d}T00:00:00.000Z`).getTime();
 
 function stock(storeId: string, variantId: string): InventoryItem {
   let row = db.inventory.find((i) => i.storeId === storeId && i.variantId === variantId);
-  if (!row) { row = { storeId, variantId, onHand: 0, lowStockThreshold: 5 }; db.inventory.push(row); }
+  const v = findVariant(variantId)?.v;
+  if (!row) {
+    const cost = v?.costMinor ?? 0;
+    row = { storeId, variantId, onHand: 0, lowStockThreshold: 5, avgCostMinor: cost, totalCostMinor: 0 };
+    db.inventory.push(row);
+  } else if (row.avgCostMinor === undefined || row.totalCostMinor === undefined) {
+    const cost = v?.costMinor ?? 0;
+    row.avgCostMinor = cost;
+    row.totalCostMinor = row.onHand > 0 ? row.onHand * cost : 0;
+  }
   return row;
 }
-function move(storeId: string, variantId: string, delta: number, reason: string, reference?: string, note?: string) {
-  stock(storeId, variantId).onHand += delta;
-  db.movements.unshift({ id: uid(), variantId, storeId, delta, reason, note: note ?? null, reference: reference ?? null, actor: 'Demo user', createdAt: new Date().toISOString() });
+function move(
+  storeId: string, variantId: string, delta: number, reason: string, reference?: string, note?: string,
+  explicitUnitCostMinor?: number, explicitCostDeltaMinor?: number,
+): { unitCostMinor: number; costDeltaMinor: number } {
+  const s = stock(storeId, variantId);
+  const vCost = findVariant(variantId)?.v.costMinor ?? 0;
+  const fallback = s.avgCostMinor && s.avgCostMinor > 0 ? s.avgCostMinor : vCost;
+  let unitCostMinor = 0;
+  let costDeltaMinor = 0;
+  if (explicitCostDeltaMinor !== undefined) {
+    unitCostMinor = explicitUnitCostMinor ?? fallback;
+    costDeltaMinor = explicitCostDeltaMinor;
+  } else if (delta > 0) {
+    unitCostMinor = explicitUnitCostMinor ?? fallback;
+    costDeltaMinor = delta * unitCostMinor;
+  } else if (delta < 0) {
+    const out = allocateCogsOutflow(s.onHand, s.totalCostMinor ?? 0, -delta, fallback);
+    unitCostMinor = out.unitCostMinor;
+    costDeltaMinor = -out.totalCostMinor;
+  }
+  s.onHand += delta;
+  if (s.onHand <= 0) {
+    s.totalCostMinor = 0;
+    if (reason === 'revaluation' && explicitUnitCostMinor !== undefined) s.avgCostMinor = explicitUnitCostMinor;
+    else if (unitCostMinor > 0) s.avgCostMinor = unitCostMinor;
+  } else {
+    s.totalCostMinor = Math.max(0, (s.totalCostMinor ?? 0) + costDeltaMinor);
+    s.avgCostMinor = Number((BigInt(s.totalCostMinor) + BigInt(s.onHand) / 2n) / BigInt(s.onHand));
+  }
+  db.movements.unshift({
+    id: uid(), variantId, storeId, delta, reason, note: note ?? null, reference: reference ?? null,
+    unitCostMinor, costDeltaMinor, actor: 'Demo user', createdAt: new Date().toISOString(),
+  });
+  return { unitCostMinor, costDeltaMinor };
 }
 
 function toReceipt(order: Order): Receipt {
   const store = db.stores.find((s) => s.id === order.storeId);
-  return { order, store: { name: store?.name ?? 'Store', address: store?.address }, organization: { name: db.org.name, receiptHeader: db.org.receiptHeader, receiptFooter: db.org.receiptFooter }, printedAt: new Date().toISOString() };
+  return { order, store: { name: store?.name ?? 'Store', address: store?.address }, organization: { name: db.org.name, receiptHeader: db.org.receiptHeader, receiptFooter: db.org.receiptFooter, taxId: db.org.taxId }, printedAt: new Date().toISOString() };
 }
+const addAudit = (action: string, targetId: string | null = null, detail?: unknown) => {
+  db.auditLog ??= [];
+  db.auditLog.unshift({
+    id: uid(), actorId: db.activeUserId ?? DEMO_IDS.user, actorEmail: 'demo@demo.invalid',
+    action, targetId, detailJson: detail ? JSON.stringify(detail) : null, createdAt: new Date().toISOString(),
+  });
+};
 const meOf = (): Me => ({
   user: { id: DEMO_IDS.user, email: 'demo@demo.invalid', name: db.role === 'owner' ? 'Demo Owner' : db.role === 'manager' ? 'Demo Manager' : db.role === 'cashier' ? 'Demo Cashier' : 'Demo Inventory clerk', emailVerified: true },
   organization: db.org, role: db.role, stores: db.stores, csrfToken: 'demo-csrf',
@@ -111,11 +165,36 @@ export const demoApi: Api = {
   updateStore: (idv, body) => run(() => { const s = db.stores.find((x) => x.id === idv) ?? fail(404, 'NOT_FOUND', 'Store not found'); Object.assign(s, body); return s; }, 'members:manage'),
   listRegisters: () => run(() => db.registers),
   createRegister: (body) => run(() => { const r: Register = { id: uid(), active: true, ...body }; db.registers.push(r); return r; }, 'members:manage'),
-  listTeam: () => run(() => db.team, 'members:manage'),
+  updateRegister: (idv, body) => run(() => { const r = db.registers.find((x) => x.id === idv) ?? fail(404, 'NOT_FOUND', 'Register not found'); Object.assign(r, body); return r; }, 'members:manage'),
+  listTeam: () => run(() => db.team.map((m) => ({ ...m, hasPin: !!(db.pins?.[m.id] ?? (m.role !== 'inventory' ? '1234' : undefined)) })), 'members:manage'),
+  listOperators: () => run((): TeamOperator[] => db.team.filter((m) => m.status === 'active').map((m) => ({ id: m.id, email: m.email, name: m.name, role: m.role, hasPin: !!(db.pins?.[m.id] ?? true) }))),
+  setMyPin: (pin) => run(() => { db.pins ??= {}; const idv = db.activeUserId ?? DEMO_IDS.user; if (pin) db.pins[idv] = pin; else delete db.pins[idv]; addAudit(pin ? 'team.pin_set' : 'team.pin_cleared', idv); return { hasPin: !!pin }; }),
+  pinSwitch: (body) => run(() => {
+    const member = db.team.find((m) => m.id === body.userId && m.status === 'active') ?? fail(401, 'INVALID_PIN', 'Incorrect staff PIN.');
+    const expected = db.pins?.[member.id] ?? '1234';
+    if (body.pin !== expected) fail(401, 'INVALID_PIN', 'Incorrect staff PIN.');
+    db.role = member.role; db.activeUserId = member.id;
+    addAudit('auth.pin_switched', member.id);
+    return meOf();
+  }),
+  requestManagerOverride: (body) => run(() => {
+    const mgr = db.team.find((m) => (body.managerUserId ? m.id === body.managerUserId : m.email === body.email) && ['owner', 'manager'].includes(m.role) && m.status === 'active') ?? fail(401, 'INVALID_CREDENTIALS', 'Invalid manager credentials.');
+    if (body.pin !== undefined && body.pin !== (db.pins?.[mgr.id] ?? '1234')) fail(401, 'INVALID_CREDENTIALS', 'Invalid manager PIN.');
+    const token = uid();
+    demoOverrides.add(token);
+    addAudit('auth.manager_override_issued', mgr.id, { action: body.action });
+    return { overrideToken: token, managerId: mgr.id, expiresAt: Math.floor(Date.now() / 1000) + 180 };
+  }),
   inviteMember: (body) => run(() => { const m: TeamMember = { id: uid(), name: body.email.split('@')[0] ?? body.email, email: body.email, role: body.role, status: 'invited', storeIds: body.storeIds }; db.team.push(m); return m; }, 'members:manage'),
-  updateMember: (idv, body) => run(() => { const m = db.team.find((x) => x.id === idv) ?? fail(404, 'NOT_FOUND', 'Member not found'); Object.assign(m, body); return m; }, 'members:manage'),
+  updateMember: (idv, body) => run(() => { const m = db.team.find((x) => x.id === idv) ?? fail(404, 'NOT_FOUND', 'Member not found'); const { pin, ...rest } = body; Object.assign(m, rest); if (pin !== undefined) { db.pins ??= {}; if (pin) db.pins[idv] = pin; else delete db.pins[idv]; } return { ...m, hasPin: !!(db.pins?.[idv]) }; }, 'members:manage'),
+  listAuditLog: () => run(() => ({ data: db.auditLog ?? [], page: { cursor: null } }), 'members:manage'),
   listCategories: () => run(() => db.categories),
   createCategory: (name) => run(() => { const c = { id: uid(), name }; db.categories.push(c); return c; }, 'catalog:write'),
+  posBootstrap: (storeId) => run(() => ({
+    categories: db.categories,
+    products: db.products,
+    stock: storeId ? db.inventory.filter((i) => i.storeId === storeId) : [],
+  }), 'catalog:read'),
   listAllProducts: (params) => run(() => db.products.filter((p) => (!params?.categoryId || p.categoryId === params.categoryId) && (!params?.search || p.name.toLowerCase().includes(params.search.toLowerCase()))), 'catalog:read'),
   getProduct: (idv) => run(() => db.products.find((p) => p.id === idv) ?? fail(404, 'NOT_FOUND', 'Product not found'), 'catalog:read'),
   createProduct: (body) => run(() => {
@@ -170,32 +249,62 @@ export const demoApi: Api = {
     delete db.imports[importId];
     return { created };
   }, 'catalog:write'),
-  listInventory: (storeId) => run(() => db.inventory.filter((i) => i.storeId === storeId), 'inventory:read'),
-  listMovements: (storeId, variantId) => run(() => db.movements.filter((m) => m.storeId === storeId && (!variantId || m.variantId === variantId)), 'inventory:read'),
+  listInventory: (storeId) => run(() => db.inventory.filter((i) => i.storeId === storeId).map((i) => {
+    const s = stock(i.storeId, i.variantId);
+    if (db.role === 'cashier') {
+      const { avgCostMinor: _a, totalCostMinor: _t, retailValueMinor: _r, ...rest } = s;
+      return rest;
+    }
+    const price = findVariant(i.variantId)?.v.priceMinor ?? 0;
+    return { ...s, retailValueMinor: Math.max(0, s.onHand) * price };
+  }), 'inventory:read'),
+  updateStockThreshold: (body) => run(() => { stock(body.storeId, body.variantId).lowStockThreshold = body.lowStockThreshold; }, 'inventory:write'),
+  listMovements: (storeId, variantId) => run(() => db.movements
+    .filter((m) => m.storeId === storeId && (!variantId || m.variantId === variantId))
+    .map((m) => db.role === 'cashier' ? (({ unitCostMinor: _u, costDeltaMinor: _d, ...rest }) => rest)(m) : m), 'inventory:read'),
   adjustInventory: (body, key) => run(() => {
     const prior = db.idem[`adj:${key}`];
     if (prior) return stock(body.storeId, body.variantId);
     if (body.delta === 0) fail(422, 'VALIDATION_ERROR', 'Adjustment cannot be zero', [{ path: ['delta'], message: 'Enter a non-zero quantity' }]);
     if (stock(body.storeId, body.variantId).onHand + body.delta < 0) fail(409, 'STOCK_CONFLICT', 'Stock cannot go negative');
-    move(body.storeId, body.variantId, body.delta, body.reason, undefined, body.note);
+    move(body.storeId, body.variantId, body.delta, body.reason, undefined, body.note, body.unitCostMinor);
     db.idem[`adj:${key}`] = { hash: '', orderId: '' };
     return stock(body.storeId, body.variantId);
   }, 'inventory:write'),
+  revalueInventory: (body) => run(() => {
+    if (!can(db.role, 'catalog:price')) fail(403, 'FORBIDDEN', 'Only owners or managers can revalue inventory cost.');
+    const s = stock(body.storeId, body.variantId);
+    const oldTotal = s.totalCostMinor ?? 0;
+    const costDelta = s.onHand > 0 ? (s.onHand * body.newUnitCostMinor) - oldTotal : 0;
+    move(body.storeId, body.variantId, 0, 'revaluation', undefined, body.reason, body.newUnitCostMinor, costDelta);
+    addAudit('inventory.revalued', body.variantId, { ...body, costDeltaMinor: costDelta });
+    return { ...s };
+  }, 'inventory:write'),
   createTransfer: (body, key) => run(() => {
     db.transfers ??= [];
+    db.transferCosts ??= {};
     const prior = db.idem[`xfer:${key}`];
     if (prior) return db.transfers.find((t) => t.id === prior.orderId)!;
     if (body.fromStoreId === body.toStoreId) fail(422, 'VALIDATION_ERROR', 'Choose two different stores');
     for (const l of body.lines) if (stock(body.fromStoreId, l.variantId).onHand < l.quantity) fail(409, 'STOCK_CONFLICT', 'Not enough stock at the source store');
     const t: Transfer = { id: uid(), fromStoreId: body.fromStoreId, toStoreId: body.toStoreId, status: 'in_transit', lines: body.lines, createdAt: new Date().toISOString() };
-    for (const l of body.lines) move(body.fromStoreId, l.variantId, -l.quantity, 'transfer_out', t.id.slice(0, 8));
+    const lineCostMap: Record<string, { unitCostMinor: number; totalCostMinor: number }> = {};
+    for (const l of body.lines) {
+      const m = move(body.fromStoreId, l.variantId, -l.quantity, 'transfer_sent', t.id.slice(0, 8));
+      lineCostMap[l.variantId] = { unitCostMinor: m.unitCostMinor, totalCostMinor: -m.costDeltaMinor };
+    }
+    db.transferCosts[t.id] = lineCostMap;
     db.transfers.unshift(t); db.idem[`xfer:${key}`] = { hash: '', orderId: t.id };
     return t;
   }, 'inventory:write'),
   receiveTransfer: (idv) => run(() => {
     const t = db.transfers?.find((x) => x.id === idv) ?? fail(404, 'NOT_FOUND', 'Transfer not found');
     if (t.status === 'received') return t;
-    for (const l of t.lines) move(t.toStoreId, l.variantId, l.quantity, 'transfer_in', t.id.slice(0, 8));
+    const lineCostMap = db.transferCosts?.[t.id] ?? {};
+    for (const l of t.lines) {
+      const lc = lineCostMap[l.variantId];
+      move(t.toStoreId, l.variantId, l.quantity, 'transfer_received', t.id.slice(0, 8), undefined, lc?.unitCostMinor, lc?.totalCostMinor);
+    }
     t.status = 'received'; return t;
   }, 'inventory:write'),
   openSession: (body) => run(() => {
@@ -218,8 +327,8 @@ export const demoApi: Api = {
       fail(409, 'SESSION_CLOSED', 'Session already closed');
     }
     const orders = db.orders.filter((o) => o.registerSessionId === s.id);
-    const cashIn = orders.flatMap((o) => o.payments).filter((p) => p.method === 'cash').reduce((a, p) => a + p.amountMinor - (p.changeMinor ?? 0), 0);
-    const byTender = (['cash', 'external_card', 'manual_upi'] as TenderMethod[]).map((method) => ({ method, amountMinor: orders.flatMap((o) => o.payments).filter((p) => p.method === method).reduce((a, p) => a + p.amountMinor - (p.changeMinor ?? 0), 0) }));
+    const cashIn = orders.flatMap((o) => o.payments).filter((p) => p.method === 'cash').reduce((a, p) => a + p.amountMinor, 0);
+    const byTender = (['cash', 'external_card', 'manual_upi'] as TenderMethod[]).map((method) => ({ method, amountMinor: orders.flatMap((o) => o.payments).filter((p) => p.method === method).reduce((a, p) => a + p.amountMinor, 0) }));
     s.closedAt = new Date().toISOString(); s.countedCashMinor = body.countedCashMinor; s.expectedCashMinor = s.openingCashMinor + cashIn + (db.cashMovements?.[s.id] ?? 0); s.varianceMinor = body.countedCashMinor - s.expectedCashMinor;
     const movementTotal=db.cashMovements?.[s.id]??0;
     s.summary = { orderCount: orders.length, totalMinor: orders.reduce((a, o) => a + o.totalMinor, 0), byTender,
@@ -229,7 +338,8 @@ export const demoApi: Api = {
     return s;
   }, 'register:close'),
   checkout: (body: CheckoutBody) => run(() => {
-    const hash = JSON.stringify({ l: body.lines, t: body.tender, s: body.registerSessionId, c: body.customerId ?? null });
+    const tenders = body.tenders?.length ? body.tenders : [body.tender];
+    const hash = JSON.stringify({ l: body.lines, t: tenders, s: body.registerSessionId, c: body.customerId ?? null });
     const prior = db.idem[body.idempotencyKey];
     if (prior) {
       if (prior.hash !== hash) fail(409, 'DUPLICATE_IDEMPOTENCY_CONFLICT', 'This idempotency key was used with a different request.');
@@ -237,35 +347,85 @@ export const demoApi: Api = {
     }
     const session = db.sessions.find((s) => s.id === body.registerSessionId) ?? fail(409, 'SESSION_CLOSED', 'No such open register session');
     if (session.closedAt) fail(409, 'SESSION_CLOSED', 'Register session is closed');
-    const priced = body.lines.map((l) => {
-      const hit = findVariant(l.variantId) ?? fail(422, 'VALIDATION_ERROR', 'Unknown item');
-      const gross = hit.v.priceMinor * l.quantity;
-      if ((l.discountMinor ?? 0) > gross) fail(422, 'VALIDATION_ERROR', 'Discount exceeds line total');
-      if ((l.discountMinor ?? 0) > gross * 0.2 && !can(db.role, 'sales:refund')) fail(403, 'MANAGER_APPROVAL_REQUIRED', 'Discounts above 20% need a manager.');
-      return { hit, l };
-    });
-    const conflicts = priced.filter(({ hit, l }) => hit.v.trackStock && !hit.v.allowBackorder && stock(session.storeId, hit.v.id).onHand < l.quantity);
-    if (conflicts.length) fail(409, 'STOCK_CONFLICT', 'Insufficient stock', conflicts.map(({ hit }) => ({ variantId: hit.v.id, name: hit.p.name, available: stock(session.storeId, hit.v.id).onHand })));
-    const lines = priced.map(({ hit, l }) => {
-      const calc = calculateCart([{ variantId: hit.v.id, quantity: l.quantity, unitPriceMinor: hit.v.priceMinor, discountMinor: l.discountMinor, taxRateBps: hit.v.taxRateBps }]);
-      return { id: uid(), variantId: hit.v.id, name: hit.v.name === 'Default' ? hit.p.name : `${hit.p.name} — ${hit.v.name}`, sku: hit.v.sku, quantity: l.quantity, unitPriceMinor: hit.v.priceMinor, discountMinor: calc.discountMinor, taxMinor: calc.taxMinor, totalMinor: calc.totalMinor, returnedQuantity: 0 };
-    });
-    const totals = lines.reduce((a, l) => ({ sub: a.sub + l.unitPriceMinor * l.quantity, disc: a.disc + l.discountMinor, tax: a.tax + l.taxMinor, tot: a.tot + l.totalMinor }), { sub: 0, disc: 0, tax: 0, tot: 0 });
-    const m = body.tender.method;
-    if (m === 'cash' ? body.tender.amountMinor < totals.tot : body.tender.amountMinor !== totals.tot) fail(422, 'TENDER_MISMATCH', m === 'cash' ? 'Cash tendered is less than the total.' : 'Amount must equal the order total.', [{ path: ['tender', 'amountMinor'], message: 'Does not match the server total' }]);
+    const hasDiscount = body.lines.some((l) => (l.discountMinor ?? 0) > 0);
+    if (hasDiscount && !can(db.role, 'sales:refund')) {
+      const tok = body.overrideToken ?? fail(403, 'MANAGER_APPROVAL_REQUIRED', 'Cashiers require manager approval for discounts.');
+      if (!demoOverrides.has(tok)) fail(403, 'MANAGER_APPROVAL_REQUIRED', 'Cashiers require manager approval for discounts.');
+      demoOverrides.delete(tok);
+    }
+    const catalogMap = new Map<string, SaleVariant>();
+    for (const { p, v } of allVariants()) {
+      if (!p.active) continue;
+      catalogMap.set(v.id, {
+        id: v.id, name: v.name === 'Default' ? p.name : `${p.name} — ${v.name}`, sku: v.sku,
+        priceMinor: v.priceMinor, costMinor: v.costMinor ?? 0, taxRateBps: v.taxRateBps ?? 0,
+        taxMode: v.taxMode ?? 'exclusive', available: v.trackStock && !v.allowBackorder ? stock(session.storeId, v.id).onHand : 1_000_000,
+        trackStock: v.trackStock && !v.allowBackorder, currency: v.currency,
+      });
+    }
+    let quoted: ReturnType<typeof quoteSale>;
+    try { quoted = quoteSale(body.lines, catalogMap, tenders, { cashRoundingMinor: db.org.cashRoundingMinor ?? 0 }); }
+    catch (e) {
+      const msg = e instanceof Error ? e.message : 'Invalid checkout';
+      if (msg.includes('INSUFFICIENT_STOCK')) {
+        const conflicts = body.lines.filter((l) => { const c = catalogMap.get(l.variantId); return c && c.trackStock && c.available < l.quantity; })
+          .map((l) => ({ variantId: l.variantId, name: catalogMap.get(l.variantId)?.name ?? 'Item', available: catalogMap.get(l.variantId)?.available ?? 0 }));
+        fail(409, 'STOCK_CONFLICT', 'Insufficient stock', conflicts);
+      }
+      fail(422, 'TENDER_MISMATCH', msg);
+    }
     db.seq += 1;
+    const store = db.stores.find((s) => s.id === session.storeId);
+    const fy = fiscalYearCode(Math.floor(Date.now() / 1000), db.org.fiscalYearStartMonth ?? 4, store?.timezone ?? 'Asia/Kolkata');
+    const orderNum = formatOrderNumber(fy, store?.code || store?.name || 'DEMO', db.seq - 1000);
+    const lines = quoted!.lines.map((l) => ({
+      id: uid(), variantId: l.variantId, name: l.nameSnapshot, sku: l.skuSnapshot ?? '',
+      quantity: l.quantity, unitPriceMinor: l.unitPriceMinor, discountMinor: l.discountMinor,
+      taxMinor: l.taxMinor, totalMinor: l.totalMinor, taxMode: l.taxMode, taxableMinor: l.taxableMinor, returnedQuantity: 0,
+    }));
     const order: Order = {
-      id: uid(), number: `DEMO-${db.seq}`, storeId: session.storeId, registerSessionId: session.id, createdAt: new Date().toISOString(), status: 'completed', currency: db.org.currency,
-      subtotalMinor: totals.sub, discountMinor: totals.disc, taxMinor: totals.tax, totalMinor: totals.tot, customerId: body.customerId ?? null,
-      customerName: db.customers.find((c) => c.id === body.customerId)?.name ?? null, cashier: 'Demo user', lines,
-      payments: [{ id: uid(), method: m, amountMinor: body.tender.amountMinor, changeMinor: m === 'cash' ? body.tender.amountMinor - totals.tot : 0, confirmedBy: 'cashier' }],
+      id: uid(), number: orderNum, orderNumber: orderNum, storeId: session.storeId, registerSessionId: session.id,
+      createdAt: new Date().toISOString(), status: 'completed', currency: db.org.currency,
+      subtotalMinor: quoted!.totals.subtotalMinor, discountMinor: quoted!.totals.discountMinor,
+      taxMinor: quoted!.totals.taxMinor, roundingMinor: quoted!.roundingMinor, totalMinor: quoted!.totals.totalMinor,
+      customerId: body.customerId ?? null,
+      customerName: db.customers.find((c) => c.id === body.customerId)?.name ?? null,
+      customerTaxId: db.customers.find((c) => c.id === body.customerId)?.taxId ?? null,
+      cashier: 'Demo user',
+      paymentMethods: quoted!.appliedPayments.map((p) => p.method),
+      lines,
+      payments: quoted!.appliedPayments.map((p) => ({
+        id: uid(), method: p.method, amountMinor: p.amountMinor, changeMinor: p.changeMinor,
+        reference: p.reference, confirmedBy: 'cashier',
+      })),
     };
-    for (const l of lines) { const hit = findVariant(l.variantId)!; if (hit.v.trackStock) move(session.storeId, l.variantId, -l.quantity, 'sale', order.number); }
+    let orderCostTotal = 0;
+    const itemCosts: Record<string, number> = {};
+    for (const l of lines) {
+      const hit = findVariant(l.variantId)!;
+      if (hit.v.trackStock) {
+        const m = move(session.storeId, l.variantId, -l.quantity, 'sale', order.number);
+        orderCostTotal += -m.costDeltaMinor;
+        itemCosts[l.id] = -m.costDeltaMinor;
+      } else {
+        const c = (hit.v.costMinor ?? 0) * l.quantity;
+        orderCostTotal += c;
+        itemCosts[l.id] = c;
+      }
+    }
+    db.orderCogs ??= {};
+    db.orderCogs[order.id] = { total: orderCostTotal, items: itemCosts };
     db.orders.unshift(order);
     db.idem[body.idempotencyKey] = { hash, orderId: order.id };
     return toReceipt(order);
   }, 'sales:create'),
-  listOrders: (p) => run(() => db.orders.filter((o) => o.storeId === p.storeId && (!p.from || new Date(o.createdAt).getTime() >= dayStart(p.from)) && (!p.to || new Date(o.createdAt).getTime() < dayStart(p.to) + 86_400_000)), 'sales:read'),
+  listOrders: (p) => run(() => db.orders.filter((o) =>
+    o.storeId === p.storeId &&
+    (!p.from || new Date(o.createdAt).getTime() >= dayStart(p.from)) &&
+    (!p.to || new Date(o.createdAt).getTime() < dayStart(p.to) + 86_400_000) &&
+    (!p.status || p.status === 'all' || o.status === p.status) &&
+    (!p.search || `${o.number} ${o.customerName ?? ''}`.toLowerCase().includes(p.search.toLowerCase()))
+  ), 'sales:read'),
   getOrder: (idv) => run(() => db.orders.find((o) => o.id === idv) ?? fail(404, 'NOT_FOUND', 'Order not found'), 'sales:read'),
   getReceipt: (idv) => run(() => toReceipt(db.orders.find((o) => o.id === idv) ?? fail(404, 'NOT_FOUND', 'Order not found')), 'sales:read'),
   returnOrder: (idv, body: ReturnBody) => run(() => {
@@ -277,11 +437,27 @@ export const demoApi: Api = {
       if (rl.quantity <= 0 || rl.quantity > line.quantity - (line.returnedQuantity ?? 0)) fail(422, 'RETURN_EXCEEDS_SOLD', 'Return quantity exceeds what was sold.', [{ path: ['lines'], message: 'Too many units' }]);
     }
     let refund = 0;
+    let cogsReversedTotal = 0;
+    const byVariant: Record<string, number> = {};
+    const orderCostRec = db.orderCogs?.[order.id];
     for (const rl of body.lines) {
       const line = order.lines.find((l) => l.id === rl.orderLineId)!;
-      line.returnedQuantity = (line.returnedQuantity ?? 0) + rl.quantity;
+      const before = line.returnedQuantity ?? 0;
+      line.returnedQuantity = before + rl.quantity;
       refund += Math.round(line.totalMinor * rl.quantity / line.quantity);
-      if (body.restock) move(order.storeId, line.variantId, rl.quantity, 'return', order.number);
+      const lineTotalCogs = orderCostRec?.items[line.id] ?? ((findVariant(line.variantId)?.v.costMinor ?? 0) * line.quantity);
+      const rev = allocateReturnCogs(lineTotalCogs, line.quantity, before, rl.quantity);
+      if (body.restock) {
+        cogsReversedTotal += rev;
+        byVariant[line.variantId] = (byVariant[line.variantId] ?? 0) + rev;
+        const unit = rev > 0 ? Math.round(rev / rl.quantity) : 0;
+        move(order.storeId, line.variantId, rl.quantity, 'return', order.number, undefined, unit, rev);
+      }
+    }
+    if (cogsReversedTotal > 0) {
+      db.returnCogs ??= {};
+      db.returnCogs[order.storeId] ??= [];
+      db.returnCogs[order.storeId]!.push({ amountReversed: cogsReversedTotal, storeId: order.storeId, createdAt: new Date().toISOString(), byVariant });
     }
     order.status = order.lines.every((l) => (l.returnedQuantity ?? 0) >= l.quantity) ? 'returned' : 'partially_returned';
     order.payments.push({ id: uid(), method: body.refundTender, amountMinor: -refund, confirmedBy: 'cashier' });
@@ -289,26 +465,124 @@ export const demoApi: Api = {
     return order;
   }, 'sales:refund'),
   reportSummary: (p) => run(() => {
-    const inRange = db.orders.filter((o) => o.storeId === p.storeId && new Date(o.createdAt).getTime() >= dayStart(p.from) && new Date(o.createdAt).getTime() < dayStart(p.to) + 86_400_000);
+    const startMs = dayStart(p.from), endMs = dayStart(p.to) + 86_400_000;
+    const inRange = db.orders.filter((o) => o.storeId === p.storeId && new Date(o.createdAt).getTime() >= startMs && new Date(o.createdAt).getTime() < endMs);
     const gross = inRange.reduce((a, o) => a + o.totalMinor, 0);
+    const taxMinor = inRange.reduce((a, o) => a + o.taxMinor, 0);
     const refunds = inRange.flatMap((o) => o.payments).filter((x) => x.amountMinor < 0).reduce((a, x) => a - x.amountMinor, 0);
-    const byDayMap = new Map<string, number>();
-    for (const o of inRange) { const d = o.createdAt.slice(0, 10); byDayMap.set(d, (byDayMap.get(d) ?? 0) + o.totalMinor); }
+    const netSalesMinor = gross - refunds;
+    const grossCogsMinor = inRange.reduce((a, o) => {
+      const rec = db.orderCogs?.[o.id];
+      if (rec) return a + rec.total;
+      return a + o.lines.reduce((s, l) => s + (findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity, 0);
+    }, 0);
+    const restockedCogsMinor = (db.returnCogs?.[p.storeId] ?? [])
+      .filter((r) => new Date(r.createdAt).getTime() >= startMs && new Date(r.createdAt).getTime() < endMs)
+      .reduce((a, r) => a + r.amountReversed, 0);
+    const netCogsMinor = Math.max(0, grossCogsMinor - restockedCogsMinor);
+    const netRevenueExclTaxMinor = netSalesMinor - taxMinor;
+    const grossProfitMinor = netRevenueExclTaxMinor - netCogsMinor;
+    const shrinkageReasons = new Set(['damaged', 'lost', 'stocktake', 'correction', 'revaluation']);
+    const shrinkageMinor = db.movements
+      .filter((m) => m.storeId === p.storeId && shrinkageReasons.has(m.reason) && new Date(m.createdAt).getTime() >= startMs && new Date(m.createdAt).getTime() < endMs)
+      .reduce((a, m) => a - (m.costDeltaMinor ?? 0), 0);
+    const byDayMap = new Map<string, { amountMinor: number; cogsMinor: number }>();
+    for (const o of inRange) {
+      const d = o.createdAt.slice(0, 10);
+      const cur = byDayMap.get(d) ?? { amountMinor: 0, cogsMinor: 0 };
+      const c = db.orderCogs?.[o.id]?.total ?? o.lines.reduce((s, l) => s + (findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity, 0);
+      cur.amountMinor += o.totalMinor;
+      cur.cogsMinor += c;
+      byDayMap.set(d, cur);
+    }
     const tenders: TenderMethod[] = ['cash', 'external_card', 'manual_upi'];
     return {
-      currency: db.org.currency, grossSalesMinor: gross, netSalesMinor: gross - refunds, orderCount: inRange.length, averageOrderMinor: inRange.length ? Math.round(gross / inRange.length) : 0, refundsMinor: refunds,
-      taxMinor: inRange.reduce((a, o) => a + o.taxMinor, 0),
-      byTender: tenders.map((method) => { const ps = inRange.flatMap((o) => o.payments).filter((x) => x.method === method && x.amountMinor > 0); return { method, amountMinor: ps.reduce((a, x) => a + x.amountMinor - (x.changeMinor ?? 0), 0), count: ps.length }; }),
-      byDay: [...byDayMap.entries()].sort().map(([date, amountMinor]) => ({ date, amountMinor })),
+      currency: db.org.currency, grossSalesMinor: gross, netSalesMinor, orderCount: inRange.length,
+      averageOrderMinor: inRange.length ? Math.round(gross / inRange.length) : 0, refundsMinor: refunds,
+      taxMinor, netTaxMinor: taxMinor, netRevenueExclTaxMinor,
+      grossCogsMinor, restockedCogsMinor, netCogsMinor, cogsMinor: netCogsMinor,
+      grossProfitMinor, grossMarginMinor: grossProfitMinor,
+      grossMarginBps: calculateMarginBps(netRevenueExclTaxMinor, netCogsMinor),
+      shrinkageMinor,
+      byTender: tenders.map((method) => { const ps = inRange.flatMap((o) => o.payments).filter((x) => x.method === method && x.amountMinor > 0); return { method, amountMinor: ps.reduce((a, x) => a + x.amountMinor, 0), count: ps.length }; }),
+      byDay: [...byDayMap.entries()].sort().map(([date, val]) => ({ date, ...val })),
     } satisfies ReportSummary;
   }, 'reports:read'),
   reportProducts: (p) => run(() => {
-    const map = new Map<string, { variantId: string; name: string; sku: string; quantity: number; revenueMinor: number }>();
-    for (const o of db.orders.filter((x) => x.storeId === p.storeId)) for (const l of o.lines) {
-      const cur = map.get(l.variantId) ?? { variantId: l.variantId, name: l.name, sku: l.sku, quantity: 0, revenueMinor: 0 };
-      cur.quantity += l.quantity; cur.revenueMinor += l.totalMinor; map.set(l.variantId, cur);
+    const startMs = dayStart(p.from), endMs = dayStart(p.to) + 86_400_000;
+    const map = new Map<string, { variantId: string; name: string; sku: string; quantity: number; revenueMinor: number; taxMinor: number; cogsMinor: number }>();
+    for (const o of db.orders.filter((x) => x.storeId === p.storeId && new Date(x.createdAt).getTime() >= startMs && new Date(x.createdAt).getTime() < endMs)) {
+      for (const l of o.lines) {
+        const cur = map.get(l.variantId) ?? { variantId: l.variantId, name: l.name, sku: l.sku, quantity: 0, revenueMinor: 0, taxMinor: 0, cogsMinor: 0 };
+        cur.quantity += l.quantity;
+        cur.revenueMinor += l.totalMinor;
+        cur.taxMinor += l.taxMinor;
+        cur.cogsMinor += db.orderCogs?.[o.id]?.items[l.id] ?? ((findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity);
+        map.set(l.variantId, cur);
+      }
     }
-    return [...map.values()].sort((a, b) => b.revenueMinor - a.revenueMinor);
+    return [...map.values()].map((r) => {
+      const exTax = r.revenueMinor - r.taxMinor;
+      return {
+        variantId: r.variantId, name: r.name, sku: r.sku, quantity: r.quantity, revenueMinor: r.revenueMinor,
+        cogsMinor: r.cogsMinor, grossProfitMinor: exTax - r.cogsMinor, marginBps: calculateMarginBps(exTax, r.cogsMinor),
+      };
+    }).sort((a, b) => b.revenueMinor - a.revenueMinor);
+  }, 'reports:read'),
+  reportValuation: (p) => run((): ValuationSummary => {
+    const search = (p?.search ?? '').trim().toLowerCase();
+    const rows = db.inventory
+      .filter((i) => (!p?.storeId || i.storeId === p.storeId) && i.onHand > 0)
+      .map((i) => {
+        const s = stock(i.storeId, i.variantId);
+        const found = findVariant(i.variantId);
+        const store = db.stores.find((st) => st.id === i.storeId);
+        const cat = db.categories.find((c) => c.id === found?.p.categoryId);
+        const totalCostMinor = s.totalCostMinor ?? 0;
+        const priceMinor = found?.v.priceMinor ?? 0;
+        const retailValueMinor = s.onHand * priceMinor;
+        return {
+          storeId: i.storeId,
+          storeName: store?.name ?? 'Store',
+          variantId: i.variantId,
+          productName: found?.p.name ?? 'Product',
+          variantName: found?.v.name ?? 'Default',
+          sku: found?.v.sku ?? null,
+          categoryId: found?.p.categoryId ?? null,
+          categoryName: cat?.name ?? 'Uncategorized',
+          onHand: s.onHand,
+          avgCostMinor: s.avgCostMinor ?? 0,
+          totalCostMinor,
+          priceMinor,
+          retailValueMinor,
+          potentialProfitMinor: retailValueMinor - totalCostMinor,
+          marginBps: calculateMarginBps(retailValueMinor, totalCostMinor),
+        };
+      })
+      .filter((r) => (!p?.categoryId || r.categoryId === p.categoryId) && (!search || `${r.productName} ${r.variantName} ${r.sku ?? ''}`.toLowerCase().includes(search)))
+      .sort((a, b) => b.totalCostMinor - a.totalCostMinor);
+    const catMap = new Map<string, { categoryId: string | null; categoryName: string; units: number; totalCostMinor: number; totalRetailMinor: number }>();
+    let totalUnits = 0, totalCostMinor = 0, totalRetailMinor = 0;
+    for (const r of rows) {
+      totalUnits += r.onHand; totalCostMinor += r.totalCostMinor; totalRetailMinor += r.retailValueMinor;
+      const k = r.categoryId ?? '__none';
+      const cur = catMap.get(k) ?? { categoryId: r.categoryId, categoryName: r.categoryName ?? 'Uncategorized', units: 0, totalCostMinor: 0, totalRetailMinor: 0 };
+      cur.units += r.onHand; cur.totalCostMinor += r.totalCostMinor; cur.totalRetailMinor += r.retailValueMinor;
+      catMap.set(k, cur);
+    }
+    return {
+      totalUnits, totalCostMinor, totalRetailMinor, potentialProfitMinor: totalRetailMinor - totalCostMinor,
+      marginBps: calculateMarginBps(totalRetailMinor, totalCostMinor),
+      byCategory: [...catMap.values()].sort((a, b) => b.totalCostMinor - a.totalCostMinor),
+      rows,
+    };
+  }, 'reports:read'),
+  reportCashiers: (p) => run((): CashierReportRow[] => {
+    const inRange = db.orders.filter((o) => o.storeId === p.storeId && new Date(o.createdAt).getTime() >= dayStart(p.from) && new Date(o.createdAt).getTime() < dayStart(p.to) + 86_400_000);
+    const gross = inRange.reduce((a, o) => a + o.totalMinor, 0);
+    const disc = inRange.reduce((a, o) => a + o.discountMinor, 0);
+    const refunds = inRange.flatMap((o) => o.payments).filter((x) => x.amountMinor < 0).reduce((a, x) => a - x.amountMinor, 0);
+    return inRange.length ? [{ cashierId: DEMO_IDS.user, cashierEmail: 'demo@demo.invalid', orderCount: inRange.length, grossSalesMinor: gross, discountMinor: disc, refundedMinor: refunds, netSalesMinor: gross - refunds }] : [];
   }, 'reports:read'),
   listCustomers: (search) => run(() => db.customers.filter((c) => !search || `${c.name} ${c.email ?? ''} ${c.phone ?? ''}`.toLowerCase().includes(search.toLowerCase())).map((c) => {
     const os = db.orders.filter((o) => o.customerId === c.id); return { ...c, orderCount: os.length, lifetimeMinor: os.reduce((a, o) => a + o.totalMinor, 0) };
@@ -335,13 +609,29 @@ export const demoApi: Api = {
     db.suppliers ??= []; const x: Supplier = { id: uid(), name: body.name.trim(), email: body.email ?? null, phone: body.phone ?? null, createdAt: new Date().toISOString() }; db.suppliers.push(x); return x;
   }, 'inventory:write'),
   updateSupplier: (id, body) => run(() => { const x = (db.suppliers ?? []).find((y) => y.id === id) ?? fail(404, 'NOT_FOUND', 'Supplier not found.'); Object.assign(x, body); return x; }, 'inventory:write'),
-  listPurchaseOrders: () => run((): PurchaseOrderSummary[] => (db.purchaseOrders ?? []).map((po) => ({ id: po.id, storeId: po.storeId, supplierId: po.supplierId, supplierName: (db.suppliers ?? []).find((s) => s.id === po.supplierId)?.name ?? 'Supplier', status: po.status, createdAt: po.createdAt })), 'purchasing:read'),
+  listPurchaseOrders: () => run((): PurchaseOrderSummary[] => (db.purchaseOrders ?? []).map((po) => ({
+    id: po.id, storeId: po.storeId, supplierId: po.supplierId,
+    supplierName: (db.suppliers ?? []).find((s) => s.id === po.supplierId)?.name ?? 'Supplier',
+    status: po.status, shippingCostMinor: po.shippingCostMinor, otherCostMinor: po.otherCostMinor,
+    landedAllocation: po.landedAllocation, createdAt: po.createdAt,
+  })), 'purchasing:read'),
   getPurchaseOrder: (id) => run(() => (db.purchaseOrders ?? []).find((p) => p.id === id) ?? fail(404, 'NOT_FOUND', 'Purchase order not found.'), 'purchasing:read'),
   createPurchaseOrder: (body) => run(() => {
     if (!(db.suppliers ?? []).some((s) => s.id === body.supplierId) || !db.stores.some((s) => s.id === body.storeId)) fail(404, 'NOT_FOUND', 'Store or supplier not found.');
     if (new Set(body.items.map((i) => i.variantId)).size !== body.items.length) fail(422, 'DUPLICATE_VARIANT', 'Duplicate purchase-order item.');
     db.purchaseOrders ??= [];
-    const po: PurchaseOrderDetail = { id: uid(), storeId: body.storeId, supplierId: body.supplierId, status: 'ordered', createdAt: new Date().toISOString(), items: body.items.map((i) => ({ id: uid(), variantId: i.variantId, name: findVariant(i.variantId)?.p.name ?? 'Item', quantity: i.quantity, receivedQuantity: 0, unitCostMinor: i.unitCostMinor })) };
+    const shipping = body.shippingCostMinor ?? 0, other = body.otherCostMinor ?? 0, method = body.landedAllocation ?? 'by_value';
+    const rawItems = body.items.map((i) => ({ id: uid(), variantId: i.variantId, name: findVariant(i.variantId)?.p.name ?? 'Item', quantity: i.quantity, receivedQuantity: 0, unitCostMinor: i.unitCostMinor }));
+    const extraMap = allocateLandedCost(rawItems, shipping + other, method);
+    const items = rawItems.map((i) => ({
+      ...i,
+      landedUnitCostMinor: Math.round(((i.unitCostMinor * i.quantity) + (extraMap.get(i.id) ?? 0)) / Math.max(1, i.quantity)),
+    }));
+    const po: PurchaseOrderDetail = {
+      id: uid(), storeId: body.storeId, supplierId: body.supplierId, status: 'ordered',
+      shippingCostMinor: shipping, otherCostMinor: other, landedAllocation: method,
+      createdAt: new Date().toISOString(), items,
+    };
     db.purchaseOrders.unshift(po); return po;
   }, 'inventory:write'),
   receivePurchaseOrder: (id, body, key) => run(() => {
@@ -350,11 +640,62 @@ export const demoApi: Api = {
     const po = (db.purchaseOrders ?? []).find((p) => p.id === id) ?? fail(404, 'NOT_FOUND', 'Purchase order not found.');
     if (!['ordered', 'partial'].includes(po.status)) fail(409, 'INVALID_PURCHASE_STATE', 'Purchase order cannot receive items.');
     for (const r of body.items) { const l = po.items.find((i) => i.id === r.itemId) ?? fail(404, 'NOT_FOUND', 'Purchase-order line not found.'); if (l.receivedQuantity + r.quantity > l.quantity) fail(409, 'PURCHASE_OVER_RECEIPT', 'Receipt exceeds remaining ordered quantity.'); }
-    for (const r of body.items) { const l = po.items.find((i) => i.id === r.itemId)!; l.receivedQuantity += r.quantity; move(po.storeId, l.variantId, r.quantity, 'purchase_receipt', po.id.slice(0, 8)); }
+    const extraTotal = (po.shippingCostMinor ?? 0) + (po.otherCostMinor ?? 0);
+    const extraMap = allocateLandedCost(po.items, extraTotal, po.landedAllocation ?? 'by_value');
+    for (const r of body.items) {
+      const l = po.items.find((i) => i.id === r.itemId)!;
+      const proratedExtra = prorateLineLandedCost(extraMap.get(l.id) ?? 0, l.quantity, l.receivedQuantity, r.quantity);
+      const totalCostMinor = (l.unitCostMinor * r.quantity) + proratedExtra;
+      const unitCostMinor = Math.round(totalCostMinor / r.quantity);
+      l.receivedQuantity += r.quantity;
+      move(po.storeId, l.variantId, r.quantity, 'purchase_receipt', po.id.slice(0, 8), undefined, unitCostMinor, totalCostMinor);
+      const fv = findVariant(l.variantId);
+      if (fv) fv.v.costMinor = unitCostMinor;
+    }
     po.status = po.items.every((i) => i.receivedQuantity >= i.quantity) ? 'received' : 'partial';
     db.receipts[key] = po.id;
   }, 'inventory:write'),
   listTransfers: () => run(() => db.transfers ?? [], 'inventory:read'),
+  listRegisterSessions: (params) => run(() => {
+    const list = [...db.sessions].reverse().filter((s) =>
+      (!params?.storeId || s.storeId === params.storeId) &&
+      (!params?.registerId || s.registerId === params.registerId) &&
+      (!params?.status || (params.status === 'open' ? !s.closedAt : !!s.closedAt))
+    ).map((s) => ({
+      ...s,
+      registerName: db.registers.find((r) => r.id === s.registerId)?.name,
+      storeName: db.stores.find((st) => st.id === s.storeId)?.name,
+    }));
+    return { data: list, page: { cursor: null } };
+  }, 'register:open'),
+  getSessionSummary: (sessionId) => run(() => {
+    const s = db.sessions.find((x) => x.id === sessionId) ?? fail(404, 'NOT_FOUND', 'Session not found');
+    const orders = db.orders.filter((o) => o.registerSessionId === s.id);
+    const cashIn = orders.flatMap((o) => o.payments).filter((p) => p.method === 'cash').reduce((a, p) => a + p.amountMinor, 0);
+    const byTender = (['cash', 'external_card', 'manual_upi'] as TenderMethod[]).map((method) => ({
+      method,
+      amountMinor: orders.flatMap((o) => o.payments).filter((p) => p.method === method && p.amountMinor > 0).reduce((a, p) => a + p.amountMinor, 0),
+    }));
+    const entries = db.cashMovementEntries?.[s.id] ?? [];
+    const movementIn = entries.filter((m) => m.amountMinor > 0).reduce((a, m) => a + m.amountMinor, 0);
+    const movementOut = entries.filter((m) => m.amountMinor < 0).reduce((a, m) => a - m.amountMinor, 0);
+    const expected = s.openingCashMinor + cashIn + movementIn - movementOut;
+    return {
+      ...s,
+      registerName: db.registers.find((r) => r.id === s.registerId)?.name,
+      storeName: db.stores.find((st) => st.id === s.storeId)?.name,
+      expectedCashMinor: s.expectedCashMinor ?? expected,
+      summary: s.summary ?? {
+        orderCount: orders.length, totalMinor: orders.reduce((a, o) => a + o.totalMinor, 0), byTender,
+        cashSalesMinor: cashIn, cashInMinor: movementIn, cashOutMinor: movementOut, cashRefundMinor: 0,
+        cashMovementCount: entries.length, closeAuditCount: s.closedAt ? 1 : 0, cashSnapshotDriftMinor: 0,
+      },
+    };
+  }, 'register:close'),
+  openCashDrawer: (sessionId, body) => run(() => {
+    const s = db.sessions.find((x) => x.id === sessionId && !x.closedAt) ?? fail(409, 'SESSION_CLOSED', 'No open register session');
+    addAudit('register.drawer_opened', s.id, { reason: body.reason });
+  }, 'register:open'),
   listCashMovements: (sessionId,cursor) => run(() => {
     const entries=[...(db.cashMovementEntries?.[sessionId]??[])].reverse()
       .sort((a,b)=>(b.createdAt??0)-(a.createdAt??0)||b.id.localeCompare(a.id));
@@ -377,7 +718,7 @@ export const demoApi: Api = {
     db.cashMovements ??= {};
     const available=s.openingCashMinor+(db.cashMovements[s.id]??0)+db.orders.filter(o=>o.registerSessionId===s.id)
       .flatMap(o=>o.payments).filter(p=>p.method==='cash')
-      .reduce((a,p)=>a+p.amountMinor-(p.changeMinor??0),0);
+      .reduce((a,p)=>a+p.amountMinor,0);
     if(body.amountMinor<0&&available+body.amountMinor<0)
       fail(409,'INSUFFICIENT_DRAWER_CASH','Cannot withdraw more than the recorded drawer balance.');
     db.cashMovements[s.id] = (db.cashMovements[s.id] ?? 0) + body.amountMinor;
@@ -391,6 +732,7 @@ export const demoApi: Api = {
 // Demo-only replay ledger; never shared with live Worker state.
 const demoCashKeys=new Map<string,{hash:string;receipt:CashMovement}>();
 const demoCloseKeys=new Map<string,{key:string;hash:string}>();
+const demoOverrides=new Set<string>();
 export const demoRegistersList = () => db.registers;
 
 // Demo-only simulation hooks (never present in live mode: this module is only loaded after explicit demo opt-in).

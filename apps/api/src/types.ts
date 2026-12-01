@@ -45,6 +45,7 @@ export function sqlError(error:unknown):never {
  const raw=String(error instanceof Error?error.message:error);
  if(raw.includes('PLAN_LIMIT')) return fail('PLAN_LIMIT','Your plan limit has been reached.',403);
  if(raw.includes('INSUFFICIENT_STOCK')) return fail('STOCK_CONFLICT','Insufficient stock to complete this operation.',409);
+ if(raw.includes('WAC_COST_STALE'))return fail('WAC_COST_STALE','Inventory valuation changed during this operation. No stock or sale was committed. Review and safely retry using the same original reference.',409);
  if(raw.includes('INVALID_STOCK_TENANT')) return fail('INVALID_STOCK_SCOPE','Stock reference does not belong to this store.',409);
  if(raw.includes('INSUFFICIENT_DRAWER_CASH'))return fail('INSUFFICIENT_DRAWER_CASH','This cash payout exceeds the current recorded drawer balance. Review cash movements or add an authorized float before continuing.',409);
  if(raw.includes('SESSION_CLOSED'))return fail('SESSION_CLOSED','Register has already closed.',409);
@@ -52,6 +53,7 @@ export function sqlError(error:unknown):never {
  if(raw.includes('REFUND_STALE'))return fail('REFUND_STALE','Refund quantities changed during processing; review and retry.',409);
  if(raw.includes('REFUND_QUANTITY_EXCEEDED')) return fail('REFUND_QUANTITY_EXCEEDED','Refund quantity exceeds purchased quantity.',409);
  if(raw.includes('REFUND_ORDER_MISMATCH')) return fail('REFUND_ORDER_MISMATCH','Refund line belongs to another order.',409);
+ if(raw.includes('OVERRIDE_ALREADY_USED')) return fail('OVERRIDE_ALREADY_USED','Manager override has already been used.',409);
  if(/UNIQUE constraint failed|SQLITE_CONSTRAINT_UNIQUE|constraint failed/i.test(raw)) return fail('CONFLICT','A conflicting record already exists.',409);
  throw error;
 }

@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { Copy, Printer, Share2 } from 'lucide-react';
+import { Copy, Printer, Share2, Banknote } from 'lucide-react';
 import { Button, Select, useToast } from '@storefront/ui';
 import type { Receipt as ReceiptData } from '../../api';
 import { receiptText, tenderLabel } from '../../lib/receipt-text';
 import { useMoney } from '../../components/useMoney';
 import { useSession } from '../../state/session';
 import { useLineLabels } from '../../lib/useLineLabels';
+import { usePrefs } from '../../state/prefs';
+import { kickCashDrawerHardware, printEscPosReceipt } from '../../lib/printer';
 
 export type Paper = 'thermal' | 'a4';
 const PAPER_KEY = 'storefront-paper';
@@ -23,10 +25,11 @@ export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy 
       <h3>{receipt.organization.receiptHeader ?? receipt.organization.name}</h3>
       <div className="r-center">{receipt.store.name}</div>
       {receipt.store.address ? <div className="r-center">{receipt.store.address}</div> : null}
+      {receipt.organization.taxId ? <div className="r-center">Tax ID: {receipt.organization.taxId}</div> : null}
       <hr />
       <div className="r-row"><span>Receipt</span><strong>{o.number}</strong></div>
       <div className="r-row"><span>Date</span><span>{new Date(o.createdAt).toLocaleString()}</span></div>
-      {o.customerName ? <div className="r-row"><span>Customer</span><span>{o.customerName}</span></div> : null}
+      {o.customerName ? <div className="r-row"><span>Customer</span><span>{o.customerName}{o.customerTaxId ? ` (${o.customerTaxId})` : ''}</span></div> : null}
       <hr />
       {o.lines.map((l) => (
         <div key={l.id} style={{ marginBottom: 4 }}>
@@ -38,11 +41,13 @@ export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy 
       <div className="r-row"><span>Subtotal</span><span>{fmt(o.subtotalMinor)}</span></div>
       {o.discountMinor ? <div className="r-row"><span>Discount</span><span>−{fmt(o.discountMinor)}</span></div> : null}
       <div className="r-row"><span>Tax</span><span>{fmt(o.taxMinor)}</span></div>
+      {o.roundingMinor ? <div className="r-row"><span>Rounding</span><span>{o.roundingMinor > 0 ? '+' : '−'}{fmt(Math.abs(o.roundingMinor))}</span></div> : null}
       <div className="r-row" style={{ fontSize: '1.2em', fontWeight: 800 }}><span>TOTAL</span><span>{fmt(o.totalMinor)}</span></div>
       <hr />
       {o.payments.map((p) => (
         <div key={p.id}>
           <div className="r-row"><span>{p.amountMinor < 0 ? 'Refund · ' : ''}{tenderLabel[p.method]}</span><span>{fmt(p.amountMinor)}</span></div>
+          {p.reference ? <div className="muted" style={{ fontSize: '.85em' }}>Ref: {p.reference}</div> : null}
           {p.changeMinor ? <div className="r-row"><span>Change</span><span>{fmt(p.changeMinor)}</span></div> : null}
           {p.confirmedBy === 'cashier' && p.method !== 'cash' ? <div className="muted" style={{ fontSize: '.85em' }}>Confirmed manually by cashier</div> : null}
         </div>
@@ -52,25 +57,56 @@ export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy 
   );
 }
 
-/** Actions + hidden print sheet. window.print() also offers "Save as PDF" in every modern browser. */
+/** Actions + hidden print sheet. Supports browser print and ESC/POS WebSerial/WebUSB thermal printing. */
 export function ReceiptActions({ receipt, provisionalLabel }: { receipt: ReceiptData; provisionalLabel?: string }) {
   const { fmt } = useMoney();
   const { mode } = useSession();
+  const { printerTransport, printerCols, autoKickDrawer } = usePrefs();
   const toast = useToast();
   const [paper, setPaper] = useState<Paper>(readPaper);
+  const [printing, setPrinting] = useState(false);
   const demo = mode === 'demo';
   const text = receiptText(receipt, fmt, { demo });
   const choose = (p: Paper) => { setPaper(p); try { localStorage.setItem(PAPER_KEY, p); } catch { /* ignore */ } };
+  const hasCash = receipt.order.payments.some((p) => p.method === 'cash' && p.amountMinor > 0);
+
+  const printThermal = async () => {
+    setPrinting(true);
+    try {
+      await printEscPosReceipt(receipt, fmt, {
+        transport: printerTransport,
+        widthCols: printerCols,
+        openDrawer: autoKickDrawer && hasCash,
+        demo,
+      });
+      toast.show('Sent to thermal printer');
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Thermal print failed', 'danger');
+    } finally {
+      setPrinting(false);
+    }
+  };
 
   return (
     <div className="stack sf-no-print">
       <ReceiptView receipt={receipt} paper="thermal" demo={demo} provisionalLabel={provisionalLabel} />
-      <div className="row" style={{ justifyContent: 'center' }}>
+      <div className="row" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
         <label className="sr-only sf-sr-only" htmlFor="paper">Paper size</label>
         <Select id="paper" value={paper} onChange={(e) => choose(e.target.value as Paper)} style={{ width: 'auto' }}>
           <option value="thermal">Thermal (80 mm)</option><option value="a4">A4</option>
         </Select>
         <Button variant="secondary" icon={<Printer size={18} aria-hidden />} onClick={() => window.print()}>Print / Save PDF</Button>
+        {printerTransport !== 'browser' ? (
+          <>
+            <Button variant="primary" loading={printing} icon={<Printer size={18} aria-hidden />} onClick={() => void printThermal()}>
+              ESC/POS Print
+            </Button>
+            <Button variant="secondary" icon={<Banknote size={18} aria-hidden />} onClick={async () => {
+              try { await kickCashDrawerHardware(printerTransport); toast.show('Drawer pulse sent'); }
+              catch (e) { toast.show(e instanceof Error ? e.message : 'Drawer kick failed', 'danger'); }
+            }}>Open drawer</Button>
+          </>
+        ) : null}
         <Button variant="secondary" icon={typeof navigator.share === 'function' ? <Share2 size={18} aria-hidden /> : <Copy size={18} aria-hidden />}
           onClick={async () => {
             try {

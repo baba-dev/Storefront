@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { can, allocateCogsOutflow } from '@storefront/domain';
 import { productInputSchema } from '@storefront/contracts';
 import { sha256 } from './security';
 import type { AppEnv, ApiContext } from './types';
@@ -47,7 +48,7 @@ catalog.get('/products',async c=>{
  const categoryId=c.req.query('categoryId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
  const pattern='%'+search.replaceAll('%','\\%').replaceAll('_','\\_')+'%';
  const rows=await c.env.DB.prepare(`SELECT p.id,p.name,p.status,p.category_id AS categoryId,p.image_asset_id AS imageAssetId,p.created_at AS createdAt,
- v.id AS variantId,v.name AS variantName,v.sku,v.barcode,v.price_minor AS priceMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,
+ v.id AS variantId,v.name AS variantName,v.sku,v.barcode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,
  (SELECT COALESCE(SUM(sb.quantity),0) FROM stock_balances sb WHERE sb.organization_id=p.organization_id AND sb.variant_id=v.id) AS stock
  FROM products p LEFT JOIN variants v ON v.id=(
   SELECT vv.id FROM variants vv WHERE vv.product_id=p.id AND vv.organization_id=p.organization_id ORDER BY vv.id LIMIT 1
@@ -55,7 +56,8 @@ catalog.get('/products',async c=>{
  AND (?='' OR p.name LIKE ? ESCAPE '\\' OR v.sku LIKE ? ESCAPE '\\')
  ORDER BY p.id LIMIT ?`).bind(p.organizationId,cursor,categoryId,categoryId,search,pattern,pattern,limit+1).all();
  const results=rows.results as Record<string,unknown>[];
- return c.json({data:results.slice(0,limit),page:{cursor:results.length>limit?String(results[limit-1]?.id):null}});
+ const sliced=p.role==='cashier'?results.slice(0,limit).map(({costMinor,...rest})=>rest):results.slice(0,limit);
+ return c.json({data:sliced,page:{cursor:results.length>limit?String(results[limit-1]?.id):null}});
 });
 catalog.post('/products',async c=>{
  const p=requirePermission(c,'catalog:price'),body=parseBody(await jsonBody(c),productInputSchema.extend({categoryId:id.nullish(),variantName:z.string().max(180).optional(),barcode:z.string().max(80).optional()}));
@@ -74,7 +76,7 @@ catalog.post('/products',async c=>{
   c.env.DB.prepare('INSERT INTO products(id,organization_id,category_id,name,status,created_at) VALUES(?,?,?,?,?,?)')
   .bind(productId,p.organizationId,body.categoryId??null,body.name,'active',ts),
   c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-  .bind(variantId,p.organizationId,productId,body.sku??null,body.barcode??null,body.variantName??body.name,body.priceMinor,0,body.currency,1,body.taxable?body.taxRateBps:0,body.taxMode),
+  .bind(variantId,p.organizationId,productId,body.sku??null,body.barcode??null,body.variantName??body.name,body.priceMinor,body.costMinor??0,body.currency,1,body.taxable?body.taxRateBps:0,body.taxMode),
   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)').bind(apiId(),p.organizationId,p.userId,'product.created',productId,ts)
  ]);
  }catch(err){sqlError(err);}
@@ -133,63 +135,154 @@ catalog.patch('/variants/:id',async c=>{
  .bind(body.name??row.name,body.sku===undefined?row.sku:body.sku,body.barcode===undefined?row.barcode:body.barcode,body.priceMinor??row.price_minor,body.costMinor??row.cost_minor,body.trackStock===undefined?row.track_stock:(body.trackStock?1:0),body.taxRateBps??row.tax_rate_bps,body.taxMode??row.tax_mode,c.req.param('id'),p.organizationId).run();}catch(err){sqlError(err);}
  return c.json(asData({id:c.req.param('id'),updated:true}));
 });
+catalog.get('/pos/bootstrap',async c=>{
+ const p=requirePermission(c,'catalog:read'),storeId=c.req.query('storeId')??'';
+ if(storeId)await belongsToStore(c,storeId);
+ const [cats,prods,vars,stockRows]=await Promise.all([
+  c.env.DB.prepare('SELECT id,name FROM categories WHERE organization_id=? ORDER BY name').bind(p.organizationId).all(),
+  c.env.DB.prepare('SELECT id,name,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE organization_id=? ORDER BY name').bind(p.organizationId).all<Record<string,unknown>>(),
+  c.env.DB.prepare('SELECT id,product_id AS productId,name,sku,barcode,price_minor AS priceMinor,cost_minor AS costMinor,tax_rate_bps AS taxRateBps,tax_mode AS taxMode,currency,track_stock AS trackStock FROM variants WHERE organization_id=? ORDER BY id').bind(p.organizationId).all<Record<string,unknown>>(),
+  storeId?c.env.DB.prepare('SELECT store_id AS storeId,variant_id AS variantId,quantity,version,low_stock_threshold AS lowStockThreshold FROM stock_balances WHERE organization_id=? AND store_id=?').bind(p.organizationId,storeId).all():Promise.resolve({results:[]})
+ ]);
+ const byProd=new Map<string,Record<string,unknown>[]>();
+ for(const raw of vars.results){
+  const v=p.role==='cashier'?(()=>{const{costMinor,...rest}=raw;return rest;})():raw;
+  const pid=String(raw.productId);
+  byProd.set(pid,[...(byProd.get(pid)??[]),v]);
+ }
+ const products=prods.results.map(pr=>({...pr,variants:byProd.get(String(pr.id))??[]}));
+ return c.json(asData({categories:cats.results,products,stock:stockRows.results}));
+});
 catalog.get('/inventory',async c=>{
  const p=requirePermission(c,'inventory:read'),storeId=c.req.query('storeId')??'';
  if(storeId)await belongsToStore(c,storeId);
  const cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
- const rows=await c.env.DB.prepare(`SELECT b.store_id AS storeId,b.variant_id AS variantId,b.quantity,b.version,v.name,v.sku,v.barcode,
+ const rows=await c.env.DB.prepare(`SELECT b.store_id AS storeId,b.variant_id AS variantId,b.quantity,b.version,b.low_stock_threshold AS lowStockThreshold,
+ b.avg_cost_minor AS avgCostMinor,b.total_cost_minor AS totalCostMinor,v.name,v.sku,v.barcode,
  v.price_minor AS priceMinor FROM stock_balances b JOIN variants v ON v.id=b.variant_id
  WHERE b.organization_id=? AND (?='' OR b.store_id=?) AND b.variant_id>? ORDER BY b.variant_id LIMIT ?`)
- .bind(p.organizationId,storeId,storeId,cursor,limit+1).all();
- const data=rows.results as Record<string,unknown>[];
- return c.json({data:data.slice(0,limit),page:{cursor:data.length>limit?String(data[limit-1]?.variantId):null}});
+ .bind(p.organizationId,storeId,storeId,cursor,limit+1).all<Record<string,unknown>>();
+ const sliced=rows.results.slice(0,limit).map(r=>{
+  if(p.role==='cashier'){const{avgCostMinor,totalCostMinor,...rest}=r;return rest;}
+  const qty=Math.max(0,Number(r.quantity??0)),price=Number(r.priceMinor??0);
+  return {...r,retailValueMinor:qty*price};
+ });
+ return c.json({data:sliced,page:{cursor:rows.results.length>limit?String(rows.results[limit-1]?.variantId):null}});
 });
-catalog.get('/inventory/movements',async c=>{
- const p=requirePermission(c,'inventory:read'),limit=pageLimit(c.req.query('limit'));
- const rows=await c.env.DB.prepare(`SELECT id,store_id AS storeId,variant_id AS variantId,delta,reason,reference_id AS referenceId,created_at AS createdAt
- FROM stock_movements WHERE organization_id=? ORDER BY created_at DESC LIMIT ?`).bind(p.organizationId,limit).all();
- return c.json(asData(rows.results));
-});
-catalog.post('/inventory/adjustments',async c=>{
+catalog.patch('/inventory/threshold',async c=>{
  const p=requirePermission(c,'inventory:write');
- const body=parseBody(await jsonBody(c),z.object({storeId:id,variantId:id,delta:z.number().int().safe(),reason:z.string().trim().min(3).max(200)}));
- if(body.delta===0)fail('VALIDATION_ERROR','Adjustment cannot be zero.',422);
+ const body=parseBody(await jsonBody(c),z.object({storeId:id,variantId:id,lowStockThreshold:z.number().int().min(0).max(1000000)}));
  await belongsToStore(c,body.storeId);
  const variant=await c.env.DB.prepare('SELECT 1 FROM variants WHERE id=? AND organization_id=?').bind(body.variantId,p.organizationId).first();
  if(!variant)fail('NOT_FOUND','Variant not found.',404);
+ await c.env.DB.prepare(`INSERT INTO stock_balances(organization_id,store_id,variant_id,quantity,version,low_stock_threshold)
+  VALUES(?,?,?,0,0,?) ON CONFLICT(organization_id,store_id,variant_id)
+  DO UPDATE SET low_stock_threshold=excluded.low_stock_threshold`)
+  .bind(p.organizationId,body.storeId,body.variantId,body.lowStockThreshold).run();
+ return c.json(asData(body));
+});
+catalog.get('/inventory/movements',async c=>{
+ const p=requirePermission(c,'inventory:read'),limit=pageLimit(c.req.query('limit'));
+ const storeId=c.req.query('storeId')??'',variantId=c.req.query('variantId')??'';
+ if(storeId)await belongsToStore(c,storeId);
+ const rows=await c.env.DB.prepare(`SELECT id,store_id AS storeId,variant_id AS variantId,delta,reason,reference_id AS referenceId,
+ unit_cost_minor AS unitCostMinor,cost_delta_minor AS costDeltaMinor,created_at AS createdAt
+ FROM stock_movements WHERE organization_id=? AND (?='' OR store_id=?) AND (?='' OR variant_id=?) ORDER BY created_at DESC LIMIT ?`)
+  .bind(p.organizationId,storeId,storeId,variantId,variantId,limit).all<Record<string,unknown>>();
+ const data=p.role==='cashier'?rows.results.map(({unitCostMinor,costDeltaMinor,...rest})=>rest):rows.results;
+ return c.json(asData(data));
+});
+catalog.post('/inventory/adjustments',async c=>{
+ const p=requirePermission(c,'inventory:write');
+ const body=parseBody(await jsonBody(c),z.object({storeId:id,variantId:id,delta:z.number().int().safe(),reason:z.string().trim().min(3).max(200),unitCostMinor:z.number().int().nonnegative().safe().optional()}));
+ if(body.delta===0)fail('VALIDATION_ERROR','Adjustment cannot be zero.',422);
+ await belongsToStore(c,body.storeId);
+ const variant=await c.env.DB.prepare('SELECT cost_minor AS costMinor FROM variants WHERE id=? AND organization_id=?').bind(body.variantId,p.organizationId).first<{costMinor:number}>();
+ if(!variant)fail('NOT_FOUND','Variant not found.',404);
+ const sb=await c.env.DB.prepare('SELECT quantity,total_cost_minor AS totalCostMinor,avg_cost_minor AS avgCostMinor FROM stock_balances WHERE organization_id=? AND store_id=? AND variant_id=?')
+  .bind(p.organizationId,body.storeId,body.variantId).first<{quantity:number;totalCostMinor:number;avgCostMinor:number}>();
+ const fallbackUnit=(sb?.avgCostMinor&&Number(sb.avgCostMinor)>0)?Number(sb.avgCostMinor):Number(variant.costMinor??0);
+ let unitCostMinor=0,costDeltaMinor=0;
+ if(body.delta>0){
+  unitCostMinor=body.unitCostMinor!==undefined?body.unitCostMinor:fallbackUnit;
+  const totalBig=BigInt(body.delta)*BigInt(unitCostMinor);
+  if(totalBig>BigInt(Number.MAX_SAFE_INTEGER))fail('MONEY_OVERFLOW','Cost exceeds safe integer limit.',422);
+  costDeltaMinor=Number(totalBig);
+ }else{
+  const out=allocateCogsOutflow(Number(sb?.quantity??0),Number(sb?.totalCostMinor??0),-body.delta,fallbackUnit);
+  unitCostMinor=out.unitCostMinor;
+  costDeltaMinor=-out.totalCostMinor;
+ }
  const movement=apiId(),ts=now();
  try{await c.env.DB.batch([
-  c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,created_at) VALUES(?,?,?,?,?,?,?)').bind(movement,p.organizationId,body.storeId,body.variantId,body.delta,body.reason,ts),
-  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)').bind(apiId(),p.organizationId,p.userId,'inventory.adjusted',body.variantId,JSON.stringify(body),ts)
+  c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+   .bind(movement,p.organizationId,body.storeId,body.variantId,body.delta,body.reason,unitCostMinor,costDeltaMinor,ts),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,p.userId,'inventory.adjusted',body.variantId,JSON.stringify({...body,unitCostMinor,costDeltaMinor}),ts)
  ]);}catch(err){sqlError(err);}
- const balance=await c.env.DB.prepare('SELECT quantity,version FROM stock_balances WHERE organization_id=? AND store_id=? AND variant_id=?').bind(p.organizationId,body.storeId,body.variantId).first();
- return c.json(asData({id:movement,...body,balance}),201);
+ const balance=await c.env.DB.prepare('SELECT quantity,version,total_cost_minor AS totalCostMinor,avg_cost_minor AS avgCostMinor FROM stock_balances WHERE organization_id=? AND store_id=? AND variant_id=?').bind(p.organizationId,body.storeId,body.variantId).first();
+ return c.json(asData({id:movement,...body,unitCostMinor,costDeltaMinor,balance}),201);
 });
-const customerInput=z.object({name:z.string().trim().min(1).max(180),email:z.string().email().max(254).nullish(),phone:z.string().max(40).nullish(),notes:z.string().max(1000).nullish()});
+catalog.post('/inventory/revalue',async c=>{
+ const p=requirePermission(c,'inventory:write');
+ if(!can(p.role,'catalog:price'))fail('FORBIDDEN','You do not have permission to perform this action.',403);
+ const body=parseBody(await jsonBody(c),z.object({storeId:id,variantId:id,newUnitCostMinor:z.number().int().nonnegative().safe(),reason:z.string().trim().min(3).max(200)}));
+ await belongsToStore(c,body.storeId);
+ const variant=await c.env.DB.prepare('SELECT id FROM variants WHERE id=? AND organization_id=?').bind(body.variantId,p.organizationId).first();
+ if(!variant)fail('NOT_FOUND','Variant not found.',404);
+ const sb=await c.env.DB.prepare('SELECT quantity,total_cost_minor AS totalCostMinor,avg_cost_minor AS avgCostMinor FROM stock_balances WHERE organization_id=? AND store_id=? AND variant_id=?')
+  .bind(p.organizationId,body.storeId,body.variantId).first<{quantity:number;totalCostMinor:number;avgCostMinor:number}>();
+ const qty=Number(sb?.quantity??0),oldTotal=Number(sb?.totalCostMinor??0),oldAvg=Number(sb?.avgCostMinor??0);
+ let costDeltaMinor=0;
+ if(qty>0){
+  const nextTotalBig=BigInt(qty)*BigInt(body.newUnitCostMinor);
+  if(nextTotalBig>BigInt(Number.MAX_SAFE_INTEGER))fail('MONEY_OVERFLOW','Revaluation exceeds safe integer limit.',422);
+  costDeltaMinor=Number(nextTotalBig)-oldTotal;
+ }
+ const movementId=apiId(),auditId=apiId(),ts=now();
+ try{await c.env.DB.batch([
+  c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+   .bind(movementId,p.organizationId,body.storeId,body.variantId,0,'revaluation',auditId,body.newUnitCostMinor,costDeltaMinor,ts),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+   .bind(auditId,p.organizationId,p.userId,'inventory.revalued',body.variantId,JSON.stringify({storeId:body.storeId,oldAvgCostMinor:oldAvg,oldTotalCostMinor:oldTotal,newUnitCostMinor:body.newUnitCostMinor,costDeltaMinor,reason:body.reason}),ts)
+ ]);}catch(err){sqlError(err);}
+ const balance=await c.env.DB.prepare('SELECT quantity,version,total_cost_minor AS totalCostMinor,avg_cost_minor AS avgCostMinor FROM stock_balances WHERE organization_id=? AND store_id=? AND variant_id=?').bind(p.organizationId,body.storeId,body.variantId).first();
+ return c.json(asData({id:movementId,storeId:body.storeId,variantId:body.variantId,newUnitCostMinor:body.newUnitCostMinor,costDeltaMinor,balance}),201);
+});
+const customerInput=z.object({name:z.string().trim().min(1).max(180),email:z.string().email().max(254).nullish(),phone:z.string().max(40).nullish(),notes:z.string().max(1000).nullish(),taxId:z.string().trim().max(40).nullish()});
 catalog.get('/customers',async c=>{
  const p=requirePermission(c,'sales:create'),query=(c.req.query('search')??'').trim().slice(0,100),limit=pageLimit(c.req.query('limit'));
- const rows=await c.env.DB.prepare(`SELECT id,name,email,phone,notes,created_at AS createdAt FROM customers
- WHERE organization_id=? AND (?='' OR name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY created_at DESC LIMIT ?`)
- .bind(p.organizationId,query,'%'+query+'%','%'+query+'%','%'+query+'%',limit).all();
- return c.json(asData(rows.results));
+ const rows=await c.env.DB.prepare(`SELECT c.id,c.name,c.email,c.phone,c.notes,c.tax_id AS taxId,c.created_at AS createdAt,
+  COALESCE((SELECT COUNT(*) FROM orders o WHERE o.organization_id=c.organization_id AND o.customer_id=c.id AND o.status IN ('completed','partially_returned','returned')),0) AS orderCount,
+  COALESCE((SELECT SUM(o.total_minor) FROM orders o WHERE o.organization_id=c.organization_id AND o.customer_id=c.id AND o.status IN ('completed','partially_returned','returned')),0) AS lifetimeMinor
+  FROM customers c
+  WHERE c.organization_id=? AND (?='' OR c.name LIKE ? OR c.email LIKE ? OR c.phone LIKE ?) ORDER BY c.created_at DESC LIMIT ?`)
+  .bind(p.organizationId,query,'%'+query+'%','%'+query+'%','%'+query+'%',limit).all<Record<string,unknown>>();
+ const data=p.role==='cashier'?rows.results.map(({lifetimeMinor,...rest})=>rest):rows.results;
+ return c.json(asData(data));
 });
 catalog.post('/customers',async c=>{
- const p=requirePermission(c,'sales:create'),body=parseBody(await jsonBody(c),customerInput),id=apiId();
- await c.env.DB.prepare('INSERT INTO customers(id,organization_id,name,email,phone,notes,created_at) VALUES(?,?,?,?,?,?,?)').bind(id,p.organizationId,body.name,body.email??null,body.phone??null,body.notes??null,now()).run();
- return c.json(asData({id,...body}),201);
+ const p=requirePermission(c,'sales:create'),body=parseBody(await jsonBody(c),customerInput),id=apiId(),ts=now();
+ await c.env.DB.prepare('INSERT INTO customers(id,organization_id,name,email,phone,notes,tax_id,created_at) VALUES(?,?,?,?,?,?,?,?)').bind(id,p.organizationId,body.name,body.email??null,body.phone??null,body.notes??null,body.taxId??null,ts).run();
+ return c.json(asData({id,...body,createdAt:ts}),201);
 });
 catalog.get('/customers/:id',async c=>{
- const p=requirePermission(c,'sales:create');const row=await c.env.DB.prepare('SELECT id,name,email,phone,notes FROM customers WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
+ const p=requirePermission(c,'sales:create');
+ const row=await c.env.DB.prepare(`SELECT c.id,c.name,c.email,c.phone,c.notes,c.tax_id AS taxId,c.created_at AS createdAt,
+  COALESCE((SELECT COUNT(*) FROM orders o WHERE o.organization_id=c.organization_id AND o.customer_id=c.id AND o.status IN ('completed','partially_returned','returned')),0) AS orderCount,
+  COALESCE((SELECT SUM(o.total_minor) FROM orders o WHERE o.organization_id=c.organization_id AND o.customer_id=c.id AND o.status IN ('completed','partially_returned','returned')),0) AS lifetimeMinor
+  FROM customers c WHERE c.id=? AND c.organization_id=?`).bind(c.req.param('id'),p.organizationId).first<Record<string,unknown>>();
  if(!row)fail('NOT_FOUND','Customer not found.',404);
+ if(p.role==='cashier'){const{lifetimeMinor,...rest}=row!;return c.json(asData(rest));}
  return c.json(asData(row));
 });
 catalog.patch('/customers/:id',async c=>{
  const p=requirePermission(c,'sales:read'),body=parseBody(await jsonBody(c),customerInput.partial());
- const row=await c.env.DB.prepare('SELECT id,name,email,phone,notes FROM customers WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<Record<string,unknown>>();
+ const row=await c.env.DB.prepare('SELECT id,name,email,phone,notes,tax_id AS taxId FROM customers WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<Record<string,unknown>>();
  if(!row)fail('NOT_FOUND','Customer not found.',404);
- const next={name:body.name??row.name,email:body.email===undefined?row.email:body.email,phone:body.phone===undefined?row.phone:body.phone,notes:body.notes===undefined?row.notes:body.notes};
- await c.env.DB.prepare('UPDATE customers SET name=?,email=?,phone=?,notes=? WHERE id=? AND organization_id=?')
- .bind(next.name,next.email,next.phone,next.notes,c.req.param('id'),p.organizationId).run();
+ const next={name:body.name??row.name,email:body.email===undefined?row.email:body.email,phone:body.phone===undefined?row.phone:body.phone,notes:body.notes===undefined?row.notes:body.notes,taxId:body.taxId===undefined?row.taxId:body.taxId};
+ await c.env.DB.prepare('UPDATE customers SET name=?,email=?,phone=?,notes=?,tax_id=? WHERE id=? AND organization_id=?')
+ .bind(next.name,next.email,next.phone,next.notes,next.taxId,c.req.param('id'),p.organizationId).run();
  return c.json(asData({id:c.req.param('id'),...next}));
 });
 
@@ -197,17 +290,28 @@ catalog.get('/inventory/transfers',async c=>{
  const p=requirePermission(c,'inventory:read');
  const rows=await c.env.DB.prepare(`SELECT id,from_store_id AS fromStoreId,to_store_id AS toStoreId,variant_id AS variantId,
  quantity,status,created_at AS createdAt,received_at AS receivedAt
- FROM transfers WHERE organization_id=? ORDER BY created_at DESC LIMIT 100`).bind(p.organizationId).all();
- return c.json(asData(rows.results));
+ FROM transfers WHERE organization_id=? ORDER BY created_at DESC LIMIT 100`).bind(p.organizationId).all<Record<string,unknown>>();
+ const lineRows=await c.env.DB.prepare('SELECT transfer_id AS transferId,variant_id AS variantId,quantity FROM transfer_lines WHERE organization_id=?')
+  .bind(p.organizationId).all<{transferId:string;variantId:string;quantity:number}>();
+ const byTransfer=new Map<string,{variantId:string;quantity:number}[]>();
+ for(const l of lineRows.results)byTransfer.set(l.transferId,[...(byTransfer.get(l.transferId)??[]),{variantId:l.variantId,quantity:l.quantity}]);
+ const data=rows.results.map(r=>({...r,lines:byTransfer.get(String(r.id))??[{variantId:String(r.variantId),quantity:Number(r.quantity)}]}));
+ return c.json(asData(data));
 });
 catalog.post('/inventory/transfers',async c=>{
  const p=requirePermission(c,'inventory:write');
+ const lineSchema=z.object({variantId:id,quantity:z.number().int().positive().max(1000000)});
  const body=parseBody(await jsonBody(c),z.object({
-  idempotencyKey:id,fromStoreId:id,toStoreId:id,variantId:id,quantity:z.number().int().positive().max(1000000)
- }));
+  idempotencyKey:id,fromStoreId:id,toStoreId:id,
+  variantId:id.optional(),quantity:z.number().int().positive().max(1000000).optional(),
+  lines:z.array(lineSchema).min(1).max(100).optional()
+ }).refine(v=>(v.lines!==undefined)!==(v.variantId!==undefined&&v.quantity!==undefined),{message:'Provide lines or variantId+quantity.'}));
  if(c.req.header('Idempotency-Key')!==body.idempotencyKey)
   fail('IDEMPOTENCY_REQUIRED','Transfer requires matching Idempotency-Key header and body.',422);
- const hash=await sha256(JSON.stringify(body));
+ const lines=body.lines??[{variantId:body.variantId!,quantity:body.quantity!}];
+ if(new Set(lines.map(l=>l.variantId)).size!==lines.length)
+  fail('DUPLICATE_TRANSFER_LINE','Duplicate variant in transfer.',422);
+ const hash=await sha256(JSON.stringify({fromStoreId:body.fromStoreId,toStoreId:body.toStoreId,lines}));
  const loadPrior=()=>c.env.DB.prepare(
   'SELECT request_hash AS hash,response_json AS response FROM transfer_request_keys WHERE organization_id=? AND key=?'
  ).bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
@@ -218,21 +322,36 @@ catalog.post('/inventory/transfers',async c=>{
  }
  if(body.fromStoreId===body.toStoreId)fail('INVALID_TRANSFER','Source and destination must differ.',422);
  await belongsToStore(c,body.fromStoreId);await belongsToStore(c,body.toStoreId);
- const variant=await c.env.DB.prepare('SELECT 1 FROM variants WHERE id=? AND organization_id=?').bind(body.variantId,p.organizationId).first();
- if(!variant)fail('NOT_FOUND','Variant not found.',404);
- const transferId=apiId(),ts=now(),response=asData({id:transferId,
+ const placeholders=lines.map(()=>'?').join(',');
+ const foundVariants=await c.env.DB.prepare(`SELECT id,cost_minor AS costMinor FROM variants WHERE organization_id=? AND id IN (${placeholders})`)
+  .bind(p.organizationId,...lines.map(l=>l.variantId)).all<{id:string;costMinor:number}>();
+ if(foundVariants.results.length!==lines.length)fail('NOT_FOUND','Variant not found.',404);
+ const variantCostMap=new Map(foundVariants.results.map(v=>[v.id,Number(v.costMinor??0)]));
+ const srcBalances=await c.env.DB.prepare(`SELECT variant_id AS variantId,quantity,total_cost_minor AS totalCostMinor,avg_cost_minor AS avgCostMinor
+  FROM stock_balances WHERE organization_id=? AND store_id=? AND variant_id IN (${placeholders})`)
+  .bind(p.organizationId,body.fromStoreId,...lines.map(l=>l.variantId)).all<{variantId:string;quantity:number;totalCostMinor:number;avgCostMinor:number}>();
+ const balMap=new Map(srcBalances.results.map(b=>[b.variantId,b]));
+ const transferId=apiId(),ts=now(),first=lines[0]!,response=asData({id:transferId,
   fromStoreId:body.fromStoreId,toStoreId:body.toStoreId,
-  variantId:body.variantId,quantity:body.quantity,status:'sent'});
- try{await c.env.DB.batch([
+  variantId:first.variantId,quantity:first.quantity,lines,status:'sent',createdAt:ts,receivedAt:null});
+ const stmts:D1PreparedStatement[]=[
   c.env.DB.prepare('INSERT INTO transfers(id,organization_id,from_store_id,to_store_id,variant_id,quantity,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
-   .bind(transferId,p.organizationId,body.fromStoreId,body.toStoreId,body.variantId,body.quantity,'sent',p.userId,ts),
-  c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,created_at) VALUES(?,?,?,?,?,?,?,?)')
-   .bind(apiId(),p.organizationId,body.fromStoreId,body.variantId,-body.quantity,'transfer_sent',transferId,ts),
+   .bind(transferId,p.organizationId,body.fromStoreId,body.toStoreId,first.variantId,first.quantity,'sent',p.userId,ts),
   c.env.DB.prepare('INSERT INTO transfer_request_keys(organization_id,key,request_hash,transfer_id,response_json,created_at) VALUES(?,?,?,?,?,?)')
    .bind(p.organizationId,body.idempotencyKey,hash,transferId,JSON.stringify(response),ts),
-  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)')
-   .bind(apiId(),p.organizationId,p.userId,'inventory.transfer_sent',transferId,ts)
- ]);}catch(error){
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,p.userId,'inventory.transfer_sent',transferId,JSON.stringify({lineCount:lines.length}),ts)
+ ];
+ for(const l of lines){
+  const sb=balMap.get(l.variantId);
+  const fallbackUnit=(sb?.avgCostMinor&&Number(sb.avgCostMinor)>0)?Number(sb.avgCostMinor):(variantCostMap.get(l.variantId)??0);
+  const out=allocateCogsOutflow(Number(sb?.quantity??0),Number(sb?.totalCostMinor??0),l.quantity,fallbackUnit);
+  stmts.push(c.env.DB.prepare('INSERT INTO transfer_lines(id,transfer_id,organization_id,variant_id,quantity,unit_cost_minor,total_cost_minor) VALUES(?,?,?,?,?,?,?)')
+   .bind(apiId(),transferId,p.organizationId,l.variantId,l.quantity,out.unitCostMinor,out.totalCostMinor));
+  stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,body.fromStoreId,l.variantId,-l.quantity,'transfer_sent',transferId,out.unitCostMinor,-out.totalCostMinor,ts));
+ }
+ try{await c.env.DB.batch(stmts);}catch(error){
   const competing=await loadPrior();
   if(competing){
    if(competing.hash===hash)return c.json(JSON.parse(competing.response));
@@ -248,15 +367,21 @@ catalog.post('/inventory/transfers/:id/receive',async c=>{
   .first<{id:string;status:string;to_store_id:string;variant_id:string;quantity:number}>();
  if(!transfer)fail('NOT_FOUND','Transfer not found.',404);
  if(transfer.status!=='sent')fail('ALREADY_RECEIVED','Transfer has already been received.',409);
+ const lineRows=await c.env.DB.prepare('SELECT variant_id AS variantId,quantity,unit_cost_minor AS unitCostMinor,total_cost_minor AS totalCostMinor FROM transfer_lines WHERE organization_id=? AND transfer_id=?')
+  .bind(p.organizationId,transferId).all<{variantId:string;quantity:number;unitCostMinor:number;totalCostMinor:number}>();
+ const lines=lineRows.results.length>0?lineRows.results:[{variantId:transfer.variant_id,quantity:transfer.quantity,unitCostMinor:0,totalCostMinor:0}];
  const ts=now();
- try{await c.env.DB.batch([
+ const stmts:D1PreparedStatement[]=[
   c.env.DB.prepare("UPDATE transfers SET status='received',received_at=? WHERE id=? AND organization_id=? AND status='sent'")
    .bind(ts,transferId,p.organizationId),
-  c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,created_at) VALUES(?,?,?,?,?,?,?,?)')
-   .bind(apiId(),p.organizationId,transfer.to_store_id,transfer.variant_id,transfer.quantity,'transfer_received',transferId,ts),
   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)')
    .bind(apiId(),p.organizationId,p.userId,'inventory.transfer_received',transferId,ts)
- ]);}catch(error){sqlError(error);}
+ ];
+ for(const l of lines){
+  stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+   .bind(apiId(),p.organizationId,transfer.to_store_id,l.variantId,l.quantity,'transfer_received',transferId,Number(l.unitCostMinor??0),Number(l.totalCostMinor??0),ts));
+ }
+ try{await c.env.DB.batch(stmts);}catch(error){sqlError(error);}
  return c.json(asData({id:transferId,status:'received',receivedAt:ts}));
 });
 
@@ -273,6 +398,7 @@ catalog.post('/catalog/imports',async c=>{
    sku:z.string().trim().min(1).max(80),
    barcode:z.string().max(80).optional(),
    priceMinor:z.number().int().nonnegative().safe(),
+   costMinor:z.number().int().nonnegative().safe().default(0),
    taxRateBps:z.number().int().min(0).max(10000).default(0),taxMode:z.enum(['exclusive','inclusive']).default('exclusive'),
    initialStock:z.number().int().min(0).max(1000000).default(0)
   })).min(1).max(50)
@@ -304,9 +430,13 @@ catalog.post('/catalog/imports',async c=>{
   stmts.push(c.env.DB.prepare('INSERT INTO products(id,organization_id,name,status,created_at) VALUES(?,?,?,?,?)')
    .bind(productId,p.organizationId,row.name,'active',ts));
   stmts.push(c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-   .bind(variantId,p.organizationId,productId,row.sku,row.barcode??null,row.name,row.priceMinor,0,org?.currency??'INR',1,row.taxRateBps,row.taxMode));
-  if(row.initialStock>0&&body.storeId)stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,created_at) VALUES(?,?,?,?,?,?,?)')
-   .bind(apiId(),p.organizationId,body.storeId,variantId,row.initialStock,'import_opening',ts));
+   .bind(variantId,p.organizationId,productId,row.sku,row.barcode??null,row.name,row.priceMinor,row.costMinor,org?.currency??'INR',1,row.taxRateBps,row.taxMode));
+  if(row.initialStock>0&&body.storeId){
+   const initCostBig=BigInt(row.initialStock)*BigInt(row.costMinor);
+   if(initCostBig>BigInt(Number.MAX_SAFE_INTEGER))fail('MONEY_OVERFLOW','Opening stock cost exceeds safe integer limit.',422);
+   stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+    .bind(apiId(),p.organizationId,body.storeId,variantId,row.initialStock,'import_opening',row.costMinor,Number(initCostBig),ts));
+  }
  }
  stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,detail_json,created_at) VALUES(?,?,?,?,?,?)')
   .bind(apiId(),p.organizationId,p.userId,'catalog.imported',JSON.stringify({count:created.length}),ts));

@@ -42,14 +42,15 @@ test.describe('demo sandbox + register', () => {
     await page.getByTestId('charge').click();
     await expect(page.getByRole('heading', { name: 'Payment recorded' })).toBeVisible();
     await expect(page.getByTestId('change-due')).toBeVisible();
-    await expect(page.getByTestId('receipt')).toContainText('DEMO-1001');
+    const orderNum = /FY\d{4}-INDIRA-\d{6}/;
+    await expect(page.getByTestId('receipt')).toContainText(orderNum);
     await page.getByRole('button', { name: 'New sale' }).click();
     await expect(page.getByTestId('cart-line')).toHaveCount(0);
 
     // Order shows up in the back office
     await page.getByRole('link', { name: 'Sales & orders' }).click();
-    await page.getByRole('link', { name: 'DEMO-1001' }).first().click();
-    await expect(page.getByRole('heading', { name: 'Order DEMO-1001' })).toBeVisible();
+    await page.getByRole('link', { name: orderNum }).first().click();
+    await expect(page.getByRole('heading', { name: /Order FY\d{4}-INDIRA-\d{6}/ })).toBeVisible();
 
     // Return one earbud with restock
     await page.getByRole('button', { name: 'Return items' }).click();

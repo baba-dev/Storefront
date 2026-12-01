@@ -40,6 +40,51 @@ export function calculateLine(line: CartLine) {
   return { subtotalMinor, discountMinor, taxMinor, totalMinor };
 }
 
+export function roundCashMinor(amountMinor: number, stepMinor: number): number {
+  assertMinor(amountMinor, 'amountMinor');
+  if (!Number.isSafeInteger(stepMinor) || stepMinor < 0) throw new RangeError('stepMinor must be a nonnegative safe integer');
+  if (stepMinor <= 1) return amountMinor;
+  const a = BigInt(amountMinor);
+  const s = BigInt(stepMinor);
+  const rounded = ((a + s / 2n) / s) * s;
+  if (rounded > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError('cash rounding overflow');
+  return Number(rounded);
+}
+
+export function fiscalYearCode(epochSeconds: number, startMonth = 4, timeZone = 'UTC'): string {
+  if (!Number.isFinite(epochSeconds) || epochSeconds < 0) throw new RangeError('epochSeconds must be nonnegative');
+  if (!Number.isInteger(startMonth) || startMonth < 1 || startMonth > 12) throw new RangeError('startMonth must be 1..12');
+  let year: number;
+  let month: number;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit' }).formatToParts(new Date(epochSeconds * 1000));
+    year = Number(parts.find((p) => p.type === 'year')?.value);
+    month = Number(parts.find((p) => p.type === 'month')?.value);
+  } catch {
+    const d = new Date(epochSeconds * 1000);
+    year = d.getUTCFullYear();
+    month = d.getUTCMonth() + 1;
+  }
+  if (!Number.isInteger(year) || !Number.isInteger(month)) {
+    const d = new Date(epochSeconds * 1000);
+    year = d.getUTCFullYear();
+    month = d.getUTCMonth() + 1;
+  }
+  if (startMonth === 1) return `FY${year}`;
+  const fyStart = month >= startMonth ? year : year - 1;
+  return `FY${String(fyStart % 100).padStart(2, '0')}${String((fyStart + 1) % 100).padStart(2, '0')}`;
+}
+
+export function normalizeStoreCode(code: string | null | undefined, storeName?: string): string {
+  const raw = (code?.trim() || storeName?.trim() || 'STR').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return (raw || 'STR').slice(0, 6);
+}
+
+export function formatOrderNumber(fyCode: string, storeCode: string, seq: number): string {
+  if (!Number.isSafeInteger(seq) || seq < 1) throw new RangeError('seq must be a positive integer');
+  return `${fyCode}-${normalizeStoreCode(storeCode)}-${String(seq).padStart(6, '0')}`;
+}
+
 export function calculateCart(lines: readonly CartLine[]) {
   const totals = lines.reduce((acc, line) => {
     const amount = calculateLine(line);

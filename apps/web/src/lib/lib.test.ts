@@ -3,6 +3,8 @@ import { StorefrontApiError } from './api';
 import { describeError } from './errors';
 import { exactMatch, fuzzySearch } from './fuzzy';
 import { formatMoney, minorDigits, parseMajor, roundCash } from './money';
+import { buildDrawerKickEscPos, buildReceiptEscPos } from './escpos';
+import type { Receipt } from '../api';
 
 describe('money', () => {
   it('formats using org currency and locale', () => {
@@ -75,5 +77,51 @@ describe('describeError', () => {
   it('extracts field errors without leaking internals', () => {
     expect(e(422, 'V', [{ path: ['tender', 'amountMinor'], message: 'bad' }]).fieldErrors).toEqual({ 'tender.amountMinor': 'bad' });
     expect(describeError(new Error('boom stack')).message).not.toContain('boom');
+  });
+});
+
+describe('ESC/POS encoder', () => {
+  const sample: Receipt = {
+    order: {
+      id: 'o1', number: 'FY2627-MAIN-000001', storeId: 's1', createdAt: '2026-12-01T10:00:00Z',
+      status: 'completed', currency: 'INR', subtotalMinor: 10000, discountMinor: 0, taxMinor: 1800,
+      roundingMinor: 0, totalMinor: 11800,
+      lines: [{ id: 'l1', variantId: 'v1', name: 'Desk Lamp', sku: 'LMP-1', quantity: 1, unitPriceMinor: 10000, discountMinor: 0, taxMinor: 1800, totalMinor: 11800 }],
+      payments: [
+        { id: 'p1', method: 'manual_upi', amountMinor: 5000, reference: 'UTR999' },
+        { id: 'p2', method: 'cash', amountMinor: 6800, changeMinor: 200 },
+      ],
+    },
+    store: { name: 'Main Store', address: '123 MG Road' },
+    organization: { name: 'Acme Retail', receiptHeader: 'ACME POS', receiptFooter: 'Thank you!', taxId: '29ABCDE1234F1Z5' },
+    printedAt: '2026-12-01T10:00:00Z',
+  };
+
+  it('encodes receipt lines, tax ID, references, cut and optional drawer kick', () => {
+    const bytes = buildReceiptEscPos(sample, (m) => `Rs.${(m / 100).toFixed(2)}`, { widthCols: 48, openDrawer: true });
+    const text = new TextDecoder('ascii').decode(bytes);
+    expect(bytes[0]).toBe(0x1b);
+    expect(bytes[1]).toBe(0x40);
+    expect(text).toContain('ACME POS');
+    expect(text).toContain('FY2627-MAIN-000001');
+    expect(text).toContain('29ABCDE1234F1Z5');
+    expect(text).toContain('Ref: UTR999');
+    expect(text).toContain('TOTAL');
+    // Ends with ESC p 0 25 250 drawer kick
+    expect(Array.from(bytes.slice(-5))).toEqual([0x1b, 0x70, 0, 25, 250]);
+  });
+
+  it('uses the ESC/POS GS ! height bit instead of accidentally doubling width', () => {
+    const bytes = Array.from(buildReceiptEscPos(sample, (m) => String(m), {widthCols:48}));
+    const commands: number[] = [];
+    for (let i=0;i<bytes.length-2;i++){
+      if (bytes[i] === 0x1d && bytes[i+1] === 0x21) commands.push(bytes[i+2]!);
+    }
+    expect(commands).toContain(0x10); // double height, normal width
+    expect(commands).not.toContain(0x01); // incorrect double width
+  });
+
+  it('emits standalone cash drawer kick pulse', () => {
+    expect(Array.from(buildDrawerKickEscPos())).toEqual([0x1b, 0x40, 0x1b, 0x70, 0, 25, 250]);
   });
 });

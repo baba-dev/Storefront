@@ -1,8 +1,13 @@
 import { create } from 'zustand';
 
 export type ThemePref = 'light' | 'dark' | 'system';
+export type PrinterTransport = 'browser' | 'serial' | 'usb';
 const THEME_KEY = 'storefront-theme';
 const SCANNER_KEY = 'storefront-scanner-mode';
+const PRINTER_TRANSPORT_KEY = 'storefront-printer-transport';
+const PRINTER_COLS_KEY = 'storefront-printer-cols';
+const AUTO_PRINT_KEY = 'storefront-auto-print';
+const AUTO_KICK_KEY = 'storefront-auto-kick';
 
 function read(key: string): string | null { try { return localStorage.getItem(key); } catch { return null; } }
 function write(key: string, value: string) { try { localStorage.setItem(key, value); } catch { /* storage blocked: preference is session-only */ } }
@@ -17,10 +22,37 @@ export function applyTheme(pref: ThemePref) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#111713' : '#f8f7f3');
 }
 
-type Prefs = { theme: ThemePref; scannerMode: boolean; setTheme: (t: ThemePref) => void; setScannerMode: (v: boolean) => void };
+type Prefs = {
+  theme: ThemePref;
+  scannerMode: boolean;
+  printerTransport: PrinterTransport;
+  printerCols: 32 | 48;
+  autoPrintReceipt: boolean;
+  autoKickDrawer: boolean;
+  setTheme: (t: ThemePref) => void;
+  setScannerMode: (v: boolean) => void;
+  setPrinterTransport: (t: PrinterTransport) => void;
+  setPrinterCols: (c: 32 | 48) => void;
+  setAutoPrintReceipt: (v: boolean) => void;
+  setAutoKickDrawer: (v: boolean) => void;
+};
+
+const readTransport = (): PrinterTransport => {
+  const raw = read(PRINTER_TRANSPORT_KEY);
+  return raw === 'serial' || raw === 'usb' ? raw : 'browser';
+};
+
 export const usePrefs = create<Prefs>((set) => ({
   theme: ((read(THEME_KEY) as ThemePref | null) ?? 'system'),
   scannerMode: read(SCANNER_KEY) !== 'off',
+  printerTransport: readTransport(),
+  printerCols: read(PRINTER_COLS_KEY) === '32' ? 32 : 48,
+  autoPrintReceipt: read(AUTO_PRINT_KEY) === 'on',
+  autoKickDrawer: read(AUTO_KICK_KEY) !== 'off',
   setTheme: (theme) => { write(THEME_KEY, theme); applyTheme(theme); set({ theme }); },
   setScannerMode: (scannerMode) => { write(SCANNER_KEY, scannerMode ? 'on' : 'off'); set({ scannerMode }); },
+  setPrinterTransport: (printerTransport) => { write(PRINTER_TRANSPORT_KEY, printerTransport); set({ printerTransport }); },
+  setPrinterCols: (printerCols) => { write(PRINTER_COLS_KEY, String(printerCols)); set({ printerCols }); },
+  setAutoPrintReceipt: (autoPrintReceipt) => { write(AUTO_PRINT_KEY, autoPrintReceipt ? 'on' : 'off'); set({ autoPrintReceipt }); },
+  setAutoKickDrawer: (autoKickDrawer) => { write(AUTO_KICK_KEY, autoKickDrawer ? 'on' : 'off'); set({ autoKickDrawer }); },
 }));

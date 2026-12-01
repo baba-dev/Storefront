@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, Package, Receipt, ScanBarcode, ShoppingBag, TrendingUp, Undo2 } from 'lucide-react';
+import { ArrowUpRight, Package, ScanBarcode, ShoppingBag, TrendingUp, Undo2 } from 'lucide-react';
 import { Banner, DataGrid, EmptyState, Panel, Stat, StatusBadge } from '@storefront/ui';
 import { Navigate } from 'react-router';
 import { useSession } from '../../state/session';
@@ -23,6 +23,7 @@ export function Overview() {
   const orders = useQuery({ queryKey: ['orders', storeId, weekStart, today], enabled: !!storeId && can('sales:read'), queryFn: () => api.listOrders({ storeId: storeId!, from: weekStart, to: today }) });
   const products = useQuery({ queryKey: ['products', 'all'], enabled: can('catalog:read'), queryFn: () => api.listAllProducts() });
   const inventory = useQuery({ queryKey: ['inventory-full', storeId], enabled: !!storeId && can('inventory:read'), queryFn: () => api.listInventory(storeId!) });
+  const valuation = useQuery({ queryKey: ['valuation', storeId], enabled: !!storeId && can('reports:read'), queryFn: () => api.reportValuation({ storeId: storeId! }) });
 
   if (me && !canAccess(me.role, 'overview')) return <Navigate to={canAccess(me.role, 'pos') ? '/pos' : '/inventory'} replace />;
   if (!storeId) return <div className="page"><EmptyState icon={Package} title="Create your first store">Add a store to see sales and stock.</EmptyState></div>;
@@ -44,9 +45,9 @@ export function Overview() {
       </section>
       <div className="grid-stats">
         <Stat icon={TrendingUp} label="Sales today" value={todayQ.data ? fmt(todayQ.data.grossSalesMinor) : todayQ.isError ? '—' : '…'} note={todayQ.data ? `${todayQ.data.orderCount} order${todayQ.data.orderCount === 1 ? '' : 's'}` : undefined} />
-        <Stat icon={ShoppingBag} label="Orders (7 days)" value={summary.data ? String(summary.data.orderCount) : summary.isError ? '—' : '…'} />
-        <Stat icon={Receipt} label="Average order" value={summary.data ? fmt(summary.data.averageOrderMinor) : summary.isError ? '—' : '…'} note="Last 7 days" />
-        <Stat icon={Undo2} label="Refunds (7 days)" value={summary.data ? fmt(summary.data.refundsMinor) : summary.isError ? '—' : '…'} />
+        <Stat icon={ShoppingBag} label="Gross profit (7 days)" value={summary.data ? fmt(summary.data.grossProfitMinor ?? summary.data.grossMarginMinor ?? summary.data.netSalesMinor) : summary.isError ? '—' : '…'} note={summary.data ? `${((summary.data.grossMarginBps ?? 0) / 100).toFixed(1)}% ex-tax · ${summary.data.orderCount} orders` : undefined} />
+        <Stat icon={Package} label="Inventory asset value" value={valuation.data ? fmt(valuation.data.totalCostMinor) : valuation.isError ? '—' : can('reports:read') ? '…' : '—'} note={valuation.data ? `${valuation.data.totalUnits} units · Retail ${fmt(valuation.data.totalRetailMinor)}` : undefined} />
+        <Stat icon={Undo2} label="Refunds (7 days)" value={summary.data ? fmt(summary.data.refundsMinor) : summary.isError ? '—' : '…'} note={summary.data?.shrinkageMinor ? `Shrinkage ${fmt(summary.data.shrinkageMinor)}` : summary.data ? `Avg order ${fmt(summary.data.averageOrderMinor)}` : undefined} />
       </div>
       {summary.isError ? <ErrorPanel error={summary.error} onRetry={() => void summary.refetch()} /> : null}
       <div className="grid-2">

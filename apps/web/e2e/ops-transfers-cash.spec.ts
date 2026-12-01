@@ -25,7 +25,10 @@ test.describe('inventory transfers (server list)', () => {
     await page.getByRole('button', { name: 'Send transfer' }).click();
     const post = api.state.requests.find((r) => r.method === 'POST' && r.path === '/inventory/transfers')!;
     expect(post.headers['idempotency-key']).toBe((post.body as { idempotencyKey: string }).idempotencyKey);
-    expect(post.body).toMatchObject({ quantity: 3, fromStoreId: '00000000-0000-4000-8000-000000000010' });
+    expect(post.body).toMatchObject({
+      fromStoreId: '00000000-0000-4000-8000-000000000010',
+      lines: expect.arrayContaining([expect.objectContaining({ quantity: 3 })]),
+    });
     const row = page.getByRole('row', { name: /Main → Annex/ });
     await expect(row).toContainText('3 × Mock mug');
     await expect(row).toContainText('In transit');

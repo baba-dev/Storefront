@@ -74,7 +74,17 @@ export function createMockApi(opts: MockOptions = {}) {
     if (path === '/registers' && method === 'GET') return json(route, 200, { data: s.registers, page: { cursor: null } });
     if (path === '/registers' && method === 'POST') { const r = { id: u(20), active: true, ...body }; s.registers.push(r); return json(route, 201, { data: r }); }
     if (path === '/billing/plan') return json(route, 200, { data: { plan: 'free', limits: { stores: 1, registers: 1, products: 500 }, usage: opts.plan ?? { stores: s.stores.length, registers: s.registers.length, products: s.products.length }, providerConnected: false } });
+    if (path === '/team/operators') return json(route, 200, { data: [{ id: user.id, email: user.email, role: 'owner', hasPin: false }] });
     if (path === '/categories') return json(route, 200, { data: [], page: { cursor: null } });
+    if (path === '/pos/bootstrap' && method === 'GET') {
+      return json(route, 200, {
+        data: {
+          categories: [],
+          products: s.products,
+          stock: [...s.stock].map(([variantId, quantity]) => ({ variantId, storeId: u(10), quantity, version: 1, lowStockThreshold: 3, avgCostMinor: 0, totalCostMinor: 0 })),
+        },
+      });
+    }
     if (path === '/products' && method === 'GET') { // two pages to prove cursor handling
       const cursor = url.searchParams.get('cursor');
       const all = s.products; const half = Math.ceil(all.length / 2);
@@ -132,10 +142,13 @@ export function createMockApi(opts: MockOptions = {}) {
     if (path === '/inventory/transfers' && method === 'POST') {
       const key = req.headers()['idempotency-key'];
       if (!key || key !== body.idempotencyKey) return err(route, 422, 'IDEMPOTENCY_REQUIRED', 'Transfer requires matching Idempotency-Key header and body.');
-      if ((s.stock.get(body.variantId) ?? 0) < body.quantity) return err(route, 409, 'INSUFFICIENT_STOCK', 'Not enough stock at the source store.');
+      const reqLines: { variantId: string; quantity: number }[] = Array.isArray(body.lines) ? body.lines : [{ variantId: body.variantId, quantity: body.quantity }];
+      for (const l of reqLines) if ((s.stock.get(l.variantId) ?? 0) < l.quantity) return err(route, 409, 'INSUFFICIENT_STOCK', 'Not enough stock at the source store.');
       const prior = s.transfers.find((t) => t.key === key); if (prior) return json(route, 201, { data: { id: prior.id } });
-      const t = { id: u(3000 + s.transfers.length), key, fromStoreId: body.fromStoreId, toStoreId: body.toStoreId, variantId: body.variantId, quantity: body.quantity, status: 'sent', createdAt: Math.floor(Date.now() / 1000), receivedAt: null };
-      s.stock.set(body.variantId, (s.stock.get(body.variantId) ?? 0) - body.quantity); s.transfers.unshift(t);
+      const first = reqLines[0]!;
+      const t = { id: u(3000 + s.transfers.length), key, fromStoreId: body.fromStoreId, toStoreId: body.toStoreId, variantId: first.variantId, quantity: first.quantity, lines: reqLines, status: 'sent', createdAt: Math.floor(Date.now() / 1000), receivedAt: null };
+      for (const l of reqLines) s.stock.set(l.variantId, (s.stock.get(l.variantId) ?? 0) - l.quantity);
+      s.transfers.unshift(t);
       return json(route, 201, { data: { id: t.id } });
     }
     const rcv = path.match(/^\/inventory\/transfers\/([^/]+)\/receive$/);
@@ -239,7 +252,8 @@ export function createMockApi(opts: MockOptions = {}) {
     if (path === '/orders' && method === 'GET') return json(route, 200, { data: s.orders, page: { cursor: null } });
     const oid = path.match(/^\/orders\/([^/]+)(\/receipt)?$/);
     if (oid) { const o = s.orders.find((x) => x.id === oid[1]); if (!o) return err(route, 404, 'NOT_FOUND', 'Order not found'); return json(route, 200, { data: oid[2] ? receiptOf(o) : o }); }
-    if (path === '/reports/summary') return json(route, 200, { data: { currency: 'USD', grossSalesMinor: s.orders.reduce((a, o) => a + (o.totalMinor as number), 0), netSalesMinor: 0, orderCount: s.orders.length, averageOrderMinor: 0, refundsMinor: 0, taxMinor: 0, byTender: [], byDay: [] } });
+    if (path === '/reports/summary') return json(route, 200, { data: { currency: 'USD', grossSalesMinor: s.orders.reduce((a, o) => a + (o.totalMinor as number), 0), netSalesMinor: 0, orderCount: s.orders.length, averageOrderMinor: 0, refundsMinor: 0, taxMinor: 0, cogsMinor: 0, grossMarginMinor: 0, byTender: [], byDay: [] } });
+    if (path === '/reports/valuation') return json(route, 200, { data: { totalUnits: 0, totalCostMinor: 0, totalRetailMinor: 0, potentialProfitMinor: 0, marginBps: 0, byCategory: [], rows: [] } });
     return err(route, 404, 'NOT_FOUND', `Unmocked ${method} ${path}`);
   }
   // The real Worker answers POST /checkout with a compact SaleReceipt; the client then fetches /orders/:id/receipt.

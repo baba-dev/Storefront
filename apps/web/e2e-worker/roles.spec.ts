@@ -49,9 +49,12 @@ test('owner/manager/cashier/inventory capability boundaries hold in real D1',asy
    data:{priceMinor:0},headers:{'x-csrf-token':cashier.csrfToken}
   });
   expect(edit.status()).toBe(403);
+  const deniedRefundKey=crypto.randomUUID();
   const cashierRefund=await cashier.client.post('/api/v1/orders/'+crypto.randomUUID()+'/returns',{
-   data:{idempotencyKey:crypto.randomUUID(),method:'cash',reason:'Not authorized',items:[]},
-   headers:{'x-csrf-token':cashier.csrfToken}
+   data:{idempotencyKey:deniedRefundKey,registerSessionId:crypto.randomUUID(),
+    method:'cash',reason:'Not authorized',
+    items:[{orderItemId:crypto.randomUUID(),quantity:1,restock:false}]},
+   headers:{'x-csrf-token':cashier.csrfToken,'idempotency-key':deniedRefundKey}
   });
   expect(cashierRefund.status()).toBe(403);
   const cashierReport=await cashier.client.get('/api/v1/reports/summary');
@@ -150,4 +153,114 @@ test('foreign tenant IDs cannot be read or mutated across business resources',as
   expect(select.status()).toBe(403);
   expect((await get<{data:{organizationId:string}}>(outsider,'/auth/me')).data.organizationId).toBe(other.organizationId);
  }finally{await outsider.dispose();}
+});
+
+test('cashier No Sale drawer requires single-use manager approval scoped to the correct shift',async({request})=>{
+ const owner=await registerMerchant(request,'No Sale Security');
+ const shift=await post<{data:{id:string}}>(request,'/register-sessions/open',{
+  registerId:owner.registerId,openingCashMinor:1000
+ },owner,201);
+ const cashier=await staff(request,owner,'cashier');
+ try{
+  const denied=await cashier.client.post('/api/v1/register-sessions/'+shift.data.id+'/drawer-open',{
+   data:{reason:'Till check, no sale'},headers:{'x-csrf-token':cashier.csrfToken}
+  });
+  expect(denied.status()).toBe(403);
+  const approved=await post<{data:{overrideToken:string}}>(request,'/auth/manager-override',{
+   action:'drawer_open',registerSessionId:shift.data.id,
+   email:owner.email,password:'worker-local-testing-123456'
+  },owner,201);
+  const postDrawer=(sessionId:string)=>cashier.client.post('/api/v1/register-sessions/'+sessionId+'/drawer-open',{
+   data:{reason:'Till check, no sale',overrideToken:approved.data.overrideToken},
+   headers:{'x-csrf-token':cashier.csrfToken}
+  });
+  const wrong=await postDrawer(crypto.randomUUID());
+  expect(wrong.status()).toBe(409); // no open foreign shift
+  const first=await postDrawer(shift.data.id);
+  expect(first.status(),await first.text()).toBe(201);
+  const used=await postDrawer(shift.data.id);
+  expect(used.status()).toBe(409);
+  expect((await used.json()).error.code).toBe('OVERRIDE_ALREADY_USED');
+ }finally{await cashier.client.dispose();}
+});
+
+test('manager-approved cashier discount remains idempotent after approval token is consumed',async({request})=>{
+ const owner=await registerMerchant(request,'Discount Retry Integrity');
+ const p=await post<{data:{variantId:string}}>(request,'/products',{
+  name:'Manager-approved discount',sku:'OVR-'+crypto.randomUUID().slice(0,8),
+  priceMinor:2500,currency:'INR',taxRateBps:0
+ },owner,201);
+ await post(request,'/inventory/adjustments',{
+  storeId:owner.storeId,variantId:p.data.variantId,delta:1,
+  reason:'Stocked for manager override test'
+ },owner,201);
+ const shift=await post<{data:{id:string}}>(request,'/register-sessions/open',{
+  registerId:owner.registerId,openingCashMinor:0
+ },owner,201);
+ const cashier=await staff(request,owner,'cashier');
+ try{
+  const issued=await post<{data:{overrideToken:string}}>(request,'/auth/manager-override',{
+   action:'discount',registerSessionId:shift.data.id,
+   email:owner.email,password:'worker-local-testing-123456'
+  },owner,201);
+  const key=crypto.randomUUID();
+  const body={idempotencyKey:key,registerSessionId:shift.data.id,
+   overrideToken:issued.data.overrideToken,
+   lines:[{variantId:p.data.variantId,quantity:1,discountMinor:100}],
+   tender:{method:'cash',amountMinor:2400}};
+  const charge=(data:typeof body)=>cashier.client.post('/api/v1/checkout',{
+   data,headers:{'x-csrf-token':cashier.csrfToken,'idempotency-key':key}
+  });
+  const first=await charge(body);
+  expect(first.status(),await first.text()).toBe(201);
+  const original=(await first.json()).data.id;
+  const retry=await charge(body);
+  expect(retry.status(),await retry.text()).toBe(200);
+  expect((await retry.json()).data.id).toBe(original);
+  const changed=await charge({...body,lines:[{...body.lines[0]!,discountMinor:101}]});
+  expect(changed.status()).toBe(409);
+ }finally{await cashier.client.dispose();}
+});
+
+test('cashier refund manager authorization is single-use but HTTP replay remains safe',async({request})=>{
+ const owner=await registerMerchant(request,'Refund Retry Integrity');
+ const product=await post<{data:{variantId:string}}>(request,'/products',{
+  name:'Refund after network loss',sku:'RR-'+crypto.randomUUID().slice(0,8),
+  priceMinor:2500,currency:'INR',taxRateBps:0
+ },owner,201);
+ await post(request,'/inventory/adjustments',{
+  storeId:owner.storeId,variantId:product.data.variantId,delta:1,reason:'Refund test stock'
+ },owner,201);
+ const shift=await post<{data:{id:string}}>(request,'/register-sessions/open',{
+  registerId:owner.registerId,openingCashMinor:0
+ },owner,201);
+ const saleKey=crypto.randomUUID();
+ const sale=await post<{data:{id:string}}>(request,'/checkout',{
+  idempotencyKey:saleKey,registerSessionId:shift.data.id,
+  lines:[{variantId:product.data.variantId,quantity:1}],
+  tender:{method:'cash',amountMinor:2500}
+ },owner,201,saleKey);
+ const detail=await get<{data:{items:Array<{id:string}>}}>(request,'/orders/'+sale.data.id);
+ const cashier=await staff(request,owner,'cashier');
+ try{
+  const auth=await post<{data:{overrideToken:string}}>(request,'/auth/manager-override',{
+   action:'refund',registerSessionId:shift.data.id,
+   email:owner.email,password:'worker-local-testing-123456'
+  },owner,201);
+  const key=crypto.randomUUID();
+  const body={idempotencyKey:key,registerSessionId:shift.data.id,method:'cash',
+   overrideToken:auth.data.overrideToken,reason:'Refund for duplicate charge',
+   items:[{orderItemId:detail.data.items[0]!.id,quantity:1,restock:true}]};
+  const send=(payload:typeof body)=>cashier.client.post('/api/v1/orders/'+sale.data.id+'/returns',{
+   data:payload,headers:{'x-csrf-token':cashier.csrfToken,'idempotency-key':key}
+  });
+  const first=await send(body);
+  expect(first.status(),await first.text()).toBe(201);
+  const id=(await first.json()).data.id as string;
+  const retry=await send(body);
+  expect(retry.status(),await retry.text()).toBe(200);
+  expect((await retry.json()).data.id).toBe(id);
+  const changed=await send({...body,reason:'Another refund claim'});
+  expect(changed.status()).toBe(409);
+ }finally{await cashier.client.dispose();}
 });

@@ -27,10 +27,11 @@ export function flattenProducts(products: Product[], org: Organization | null): 
 
 async function loadCatalog(api: Api, scope: Scope, org: Organization | null): Promise<CatalogResult> {
   try {
-    const items = flattenProducts(await api.listAllProducts(), org);
+    const boot = await api.posBootstrap(scope.storeId);
+    const items = flattenProducts(boot.products, org);
     await replaceCatalogCache(scope, items.map((i) => ({
       imageUrl: i.imageUrl, variantId: i.variantId, name: i.name, barcode: i.barcode ?? undefined, priceMinor: i.priceMinor, currency: org?.currency ?? '', sku: i.sku, productName: i.productName,
-      variantName: i.variantName, categoryId: i.categoryId, taxRateBps: i.taxRateBps, taxMode:i.taxMode??'exclusive', trackStock: i.trackStock,
+      variantName: i.variantName, categoryId: i.categoryId, taxRateBps: i.taxRateBps, taxMode: i.taxMode ?? 'exclusive', trackStock: i.trackStock,
     })));
     return { items, fromCache: false, cachedAt: null };
   } catch (error) {

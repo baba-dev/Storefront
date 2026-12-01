@@ -18,6 +18,7 @@ type SessionValue = {
   workspace: Workspace; setStore: (id: string) => void; setRegister: (id: string | null) => void;
   signIn: (body: { email: string; password: string }) => Promise<void>;
   signUp: (body: { name: string; email: string; password: string; organizationName: string; currency?: string }) => Promise<void>;
+  switchWithPin: (userId: string, pin: string) => Promise<void>;
   enterDemo: () => Promise<void>;
   signOut: (opts?: { discardUnsynced?: boolean }) => Promise<{ blocked: number }>;
   refresh: () => Promise<void>;
@@ -116,6 +117,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setRegister: (id) => setWorkspace((w) => ({ ...w, registerId: id })),
     signIn: async (body) => { const next = await liveApi.login(body); queryClient.clear(); adopt(next, liveApi); },
     signUp: async (body) => { const next = await liveApi.register(body); queryClient.clear(); adopt(next, liveApi); },
+    switchWithPin: async (userId, pin) => {
+      const next = await apiRef.current.pinSwitch({ userId, pin });
+      queryClient.clear();
+      setMe(next);
+    },
     enterDemo: async () => {
       const demo = await loadDemoApi();
       try { sessionStorage.setItem(DEMO_FLAG_KEY, '1'); } catch { /* ignore */ }

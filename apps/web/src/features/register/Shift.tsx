@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { StorefrontApiError } from '../../lib/api';
 import { clearDrawerPending, findUnconfirmedClose, readDrawerPending, stageDrawerPending, type PendingDrawerMovement, type PendingDrawerClose } from '../../state/cash-requests';
 import { newId } from '../../lib/format';
-import { Banknote } from 'lucide-react';
+import { Banknote, Printer } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Banner, Button, Dialog, EmptyState, Field, Input, NumericKeypad, Select, StatusBadge } from '@storefront/ui';
+import { Banner, Button, Dialog, EmptyState, Field, Input, NumericKeypad, Select, StatusBadge, useToast } from '@storefront/ui';
 import type { CashMovement, Register, RegisterSession } from '../../api';
 import { useSession } from '../../state/session';
 import { describeError, type FriendlyError } from '../../lib/errors';
@@ -13,6 +13,9 @@ import { useMoney } from '../../components/useMoney';
 import { isOutcomeUnknown } from '../../state/sales-queue';
 import { tenderLabel } from '../../lib/receipt-text';
 import { formatDateTime } from '../../lib/format';
+import { usePrefs } from '../../state/prefs';
+import { kickCashDrawerHardware } from '../../lib/printer';
+import { ManagerOverrideDialog } from './ManagerOverrideDialog';
 
 export function OpenShift({ registers, registerId, onPick }: { registers: Register[]; registerId: string | null; onPick: (id: string) => void }) {
   const { api, can, accountId, organizationId } = useSession();
@@ -278,6 +281,197 @@ export function CashMovementDialog({ open, sessionId, onClose }: { open: boolean
           <Field label={`Amount (${currency})`} error={amount && (minor === null || minor <= 0) ? 'Enter an amount above 0' : undefined}><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={busy||unknown} data-autofocus /></Field>
           <Field label="Reason" hint="At least 3 characters. Shown in the audit trail." error={reason && reason.trim().length < 3 ? 'Add a short reason' : undefined}><Input value={reason} maxLength={180} onChange={(e) => setReason(e.target.value)} disabled={busy||unknown} /></Field>
         </div>
+      )}
+    </Dialog>
+  );
+}
+
+export function NoSaleDrawerDialog({ open, sessionId, onClose }: { open: boolean; sessionId: string; onClose: () => void }) {
+  const { api, me } = useSession();
+  const { printerTransport } = usePrefs();
+  const toast = useToast();
+  const [reason, setReason] = useState('Change / till check');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<FriendlyError | null>(null);
+  const [approvalOpen, setApprovalOpen] = useState(false);
+  const [overrideToken, setOverrideToken] = useState<string | null>(null);
+  const needsApproval = me?.role === 'cashier';
+  useEffect(() => {
+    if (!open) { setOverrideToken(null); setApprovalOpen(false); }
+  }, [open, sessionId]);
+
+  const submit = async () => {
+    if (reason.trim().length < 3) return;
+    if (needsApproval && !overrideToken) { setApprovalOpen(true); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      await api.openCashDrawer(sessionId, { reason: reason.trim(), ...(overrideToken ? { overrideToken } : {}) });
+      setOverrideToken(null);
+      if (printerTransport !== 'browser') {
+        await kickCashDrawerHardware(printerTransport).catch((err) => {
+          toast.show(err instanceof Error ? err.message : 'Hardware drawer pulse failed', 'danger');
+        });
+      }
+      toast.show('Drawer open recorded in audit log');
+      onClose();
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Open cash drawer (No Sale)"
+      description="Records an audited drawer-open event without changing expected drawer cash."
+      dismissible={!busy}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button icon={<Banknote size={16} aria-hidden />} loading={busy} disabled={reason.trim().length < 3} onClick={() => void submit()}>
+            {needsApproval && !overrideToken ? 'Manager approval required' : 'Open drawer'}
+          </Button>
+        </>
+      }
+    >
+      <div className="stack">
+        {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
+        <Field label="Reason" required hint="Minimum 3 characters">
+          <Input value={reason} maxLength={180} onChange={(e) => setReason(e.target.value)} data-autofocus />
+        </Field>
+        {needsApproval ? <Banner tone="warn" title="Manager approval required">
+          Cashiers must receive a single-use manager authorization before the drawer can open without a sale.
+        </Banner> : null}
+      </div>
+    </Dialog>
+    <ManagerOverrideDialog
+        open={approvalOpen}
+        action="drawer_open"
+        registerSessionId={sessionId}
+        description="Authorize this audited No Sale cash drawer opening."
+        onCancel={() => setApprovalOpen(false)}
+        onApproved={(token) => { setOverrideToken(token); setApprovalOpen(false); }}
+      />
+    </>
+  );
+}
+
+export function ShiftReportDialog({ open, sessionId, onClose }: { open: boolean; sessionId: string | null; onClose: () => void }) {
+  const { api } = useSession();
+  const { fmt, locale } = useMoney();
+  const [report, setReport] = useState<RegisterSession | null>(null);
+  const [movements, setMovements] = useState<CashMovement[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<FriendlyError | null>(null);
+
+  useEffect(() => {
+    if (!open || !sessionId) return;
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    void Promise.all([api.getSessionSummary(sessionId), api.listCashMovements(sessionId)])
+      .then(([sum, mov]) => {
+        if (!alive) return;
+        setReport(sum);
+        setMovements(mov.data);
+      })
+      .catch((e) => { if (alive) setError(describeError(e)); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [api, open, sessionId]);
+
+  const isClosed = Boolean(report?.closedAt);
+
+  return (
+    <Dialog
+      wide
+      open={open}
+      onClose={onClose}
+      title={isClosed ? 'Z-Report (Closed shift)' : 'X-Report (Mid-shift summary)'}
+      description={report ? `${report.registerName ?? 'Register'} · Opened ${formatDateTime(report.openedAt, locale)}` : undefined}
+      footer={
+        <>
+          {report ? <Button variant="secondary" icon={<Printer size={16} aria-hidden />} onClick={() => window.print()}>Print report</Button> : null}
+          <Button onClick={onClose}>Close</Button>
+        </>
+      }
+    >
+      {loading ? <p className="muted">Loading shift summary…</p> : error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : report ? (
+        <div className="stack">
+          <Banner tone={isClosed ? (report.varianceMinor ? 'warn' : 'success') : 'info'} title={isClosed ? (report.varianceMinor ? `Closed with variance ${fmt(report.varianceMinor)}` : 'Closed · Cash balanced') : 'Shift still open (X-Report)'}>
+            Expected drawer cash: {fmt(report.expectedCashMinor ?? 0)}
+            {isClosed && report.countedCashMinor !== undefined ? ` · Counted: ${fmt(report.countedCashMinor)}` : ''}
+          </Banner>
+          <ul className="list">
+            <li><span>Opening float</span><strong className="mono">{fmt(report.openingCashMinor)}</strong></li>
+            <li><span>Orders</span><strong>{report.summary?.orderCount ?? 0}</strong></li>
+            <li><span>Gross sales</span><strong className="mono">{fmt(report.summary?.totalMinor ?? 0)}</strong></li>
+            {(report.summary?.byTender ?? []).map((t) => (
+              <li key={t.method}><span>{tenderLabel[t.method]}</span><span className="mono">{fmt(t.amountMinor)}</span></li>
+            ))}
+            <li><span>Cash added</span><span className="mono">{fmt(report.summary?.cashInMinor ?? 0)}</span></li>
+            <li><span>Cash removed</span><span className="mono">{fmt(report.summary?.cashOutMinor ?? 0)}</span></li>
+            <li><span>Cash refunds</span><span className="mono">{fmt(report.summary?.cashRefundMinor ?? 0)}</span></li>
+          </ul>
+          {movements.length > 0 ? (
+            <div className="stack" style={{ gap: 6 }}>
+              <h3>Drawer movements</h3>
+              <ul className="list">
+                {movements.map((m) => (
+                  <li key={m.id}>
+                    <span>{m.reason}<small className="muted">{m.createdAt ? ` · ${formatDateTime(new Date(m.createdAt * 1000).toISOString(), locale)}` : ''}</small></span>
+                    <strong className="mono">{m.amountMinor >= 0 ? '+' : '−'}{fmt(Math.abs(m.amountMinor))}</strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </Dialog>
+  );
+}
+
+export function ShiftHistoryDialog({ open, storeId, onClose, onSelect }: { open: boolean; storeId: string; onClose: () => void; onSelect: (sessionId: string) => void }) {
+  const { api } = useSession();
+  const { fmt, locale } = useMoney();
+  const [rows, setRows] = useState<RegisterSession[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setLoading(true);
+    void api.listRegisterSessions({ storeId })
+      .then((res) => { if (alive) setRows(res.data); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [api, open, storeId]);
+
+  return (
+    <Dialog wide open={open} onClose={onClose} title="Shift history (X / Z reports)" footer={<Button onClick={onClose}>Close</Button>}>
+      {loading ? <p className="muted">Loading shifts…</p> : rows.length === 0 ? <EmptyState title="No shifts yet">Open a register shift to see history here.</EmptyState> : (
+        <ul className="list">
+          {rows.map((s) => (
+            <li key={s.id}>
+              <div>
+                <strong>{s.registerName ?? 'Register'}</strong>{' '}
+                <StatusBadge tone={s.closedAt ? 'neutral' : 'success'}>{s.closedAt ? 'Closed' : 'Open'}</StatusBadge>
+                <small style={{ display: 'block' }}>
+                  Opened {formatDateTime(s.openedAt, locale)}
+                  {s.closedAt ? ` · Closed ${formatDateTime(s.closedAt, locale)}` : ''}
+                  {s.varianceMinor !== undefined && s.closedAt ? ` · Variance ${fmt(s.varianceMinor)}` : ''}
+                </small>
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => onSelect(s.id)}>View report</Button>
+            </li>
+          ))}
+        </ul>
       )}
     </Dialog>
   );

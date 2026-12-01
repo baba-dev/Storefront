@@ -1,5 +1,5 @@
 import type { Bindings } from './types';
-import { currencyMinorDigits } from '@storefront/domain';
+import { allocateCogsOutflow, currencyMinorDigits } from '@storefront/domain';
 import { sha256 } from './security';
 import { decimalMinor,desiredAppliedQuantity,integerId,type RemoteOrder,type RemoteOrderLine } from './woo-model';
 import { conflict,remote,type WooConnection,WooFault } from './woo-connection';
@@ -158,6 +158,32 @@ export async function reconcileOrder(env:Bindings,conn:WooConnection,id:number):
   return;
  }
  const timestamp=Math.floor(Date.now()/1000);
+ const changedEffects=effects.filter(e=>e.desired!==(e.old?.appliedQuantity??0));
+ const costStateMap=new Map<string,{quantity:number;totalCostMinor:number;avgCostMinor:number;variantCostMinor:number}>();
+ if(changedEffects.length>0){
+  const vIds=[...new Set(changedEffects.map(e=>e.mapping.localVariantId))];
+  const marks=vIds.map(()=>'?').join(',');
+  const [vRows,sbRows]=await Promise.all([
+   env.DB.prepare(`SELECT id,cost_minor AS costMinor FROM variants WHERE organization_id=? AND id IN (${marks})`)
+    .bind(conn.organizationId,...vIds).all<{id:string;costMinor:number}>(),
+   env.DB.prepare(`SELECT store_id AS storeId,variant_id AS variantId,quantity,total_cost_minor AS totalCostMinor,avg_cost_minor AS avgCostMinor
+    FROM stock_balances WHERE organization_id=? AND variant_id IN (${marks})`)
+    .bind(conn.organizationId,...vIds).all<{storeId:string;variantId:string;quantity:number;totalCostMinor:number;avgCostMinor:number}>()
+  ]);
+  const vCost=new Map(vRows.results.map(v=>[v.id,Number(v.costMinor??0)]));
+  for(const e of changedEffects){
+   const k=`${e.storeId}:${e.mapping.localVariantId}`;
+   if(!costStateMap.has(k)){
+    const sb=sbRows.results.find(r=>r.storeId===e.storeId&&r.variantId===e.mapping.localVariantId);
+    costStateMap.set(k,{
+     quantity:Number(sb?.quantity??0),
+     totalCostMinor:Number(sb?.totalCostMinor??0),
+     avgCostMinor:Number(sb?.avgCostMinor??0),
+     variantCostMinor:vCost.get(e.mapping.localVariantId)??0,
+    });
+   }
+  }
+ }
  const statements:D1PreparedStatement[]=[];
  const newOrderId=previous?.id??crypto.randomUUID();
  statements.push(env.DB.prepare(`INSERT INTO online_orders
@@ -181,10 +207,23 @@ export async function reconcileOrder(env:Bindings,conn:WooConnection,id:number):
   const before=old?.appliedQuantity??0;
   if(desired===before)continue;
   const effectId=crypto.randomUUID(),movementId=crypto.randomUUID(),delta=before-desired;
+  const cs=costStateMap.get(`${storeId}:${mapping.localVariantId}`);
+  const fallbackUnit=cs?(cs.avgCostMinor>0?cs.avgCostMinor:cs.variantCostMinor):0;
+  let unitCostMinor=fallbackUnit,costDeltaMinor=0;
+  if(delta<0){
+   const out=allocateCogsOutflow(cs?.quantity??0,cs?.totalCostMinor??0,-delta,fallbackUnit);
+   unitCostMinor=out.unitCostMinor;
+   costDeltaMinor=-out.totalCostMinor;
+   if(cs){cs.quantity=Math.max(0,cs.quantity+delta);cs.totalCostMinor=Math.max(0,cs.totalCostMinor+costDeltaMinor);}
+  }else if(delta>0){
+   const addBig=BigInt(delta)*BigInt(fallbackUnit);
+   costDeltaMinor=Number(addBig>BigInt(Number.MAX_SAFE_INTEGER)?BigInt(Number.MAX_SAFE_INTEGER):addBig);
+   if(cs){cs.quantity+=delta;cs.totalCostMinor+=costDeltaMinor;}
+  }
   statements.push(env.DB.prepare(`INSERT INTO stock_movements
-   (id,organization_id,store_id,variant_id,delta,reason,reference_id,created_at)
-   VALUES(?,?,?,?,?,?,?,?)`)
-   .bind(movementId,conn.organizationId,storeId,mapping.localVariantId,delta,'woo2_order_effect',effectId,timestamp));
+   (id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at)
+   VALUES(?,?,?,?,?,?,?,?,?,?)`)
+   .bind(movementId,conn.organizationId,storeId,mapping.localVariantId,delta,'woo2_order_effect',effectId,unitCostMinor,costDeltaMinor,timestamp));
   statements.push(env.DB.prepare(`INSERT INTO woo_stock_effects
    (id,organization_id,connection_id,remote_order_id,remote_line_id,movement_id,delta,
     resulting_applied_quantity,snapshot_hash,created_at,before_applied_quantity)

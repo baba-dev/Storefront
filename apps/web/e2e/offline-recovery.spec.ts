@@ -25,7 +25,7 @@ test.describe('offline + unknown-outcome recovery (demo sandbox)', () => {
     await expect(page.getByText(/recovered sale.* confirmed by the server/)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('button', {name:/Review recovery queue/})).toHaveCount(0);
     await page.getByRole('link', { name: 'Sales & orders' }).click();
-    await expect(page.getByRole('link', { name: /DEMO-\d+/ })).toHaveCount(1);
+    await expect(page.getByRole('link', { name: /FY\d{4}-INDIRA-\d{6}/ })).toHaveCount(1);
   });
 
   test('card payments cannot be taken offline', async ({ page, context }) => {
@@ -35,7 +35,7 @@ test.describe('offline + unknown-outcome recovery (demo sandbox)', () => {
     await expect(page.getByRole('radio', { name: 'Card' })).toBeDisabled();
     await expect(page.getByRole('radio', { name: 'UPI' })).toBeDisabled();
     await expect(page.getByTestId('charge')).toBeDisabled();
-    await expect(page.getByText(/Card and UPI cannot be accepted offline/)).toBeVisible();
+    await expect(page.getByText(/card and UPI payments cannot be accepted offline/i)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Payment recorded' })).toHaveCount(0);
     await context.setOffline(false);
   });
@@ -83,7 +83,7 @@ test.describe('offline + unknown-outcome recovery (demo sandbox)', () => {
     // then dismiss itself rather than trapping navigation under its backdrop.
     await expect(recoveryDialog).toBeHidden({timeout:5000});
     await page.getByRole('link', { name: 'Sales & orders' }).click();
-    await expect(page.getByRole('link', { name: /DEMO-\d+/ })).toHaveCount(1);
+    await expect(page.getByRole('link', { name: /FY\d{4}-INDIRA-\d{6}/ })).toHaveCount(1);
   });
 
   test('lost response after the server committed: retry returns the original sale, no duplicate order', async ({ page }) => {
@@ -96,7 +96,7 @@ test.describe('offline + unknown-outcome recovery (demo sandbox)', () => {
     await expect(page.getByRole('heading', { name: 'Payment recorded' })).toBeVisible();
     await page.getByRole('button', { name: 'New sale' }).click();
     await page.getByRole('link', { name: 'Sales & orders' }).click();
-    await expect(page.getByRole('link', { name: /DEMO-\d+/ })).toHaveCount(1);
+    await expect(page.getByRole('link', { name: /FY\d{4}-INDIRA-\d{6}/ })).toHaveCount(1);
     // stock decremented once
     await page.getByRole('link', { name: 'Inventory' }).click();
     await page.getByRole('tab', { name: 'History' }).click();
