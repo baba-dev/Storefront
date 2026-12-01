@@ -64,6 +64,7 @@ export function parseCsvCells(source: string): string[][] {
   let row: string[] = [];
   let cell = '';
   let quoted = false;
+  if(source.length>10_000_000)throw new Error('CSV source exceeds 10 MB. Split the import.');
   const text = source.replace(/^\uFEFF/, '');
   for (let i = 0; i < text.length; i += 1) {
     const c = text[i]!;

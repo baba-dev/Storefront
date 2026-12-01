@@ -41,6 +41,10 @@ const FIELD_GROUPS: Array<{ title: string; fields: Array<{ key: ImportFieldKey; 
   },
 ];
 
+const friendlyImportFailure=(error:unknown,activity:string):FriendlyError=>
+  describeError(error instanceof StorefrontApiError?error:new StorefrontApiError(
+    'IMPORT_INVALID_FILE',activity+': '+(error instanceof Error?error.message.slice(0,220):'Unknown file format'),422));
+
 const FORMAT_META: Record<ImportFormat, { label: string; tone: 'info' | 'success' | 'neutral' }> = {
   woocommerce: { label: 'WooCommerce CSV detected', tone: 'info' },
   storefront: { label: 'Storefront Excel template detected', tone: 'success' },
@@ -92,6 +96,10 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
   };
 
   const setCsvText = (text: string) => {
+    if(text.length>10_000_000){
+      setError(friendlyImportFailure(new Error('CSV exceeds 10 MB, split it into smaller files.'),'Invalid CSV'));
+      return;
+    }
     setCsv(text);
     setMatrix(null);
     setFileName(null);
@@ -129,16 +137,18 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
         setCsv('');
         setFileName(file.name);
         applyHeaderDetection(rows);
-      } else {
+      } else if(lower.endsWith('.csv')){
         const text = await file.text();
         const rows = parseCsvCells(text);
         setMatrix(null);
         setCsv(text);
         setFileName(file.name);
         applyHeaderDetection(rows);
+      } else {
+        throw new Error('Only .csv or modern .xlsx files are supported.');
       }
     } catch (e) {
-      setError(describeError(e));
+      setError(friendlyImportFailure(e,'Unable to read file'));
     }
   };
 
@@ -199,7 +209,7 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
       setPreview(result);
       return result;
     } catch (e) {
-      setError(describeError(e));
+      setError(friendlyImportFailure(e,'Cannot preview import'));
       return null;
     } finally {
       setBusy(false);
