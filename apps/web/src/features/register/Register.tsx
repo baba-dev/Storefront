@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
+import { Clock, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
 import { Banner, Button, Dialog, Dropdown, EmptyState, LoadingBlock, SearchInput, StatusBadge, useAnnounce, useToast } from '@storefront/ui';
 import { StorefrontApiError } from '../../lib/api';
 import { useSession } from '../../state/session';
@@ -16,11 +16,12 @@ import { ErrorPanel } from '../../components/QueryBoundary';
 import type { Category, Register, RegisterSession } from '../../api';
 import { useCatalog, useStock, type Sellable } from './catalog';
 import { CartPanel } from './Cart';
-import { CashMovementDialog, CloseShift, OpenShift } from './Shift';
+import { CashMovementDialog, CloseShift, NoSaleDrawerDialog, OpenShift, ShiftHistoryDialog, ShiftReportDialog } from './Shift';
 import { PayDialog } from './PayDialog';
 import { UnsyncedSales } from './Unsynced';
 import { ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
+import { LockScreenDialog } from './LockScreenDialog';
 import { useScanner } from './useScanner';
 import type { Receipt } from '../../api';
 
@@ -159,6 +160,10 @@ export function Register() {
   const [clearOpen, setClearOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
   const [cashOpen, setCashOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [reportSessionId, setReportSessionId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [locked, setLocked] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [stockConflict, setStockConflict] = useState<unknown>(null);
@@ -201,9 +206,13 @@ export function Register() {
           <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
           <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => setHeldOpen(true)}>Held{held.length ? ` (${held.length})` : ''}</Button>
           {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
+          <Button variant="ghost" icon={<LockKeyhole size={18} aria-hidden />} onClick={() => setLocked(true)} title="Lock register or switch cashier">Lock</Button>
           <Dropdown triggerClassName="sf-btn sf-btn-secondary" trigger={<><Clock size={18} aria-hidden />{registerName}<span className="sf-sr-only"> shift options</span></>} entries={[
             { type: 'label', id: 'l', label: `Opened ${formatDateTime(session.openedAt)}` },
+            { id: 'xrep', label: 'X-Report (mid-shift)…', onSelect: () => setReportSessionId(session.id) },
+            { id: 'drawer', label: 'Open drawer (No Sale)…', onSelect: () => setDrawerOpen(true) },
             { id: 'cash', label: 'Cash in / out…', onSelect: () => setCashOpen(true) },
+            { id: 'hist', label: 'Shift history (X / Z)…', onSelect: () => setHistoryOpen(true) },
             { id: 'close', label: 'Close shift…', onSelect: () => setCloseOpen(true) },
             { id: 'switch', label: 'Switch register', onSelect: () => setRegister(null) },
           ]} />
@@ -274,6 +283,10 @@ export function Register() {
 
       <Dialog wide open={!!receipt} onClose={() => setReceipt(null)} title="Receipt" footer={<Button onClick={() => setReceipt(null)}>Close</Button>}>{receipt ? <ReceiptActions receipt={receipt} /> : null}</Dialog>
       <CashMovementDialog open={cashOpen} sessionId={session.id} onClose={() => setCashOpen(false)} />
+      <NoSaleDrawerDialog open={drawerOpen} sessionId={session.id} onClose={() => setDrawerOpen(false)} />
+      <ShiftReportDialog open={reportSessionId !== null} sessionId={reportSessionId} onClose={() => setReportSessionId(null)} />
+      <ShiftHistoryDialog open={historyOpen} storeId={storeId} onClose={() => setHistoryOpen(false)} onSelect={(sid) => { setHistoryOpen(false); setReportSessionId(sid); }} />
+      <LockScreenDialog open={locked} onUnlocked={(switched) => { setLocked(false); if (switched) toast.show('Operator switched'); }} />
       <CloseShift open={closeOpen} session={session} onClose={() => setCloseOpen(false)} onClosed={() => { setCloseOpen(false); void qc.invalidateQueries({ queryKey: ['session', validRegisterId] }); if (scope) void import('../../lib/offline-db').then((m) => m.clearCachedSession(scope)); }} />
     </div>
   );

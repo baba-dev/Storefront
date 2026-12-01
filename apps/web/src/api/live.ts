@@ -1,12 +1,12 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
-  Api, Category, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
-  ProductReportRow, Receipt, Register, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, Transfer, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
+  Api, AuditLogEntry, CashierReportRow, Category, CheckoutBody, Customer, ImportPreview, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
+  ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, type AuthSession as ServerSession, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
 import { parseCatalogCsv, type CatalogRow } from './catalog-import';
-import { activeStore, activeRegister, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
+import { activeStore, activeRegister, normalizeAudit, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
 
 /** CSRF token lives in module memory only; never in localStorage/sessionStorage. */
 let csrfToken: string | undefined;
@@ -57,17 +57,19 @@ const unsupported = (feature: string): never => {
   throw new StorefrontApiError('UNSUPPORTED_FEATURE', feature + ' is not supported by the current commerce API.', 501);
 };
 
-
-type ArrayTransfer={id:string;fromStoreId:string;toStoreId:string;variantId:string;quantity:number;status:string;createdAt:number};
-const asTransfer=(r:ArrayTransfer & {receivedAt?:number|null}):Transfer=>({id:r.id,fromStoreId:r.fromStoreId,toStoreId:r.toStoreId,
-  lines:[{variantId:r.variantId,quantity:r.quantity}],status:r.status==='received'?'received':'in_transit',
-  createdAt:iso(r.createdAt),receivedAt:r.receivedAt?iso(r.receivedAt):null});
-const importCache=new Map<string,{rows:CatalogRow[];storeId?:string}>();
-const reportQuery=(p:{storeId?:string;from?:string;to?:string})=>{
-  const parse=(day:string)=>{const ms=Date.parse(day+'T00:00:00Z');if(!Number.isFinite(ms))throw new Error('Invalid report date.');return Math.floor(ms/1000);};
-  const from=p.from?parse(p.from):undefined;
-  const to=p.to?parse(p.to)+86400:undefined;
-  return {storeId:p.storeId,from,to};
+type ArrayTransfer = { id: string; fromStoreId: string; toStoreId: string; variantId: string; quantity: number; lines?: { variantId: string; quantity: number }[]; status: string; createdAt: number };
+const asTransfer = (r: ArrayTransfer & { receivedAt?: number | null }): Transfer => ({
+  id: r.id, fromStoreId: r.fromStoreId, toStoreId: r.toStoreId,
+  lines: r.lines && r.lines.length ? r.lines : [{ variantId: r.variantId, quantity: r.quantity }],
+  status: r.status === 'received' ? 'received' : 'in_transit',
+  createdAt: iso(r.createdAt), receivedAt: r.receivedAt ? iso(r.receivedAt) : null,
+});
+const importCache = new Map<string, { rows: CatalogRow[]; storeId?: string }>();
+const reportQuery = (p: { storeId?: string; from?: string; to?: string }) => {
+  const parse = (day: string) => { const ms = Date.parse(day + 'T00:00:00Z'); if (!Number.isFinite(ms)) throw new Error('Invalid report date.'); return Math.floor(ms / 1000); };
+  const from = p.from ? parse(p.from) : undefined;
+  const to = p.to ? parse(p.to) + 86400 : undefined;
+  return { storeId: p.storeId, from, to };
 };
 
 export const liveApi: Api = {
@@ -75,383 +77,509 @@ export const liveApi: Api = {
   me: async () => adoptMe(await one<Me | ServerSession>('/api/v1/auth/me')),
   login: async (body) => { await call('/api/v1/auth/login', { method: 'POST', json: { email: body.email, passwordKey: await derivePasswordKey(body.email, body.password) } }); return adoptMe(await one<Me | ServerSession>('/api/v1/auth/me')); },
   register: async (body) => {
-    const result = await call<One<{verificationRequired?:boolean}>>('/api/v1/auth/register', {
-      method:'POST',json:{email:body.email,passwordKey:await derivePasswordKey(body.email,body.password),
-        organizationName:body.organizationName,storeName:body.organizationName,currency:body.currency??'INR'},
+    const result = await call<One<{ verificationRequired?: boolean }>>('/api/v1/auth/register', {
+      method: 'POST', json: {
+        email: body.email, passwordKey: await derivePasswordKey(body.email, body.password),
+        organizationName: body.organizationName, storeName: body.organizationName, currency: body.currency ?? 'INR',
+      },
     });
     if (result.data.verificationRequired)
-      throw new StorefrontApiError('VERIFICATION_REQUIRED','Your account was created. Check your email to verify it before signing in.',202);
+      throw new StorefrontApiError('VERIFICATION_REQUIRED', 'Your account was created. Check your email to verify it before signing in.', 202);
     return adoptMe(await one<Me | ServerSession>('/api/v1/auth/me'));
   },
   logout: async () => { try { await call('/api/v1/auth/logout', { method: 'POST' }); } finally { csrfToken = undefined; } },
-  // The Worker always answers 202 (it never reveals whether an account exists).
   requestPasswordReset: async (email) => { await call('/api/v1/auth/forgot-password', { method: 'POST', json: { email } }); },
   resetPassword: async (body) => { await call('/api/v1/auth/reset-password', { method: 'POST', json: { email: body.email, token: body.token, newPasswordKey: await derivePasswordKey(body.email, body.newPassword) } }); },
   verifyEmail: async (body) => { await call('/api/v1/auth/verify-email', { method: 'POST', json: body }); },
   resendVerification: async (email) => { await call('/api/v1/auth/verification/resend', { method: 'POST', json: { email } }); },
   getPlan: () => one<PlanSummary>('/api/v1/billing/plan'),
-  getOrganization: async () => ({...(await one<Organization>('/api/v1/organization')),locale:'en-IN'}),
+  getOrganization: async () => ({ ...(await one<Organization>('/api/v1/organization')), locale: 'en-IN' }),
   updateOrganization: async (body) => {
-    if (body.defaultTaxRateBps !== undefined || body.taxInclusive !== undefined ||
-        body.cashRoundingMinor !== undefined || body.receiptHeader !== undefined ||
-        body.receiptFooter !== undefined) unsupported('Organization-wide tax and receipt configuration');
-    const current=await one<Organization>('/api/v1/organization');
-    if (body.currency && current.currency!==body.currency) unsupported('Changing an existing business currency');
-    if (body.name && body.name!==current.name)
-      await one('/api/v1/organization', {method:'PATCH',json:{name:body.name}});
-    return { ...current, name:body.name??current.name, locale:current.locale??'en-IN' };
+    const current = await one<Organization>('/api/v1/organization');
+    if (body.currency && current.currency !== body.currency) unsupported('Changing an existing business currency');
+    const payload = {
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.defaultTaxRateBps !== undefined ? { defaultTaxRateBps: body.defaultTaxRateBps } : {}),
+      ...(body.taxInclusive !== undefined ? { taxInclusive: body.taxInclusive } : {}),
+      ...(body.cashRoundingMinor !== undefined ? { cashRoundingMinor: body.cashRoundingMinor } : {}),
+      ...(body.receiptHeader !== undefined ? { receiptHeader: body.receiptHeader } : {}),
+      ...(body.receiptFooter !== undefined ? { receiptFooter: body.receiptFooter } : {}),
+      ...(body.taxId !== undefined ? { taxId: body.taxId } : {}),
+      ...(body.fiscalYearStartMonth !== undefined ? { fiscalYearStartMonth: body.fiscalYearStartMonth } : {}),
+    };
+    const updated = await one<Organization>('/api/v1/organization', { method: 'PATCH', json: payload });
+    return { ...updated, locale: current.locale ?? 'en-IN' };
   },
   listStores: async () => (await many<Store>('/api/v1/stores')).map(activeStore),
-  createStore: async (body) => {
-    if (body.address?.trim()) unsupported('Saving store addresses');
-    return activeStore(await one<Store>('/api/v1/stores', { method: 'POST', json:{name:body.name,timezone:body.timezone??'Asia/Kolkata'} }));
-  },
-  updateStore: async (id,body) => {
-    if(body.address?.trim()) unsupported('Saving store addresses');
-    const updated=await one<Store>('/api/v1/stores/'+id,{method:'PATCH',json:{name:body.name}});
-    return activeStore(updated);
-  },
+  createStore: async (body) => activeStore(await one<Store>('/api/v1/stores', {
+    method: 'POST',
+    json: { name: body.name, timezone: body.timezone ?? 'Asia/Kolkata', address: body.address ?? null, code: body.code ?? null },
+  })),
+  updateStore: async (id, body) => activeStore(await one<Store>('/api/v1/stores/' + id, {
+    method: 'PATCH',
+    json: {
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.timezone !== undefined ? { timezone: body.timezone } : {}),
+      ...(body.address !== undefined ? { address: body.address } : {}),
+      ...(body.code !== undefined ? { code: body.code } : {}),
+      ...(body.active !== undefined ? { active: body.active } : {}),
+    },
+  })),
   listRegisters: async () => (await many<Register>('/api/v1/registers')).map(activeRegister),
   createRegister: async (body) => activeRegister(await one<Register>('/api/v1/registers', { method: 'POST', json: body })),
+  updateRegister: async (id, body) => activeRegister(await one<Register>('/api/v1/registers/' + id, { method: 'PATCH', json: body })),
   listTeam: async () => (await many<TeamMember>('/api/v1/team')).map(normalizeMember),
-  inviteMember: async (body) => {
-    const invite=await one<{id:string;email:string;role:TeamMember['role']}>('/api/v1/team/invitations',{method:'POST',json:{email:body.email,role:body.role}});
-    return {...normalizeMember(invite),status:'invited'};
+  listOperators: async () => (await many<{ id: string; email: string; role: TeamOperator['role']; hasPin: boolean }>('/api/v1/team/operators')).map((o) => ({
+    ...o, name: o.email.split('@')[0] ?? o.email,
+  })),
+  setMyPin: (pin) => one<{ hasPin: boolean }>('/api/v1/team/me/pin', { method: 'POST', json: { pin } }),
+  pinSwitch: async (body) => {
+    const res = await one<ServerSession>('/api/v1/auth/pin-switch', { method: 'POST', json: body });
+    csrfToken = res.csrfToken;
+    return adoptMe(await one<Me | ServerSession>('/api/v1/auth/me'));
   },
-  updateMember: async (id,body) => {
-    if (body.status || body.storeIds) unsupported('Member status and store-scoped role updates');
-    await one('/api/v1/team/'+id,{method:'PATCH',json:{role:body.role}});
-    const row=(await many<TeamMember>('/api/v1/team')).find(r=>r.id===id);
-    if(!row) throw new StorefrontApiError('NOT_FOUND','Member not found after updating.',404);
+  requestManagerOverride: async (body) => {
+    const json: Record<string, unknown> = {
+      action: body.action,
+      ...(body.registerSessionId ? { registerSessionId: body.registerSessionId } : {}),
+      ...(body.managerUserId && body.pin ? { managerUserId: body.managerUserId, pin: body.pin } : {}),
+    };
+    if (body.email && body.password) {
+      json.email = body.email;
+      json.passwordKey = await derivePasswordKey(body.email, body.password);
+    }
+    return one<{ overrideToken: string; managerId: string; expiresAt: number }>('/api/v1/auth/manager-override', { method: 'POST', json });
+  },
+  inviteMember: async (body) => {
+    const invite = await one<{ id: string; email: string; role: TeamMember['role'] }>('/api/v1/team/invitations', { method: 'POST', json: { email: body.email, role: body.role } });
+    return { ...normalizeMember(invite), status: 'invited' };
+  },
+  updateMember: async (id, body) => {
+    await one('/api/v1/team/' + id, { method: 'PATCH', json: body });
+    const row = (await many<TeamMember>('/api/v1/team')).find((r) => r.id === id);
+    if (!row) throw new StorefrontApiError('NOT_FOUND', 'Member not found after updating.', 404);
     return normalizeMember(row);
+  },
+  listAuditLog: async (cursor) => {
+    const res = await call<Page<AuditLogEntry>>('/api/v1/audit-log' + qs({ limit: 40, cursor }));
+    return { data: res.data.map(normalizeAudit), page: res.page };
   },
   listCategories: () => many<Category>('/api/v1/categories'),
   createCategory: (name) => one<Category>('/api/v1/categories', { method: 'POST', json: { name } }),
+  posBootstrap: async (storeId) => {
+    const raw = await one<{ categories: Category[]; products: Product[]; stock: ServerBalance[] }>('/api/v1/pos/bootstrap' + qs({ storeId }));
+    return {
+      categories: raw.categories,
+      products: raw.products.map((p) => normalizeProduct(p)),
+      stock: raw.stock.map(normalizeInventory),
+    };
+  },
   listAllProducts: async (params) => {
     const [products, variants] = await Promise.all([
-      allPages<ServerProduct | Product>('/api/v1/products',{search:params?.search,categoryId:params?.categoryId}),
-      allPages<ServerVariant>('/api/v1/variants',{}),
+      allPages<ServerProduct | Product>('/api/v1/products', { search: params?.search, categoryId: params?.categoryId }),
+      allPages<ServerVariant>('/api/v1/variants', {}),
     ]);
-    const byProduct = new Map<string,Variant[]>();
-    for(const raw of variants){const v=normalizeVariant(raw);byProduct.set(v.productId,[...(byProduct.get(v.productId)??[]),v]);}
-    return products.map(p=>normalizeProduct(p,byProduct.get(p.id)??[]));
+    const byProduct = new Map<string, Variant[]>();
+    for (const raw of variants) { const v = normalizeVariant(raw); byProduct.set(v.productId, [...(byProduct.get(v.productId) ?? []), v]); }
+    return products.map((p) => normalizeProduct(p, byProduct.get(p.id) ?? []));
   },
-  getProduct: async (id) => normalizeProduct(await one<Product>('/api/v1/products/'+id)),
+  getProduct: async (id) => normalizeProduct(await one<Product>('/api/v1/products/' + id)),
   createProduct: async (body) => {
-    const [first,...rest]=body.variants;
-    if(!first) throw new StorefrontApiError('INVALID_PRODUCT','Add at least one variant.',422);
-    const created=await one<{id:string;variantId:string}>('/api/v1/products',{method:'POST',json:{
-      name:body.name,categoryId:body.categoryId??null,sku:first.sku,
-      barcode:first.barcode??undefined,variantName:first.name,
-      priceMinor:first.priceMinor,currency:first.currency,
-      taxRateBps:first.taxRateBps??0,taxMode:first.taxMode??'exclusive',taxable:true,
-    }});
-    if(first.trackStock===false)await one('/api/v1/variants/'+created.variantId,{method:'PATCH',json:{trackStock:false}});
-    for (const variant of rest) await one('/api/v1/variants',{method:'POST',json:{
-      productId:created.id,name:variant.name,sku:variant.sku,
-      barcode:variant.barcode??undefined,priceMinor:variant.priceMinor,
-      costMinor:0,taxRateBps:variant.taxRateBps??0,taxMode:variant.taxMode??'exclusive',trackStock:variant.trackStock,
-    }});
-    return normalizeProduct(await one<Product>('/api/v1/products/'+created.id));
+    const [first, ...rest] = body.variants;
+    if (!first) throw new StorefrontApiError('INVALID_PRODUCT', 'Add at least one variant.', 422);
+    const created = await one<{ id: string; variantId: string }>('/api/v1/products', {
+      method: 'POST', json: {
+        name: body.name, categoryId: body.categoryId ?? null, sku: first.sku,
+        barcode: first.barcode ?? undefined, variantName: first.name,
+        priceMinor: first.priceMinor, costMinor: first.costMinor ?? 0, currency: first.currency,
+        taxRateBps: first.taxRateBps ?? 0, taxMode: first.taxMode ?? 'exclusive', taxable: true,
+      },
+    });
+    if (first.trackStock === false) await one('/api/v1/variants/' + created.variantId, { method: 'PATCH', json: { trackStock: false } });
+    for (const variant of rest) await one('/api/v1/variants', {
+      method: 'POST', json: {
+        productId: created.id, name: variant.name, sku: variant.sku,
+        barcode: variant.barcode ?? undefined, priceMinor: variant.priceMinor,
+        costMinor: variant.costMinor ?? 0, taxRateBps: variant.taxRateBps ?? 0, taxMode: variant.taxMode ?? 'exclusive', trackStock: variant.trackStock,
+      },
+    });
+    return normalizeProduct(await one<Product>('/api/v1/products/' + created.id));
   },
-  updateProduct: async (id,body) => {
-    await one('/api/v1/products/'+id,{method:'PATCH',json:{
-      name:body.name,categoryId:body.categoryId,status:body.active===undefined?undefined:(body.active?'active':'archived'),
-    }});
-    return normalizeProduct(await one<Product>('/api/v1/products/'+id));
+  updateProduct: async (id, body) => {
+    await one('/api/v1/products/' + id, {
+      method: 'PATCH', json: {
+        name: body.name, categoryId: body.categoryId, status: body.active === undefined ? undefined : (body.active ? 'active' : 'archived'),
+      },
+    });
+    return normalizeProduct(await one<Product>('/api/v1/products/' + id));
   },
   createVariant: async (body) => {
-    const result=await one<{id:string}>('/api/v1/variants',{method:'POST',json:{
-      productId:body.productId,name:body.name,sku:body.sku,barcode:body.barcode,
-      priceMinor:body.priceMinor,costMinor:0,taxRateBps:body.taxRateBps??0,taxMode:body.taxMode??'exclusive',trackStock:body.trackStock,
-    }});
-    const all=await allPages<ServerVariant>('/api/v1/variants',{productId:body.productId});
-    const match=all.find(v=>v.id===result.id);
-    if(!match) throw new StorefrontApiError('RELOAD_REQUIRED','Variant created. Refresh the catalog to see it.',409);
+    const result = await one<{ id: string }>('/api/v1/variants', {
+      method: 'POST', json: {
+        productId: body.productId, name: body.name, sku: body.sku, barcode: body.barcode,
+        priceMinor: body.priceMinor, costMinor: body.costMinor ?? 0, taxRateBps: body.taxRateBps ?? 0, taxMode: body.taxMode ?? 'exclusive', trackStock: body.trackStock,
+      },
+    });
+    const all = await allPages<ServerVariant>('/api/v1/variants', { productId: body.productId });
+    const match = all.find((v) => v.id === result.id);
+    if (!match) throw new StorefrontApiError('RELOAD_REQUIRED', 'Variant created. Refresh the catalog to see it.', 409);
     return normalizeVariant(match);
   },
-  updateVariant: async (id,body) => {
-    await one('/api/v1/variants/'+id,{method:'PATCH',json:body});
-    const all=await allPages<ServerVariant>('/api/v1/variants',{});
-    const match=all.find(v=>v.id===id);
-    if(!match) throw new StorefrontApiError('RELOAD_REQUIRED','Variant updated. Refresh the catalog to see it.',409);
+  updateVariant: async (id, body) => {
+    await one('/api/v1/variants/' + id, { method: 'PATCH', json: body });
+    const all = await allPages<ServerVariant>('/api/v1/variants', {});
+    const match = all.find((v) => v.id === id);
+    if (!match) throw new StorefrontApiError('RELOAD_REQUIRED', 'Variant updated. Refresh the catalog to see it.', 409);
     return normalizeVariant(match);
   },
   findVariantByCode: async (code) => {
-    const found = await many<ServerVariant>('/api/v1/variants'+qs({barcode:code}));
-    const match=found.find(v=>v.barcode===code || v.sku===code);
-    return match?normalizeVariant(match):null;
+    const found = await many<ServerVariant>('/api/v1/variants' + qs({ barcode: code }));
+    const match = found.find((v) => v.barcode === code || v.sku === code);
+    return match ? normalizeVariant(match) : null;
   },
-
   previewImport: async (csv) => {
-    const org=await one<Organization>('/api/v1/organization');
-    const rows=parseCatalogCsv(csv,org.currency);
-    const stores=await many<Store>('/api/v1/stores');
-    const storeId=rows.some(r=>r.initialStock>0)&&stores.length===1?stores[0]!.id:undefined;
-    const result=await one<{valid:boolean;count:number;errors:Array<{index:number;code:string;message:string}>}>(
-      '/api/v1/catalog/imports',{method:'POST',json:{dryRun:true,storeId,rows}});
-    const importId=crypto.randomUUID();
-    if(result.valid)importCache.set(importId,{rows,storeId});
-    const issues=new Map(result.errors.map(e=>[e.index,e.message]));
-    return {importId,rows:rows.map((r,i)=>({row:i+2,name:r.name,sku:r.sku,
-      status:issues.has(i)?'error' as const:'valid' as const,messages:issues.has(i)?[issues.get(i)!]:[]})),
-      validCount:result.valid?rows.length:rows.length-issues.size,errorCount:issues.size};
+    const org = await one<Organization>('/api/v1/organization');
+    const rows = parseCatalogCsv(csv, org.currency);
+    const stores = await many<Store>('/api/v1/stores');
+    const storeId = rows.some((r) => r.initialStock > 0) && stores.length === 1 ? stores[0]!.id : undefined;
+    const result = await one<{ valid: boolean; count: number; errors: Array<{ index: number; code: string; message: string }> }>(
+      '/api/v1/catalog/imports', { method: 'POST', json: { dryRun: true, storeId, rows } });
+    const importId = crypto.randomUUID();
+    if (result.valid) importCache.set(importId, { rows, storeId });
+    const issues = new Map(result.errors.map((e) => [e.index, e.message]));
+    return {
+      importId, rows: rows.map((r, i) => ({
+        row: i + 2, name: r.name, sku: r.sku,
+        status: issues.has(i) ? 'error' as const : 'valid' as const, messages: issues.has(i) ? [issues.get(i)!] : [],
+      })),
+      validCount: result.valid ? rows.length : rows.length - issues.size, errorCount: issues.size,
+    };
   },
   commitImport: async (importId) => {
-    const saved=importCache.get(importId);
-    if(!saved) throw new StorefrontApiError('IMPORT_EXPIRED','Preview the CSV again before importing.',409);
-    const result=await one<{created:Array<{productId:string}>;valid:boolean}>(
-      '/api/v1/catalog/imports',{method:'POST',json:{dryRun:false,storeId:saved.storeId,rows:saved.rows}});
-    if(!result.valid)throw new StorefrontApiError('IMPORT_CONFLICT','Catalog changed since preview. Review the CSV and try again.',409);
+    const saved = importCache.get(importId);
+    if (!saved) throw new StorefrontApiError('IMPORT_EXPIRED', 'Preview the CSV again before importing.', 409);
+    const result = await one<{ created: Array<{ productId: string }>; valid: boolean }>(
+      '/api/v1/catalog/imports', { method: 'POST', json: { dryRun: false, storeId: saved.storeId, rows: saved.rows } });
+    if (!result.valid) throw new StorefrontApiError('IMPORT_CONFLICT', 'Catalog changed since preview. Review the CSV and try again.', 409);
     importCache.delete(importId);
-    return {created:result.created.length};
+    return { created: result.created.length };
   },
-  listInventory: async (storeId) => (await allPages<ServerBalance>('/api/v1/inventory',{storeId})).map(normalizeInventory),
-  listMovements: async (storeId,variantId) => (await allPages<InventoryMovement>(
-    '/api/v1/inventory/movements',{storeId,variantId})).map(normalizeMovement),
-  adjustInventory: async (body,idempotencyKey) => {
-    const result=await one<{balance?:{quantity:number}}>('/api/v1/inventory/adjustments',
-      {method:'POST',json:body,idempotencyKey});
-    if(!result.balance)throw new StorefrontApiError('RELOAD_REQUIRED','Stock was adjusted. Refresh to confirm the new balance.',409);
-    return {variantId:body.variantId,storeId:body.storeId,onHand:result.balance.quantity};
+  listInventory: async (storeId) => (await allPages<ServerBalance>('/api/v1/inventory', { storeId })).map(normalizeInventory),
+  updateStockThreshold: async (body) => { await one('/api/v1/inventory/threshold', { method: 'PATCH', json: body }); },
+  listMovements: async (storeId, variantId) => (await allPages<InventoryMovement>(
+    '/api/v1/inventory/movements', { storeId, variantId })).map(normalizeMovement),
+  adjustInventory: async (body, idempotencyKey) => {
+    const result = await one<{ balance?: { quantity: number; avgCostMinor?: number; totalCostMinor?: number } }>('/api/v1/inventory/adjustments',
+      { method: 'POST', json: body, idempotencyKey });
+    if (!result.balance) throw new StorefrontApiError('RELOAD_REQUIRED', 'Stock was adjusted. Refresh to confirm the new balance.', 409);
+    return {
+      variantId: body.variantId,
+      storeId: body.storeId,
+      onHand: result.balance.quantity,
+      ...(result.balance.avgCostMinor !== undefined ? { avgCostMinor: result.balance.avgCostMinor } : {}),
+      ...(result.balance.totalCostMinor !== undefined ? { totalCostMinor: result.balance.totalCostMinor } : {}),
+    };
   },
-  createTransfer: async (body,key) => {
-    if(body.lines.length!==1)unsupported('Multi-line inventory transfers');
-    const line=body.lines[0]!;
-    const created=await one<{id:string}>('/api/v1/inventory/transfers',{
-      method:'POST',json:{fromStoreId:body.fromStoreId,toStoreId:body.toStoreId,
-        variantId:line.variantId,quantity:line.quantity,idempotencyKey:key},idempotencyKey:key});
-    const rows=await many<ArrayTransfer>('/api/v1/inventory/transfers');
-    const record=rows.find(t=>t.id===created.id);
-    if(!record)throw new StorefrontApiError('RELOAD_REQUIRED','Transfer created. Refresh transfers to view it.',409);
+  revalueInventory: async (body) => {
+    const result = await one<{ balance?: { quantity: number; avgCostMinor?: number; totalCostMinor?: number } }>('/api/v1/inventory/revalue',
+      { method: 'POST', json: body });
+    if (!result.balance) throw new StorefrontApiError('RELOAD_REQUIRED', 'Inventory revalued. Refresh to confirm.', 409);
+    return {
+      variantId: body.variantId,
+      storeId: body.storeId,
+      onHand: result.balance.quantity,
+      avgCostMinor: result.balance.avgCostMinor,
+      totalCostMinor: result.balance.totalCostMinor,
+    };
+  },
+  createTransfer: async (body, key) => {
+    const created = await one<{ id: string }>('/api/v1/inventory/transfers', {
+      method: 'POST', json: {
+        fromStoreId: body.fromStoreId, toStoreId: body.toStoreId,
+        lines: body.lines, idempotencyKey: key,
+      }, idempotencyKey: key,
+    });
+    const rows = await many<ArrayTransfer>('/api/v1/inventory/transfers');
+    const record = rows.find((t) => t.id === created.id);
+    if (!record) throw new StorefrontApiError('RELOAD_REQUIRED', 'Transfer created. Refresh transfers to view it.', 409);
     return asTransfer(record);
   },
   receiveTransfer: async (id) => {
-    await one('/api/v1/inventory/transfers/'+id+'/receive',{method:'POST'});
-    const rows=await many<ArrayTransfer>('/api/v1/inventory/transfers');
-    const record=rows.find(t=>t.id===id);
-    if(!record)throw new StorefrontApiError('RELOAD_REQUIRED','Transfer received. Refresh transfers to view it.',409);
+    await one('/api/v1/inventory/transfers/' + id + '/receive', { method: 'POST' });
+    const rows = await many<ArrayTransfer>('/api/v1/inventory/transfers');
+    const record = rows.find((t) => t.id === id);
+    if (!record) throw new StorefrontApiError('RELOAD_REQUIRED', 'Transfer received. Refresh transfers to view it.', 409);
     return asTransfer(record);
   },
-  listTransfers: async () => (await many<ArrayTransfer & {receivedAt?:number|null}>('/api/v1/inventory/transfers')).map(asTransfer),
-  uploadProductImage: async (productId,file) => {
-    if(!['image/png','image/jpeg','image/webp'].includes(file.type)) throw new StorefrontApiError('INVALID_MEDIA_TYPE','Use a PNG, JPEG or WebP image.',422);
-    if(file.size>2*1024*1024) throw new StorefrontApiError('FILE_TOO_LARGE','Maximum image size is 2 MB.',422);
-    let response:Response;
-    try{ response=await fetch('/api/v1/media',{method:'POST',credentials:'same-origin',headers:{Accept:'application/json','Content-Type':file.type,...(csrfToken?{'X-CSRF-Token':csrfToken}:{})},body:file}); }
-    catch{ throw new StorefrontApiError('NETWORK_UNAVAILABLE','Unable to reach Storefront. Your connection may be offline.',0); }
-    const payload=await response.json().catch(()=>null) as {data?:{id:string};error?:{code?:string;message?:string;details?:unknown}}|null;
-    if(!response.ok||!payload?.data?.id){
-      if(response.status===401) onUnauthorized?.();
-      throw new StorefrontApiError(payload?.error?.code??'HTTP_'+response.status,payload?.error?.message??'Upload failed ('+response.status+')',response.status,payload?.error?.details);
+  listTransfers: async () => (await many<ArrayTransfer & { receivedAt?: number | null }>('/api/v1/inventory/transfers')).map(asTransfer),
+  uploadProductImage: async (productId, file) => {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new StorefrontApiError('INVALID_MEDIA_TYPE', 'Use a PNG, JPEG or WebP image.', 422);
+    if (file.size > 2 * 1024 * 1024) throw new StorefrontApiError('FILE_TOO_LARGE', 'Maximum image size is 2 MB.', 422);
+    let response: Response;
+    try { response = await fetch('/api/v1/media', { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': file.type, ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) }, body: file }); }
+    catch { throw new StorefrontApiError('NETWORK_UNAVAILABLE', 'Unable to reach Storefront. Your connection may be offline.', 0); }
+    const payload = await response.json().catch(() => null) as { data?: { id: string }; error?: { code?: string; message?: string; details?: unknown } } | null;
+    if (!response.ok || !payload?.data?.id) {
+      if (response.status === 401) onUnauthorized?.();
+      throw new StorefrontApiError(payload?.error?.code ?? 'HTTP_' + response.status, payload?.error?.message ?? 'Upload failed (' + response.status + ')', response.status, payload?.error?.details);
     }
-    await one('/api/v1/products/'+productId,{method:'PATCH',json:{imageAssetId:payload.data.id}});
-    return normalizeProduct(await one<Product>('/api/v1/products/'+productId));
+    await one('/api/v1/products/' + productId, { method: 'PATCH', json: { imageAssetId: payload.data.id } });
+    return normalizeProduct(await one<Product>('/api/v1/products/' + productId));
   },
   removeProductImage: async (productId) => {
-    await one('/api/v1/products/'+productId,{method:'PATCH',json:{imageAssetId:null}});
-    return normalizeProduct(await one<Product>('/api/v1/products/'+productId));
+    await one('/api/v1/products/' + productId, { method: 'PATCH', json: { imageAssetId: null } });
+    return normalizeProduct(await one<Product>('/api/v1/products/' + productId));
   },
-  listSuppliers: async () => (await many<Supplier & {createdAt?:number|string}>('/api/v1/suppliers')).map((x)=>({...x,createdAt:x.createdAt===undefined?undefined:iso(x.createdAt)})),
-  createSupplier: (body) => one<Supplier>('/api/v1/suppliers',{method:'POST',json:body}),
-  updateSupplier: (id,body) => one<Supplier>('/api/v1/suppliers/'+id,{method:'PATCH',json:body}),
-  listPurchaseOrders: async () => (await many<PurchaseOrderSummary & {createdAt:number|string}>('/api/v1/purchase-orders')).map((x)=>({...x,createdAt:iso(x.createdAt)})),
-  getPurchaseOrder: async (id) => { const d=await one<PurchaseOrderDetail & {createdAt:number|string}>('/api/v1/purchase-orders/'+id); return {...d,createdAt:iso(d.createdAt)}; },
-  createPurchaseOrder: async (body) => { const d=await one<PurchaseOrderDetail>('/api/v1/purchase-orders',{method:'POST',json:body}); return {...d,createdAt:new Date().toISOString(),items:d.items.map((i)=>({...i,receivedQuantity:0}))}; },
-  receivePurchaseOrder: async (id,body,idempotencyKey) => { await call('/api/v1/purchase-orders/'+id+'/receive',{method:'POST',json:{idempotencyKey,items:body.items},idempotencyKey}); },
-  listCashMovements: (sessionId,cursor) => call<Page<CashMovement>>(
-    '/api/v1/register-sessions/'+sessionId+'/cash-movements'+qs({limit:30,cursor})),
-  addCashMovement: (sessionId,body) => one<CashMovement>(
-    '/api/v1/register-sessions/'+sessionId+'/cash-movements',
-    {method:'POST',json:body,idempotencyKey:body.idempotencyKey,signal:AbortSignal.timeout(25000)}),
+  listSuppliers: async () => (await many<Supplier & { createdAt?: number | string }>('/api/v1/suppliers')).map((x) => ({ ...x, createdAt: x.createdAt === undefined ? undefined : iso(x.createdAt) })),
+  createSupplier: (body) => one<Supplier>('/api/v1/suppliers', { method: 'POST', json: body }),
+  updateSupplier: (id, body) => one<Supplier>('/api/v1/suppliers/' + id, { method: 'PATCH', json: body }),
+  listPurchaseOrders: async () => (await many<PurchaseOrderSummary & { createdAt: number | string }>('/api/v1/purchase-orders')).map((x) => ({ ...x, createdAt: iso(x.createdAt) })),
+  getPurchaseOrder: async (id) => { const d = await one<PurchaseOrderDetail & { createdAt: number | string }>('/api/v1/purchase-orders/' + id); return { ...d, createdAt: iso(d.createdAt) }; },
+  createPurchaseOrder: async (body) => { const d = await one<PurchaseOrderDetail>('/api/v1/purchase-orders', { method: 'POST', json: body }); return { ...d, createdAt: new Date().toISOString(), items: d.items.map((i) => ({ ...i, receivedQuantity: 0 })) }; },
+  receivePurchaseOrder: async (id, body, idempotencyKey) => { await call('/api/v1/purchase-orders/' + id + '/receive', { method: 'POST', json: { idempotencyKey, items: body.items }, idempotencyKey }); },
+  listRegisterSessions: async (params) => {
+    const res = await call<Page<RegisterSession & { openedAt: number; closedAt?: number | null }>>('/api/v1/register-sessions' + qs(params ?? {}));
+    return { data: res.data.map(normalizeSession), page: res.page };
+  },
+  getSessionSummary: async (id) => {
+    const summary = await one<{
+      session: RegisterSession & { openedAt: number; closedAt?: number | null; closingCashMinor?: number | null; expectedCashAtCloseMinor?: number | null; cashVarianceAtCloseMinor?: number | null };
+      expectedCashMinor: number; cashDifferenceMinor: number | null;
+      payments: Array<{ method: 'cash' | 'external_card' | 'manual_upi'; transactions: number; amountMinor: number }>;
+      cashSalesMinor: number; cashInMinor: number; cashOutMinor: number; cashRefundMinor: number; cashMovementCount: number; closeAuditCount: number; cashSnapshotDriftMinor: number;
+    }>('/api/v1/register-sessions/' + id + '/summary', { signal: AbortSignal.timeout(15000) });
+    return {
+      ...normalizeSession(summary.session),
+      expectedCashMinor: summary.expectedCashMinor,
+      varianceMinor: summary.cashDifferenceMinor ?? undefined,
+      summary: {
+        orderCount: summary.payments.reduce((n, t) => n + t.transactions, 0),
+        totalMinor: summary.payments.reduce((n, t) => n + t.amountMinor, 0),
+        byTender: summary.payments.map((t) => ({ method: t.method, amountMinor: t.amountMinor })),
+        cashSalesMinor: summary.cashSalesMinor, cashInMinor: summary.cashInMinor,
+        cashOutMinor: summary.cashOutMinor, cashRefundMinor: summary.cashRefundMinor,
+        cashMovementCount: summary.cashMovementCount, closeAuditCount: summary.closeAuditCount,
+        cashSnapshotDriftMinor: summary.cashSnapshotDriftMinor,
+      },
+    };
+  },
+  openCashDrawer: async (sessionId, body) => {
+    await one('/api/v1/register-sessions/' + sessionId + '/drawer-open', { method: 'POST', json: body });
+  },
+  listCashMovements: (sessionId, cursor) => call<Page<CashMovement>>(
+    '/api/v1/register-sessions/' + sessionId + '/cash-movements' + qs({ limit: 30, cursor })),
+  addCashMovement: (sessionId, body) => one<CashMovement>(
+    '/api/v1/register-sessions/' + sessionId + '/cash-movements',
+    { method: 'POST', json: body, idempotencyKey: body.idempotencyKey, signal: AbortSignal.timeout(25000) }),
   openSession: async (body) => {
-    const opened=await one<RegisterSession>('/api/v1/register-sessions/open',{method:'POST',json:body});
-    const registers=await many<Register>('/api/v1/registers');
-    return normalizeSession({...opened,storeId:registers.find(r=>r.id===body.registerId)?.storeId??'',openedAt:opened.openedAt});
+    const opened = await one<RegisterSession>('/api/v1/register-sessions/open', { method: 'POST', json: body });
+    const registers = await many<Register>('/api/v1/registers');
+    return normalizeSession({ ...opened, storeId: registers.find((r) => r.id === body.registerId)?.storeId ?? '', openedAt: opened.openedAt });
   },
   activeSession: async (registerId) => {
     try {
-      const found=await one<RegisterSession|null>('/api/v1/register-sessions/active'+qs({registerId}));
-      if(!found)return null;
-      const registers=await many<Register>('/api/v1/registers');
-      return normalizeSession({...found,storeId:registers.find(r=>r.id===registerId)?.storeId??''});
-    } catch(e) {
-      if(e instanceof StorefrontApiError&&e.status===404)return null;
+      const found = await one<RegisterSession | null>('/api/v1/register-sessions/active' + qs({ registerId }));
+      if (!found) return null;
+      const registers = await many<Register>('/api/v1/registers');
+      return normalizeSession({ ...found, storeId: registers.find((r) => r.id === registerId)?.storeId ?? '' });
+    } catch (e) {
+      if (e instanceof StorefrontApiError && e.status === 404) return null;
       throw e;
     }
   },
-  closeSession: async (id,body) => {
-    const closed=await one<{id:string;closedAt:number;closingCashMinor:number}>(
-      '/api/v1/register-sessions/'+id+'/close',
-      {method:'POST',json:{closingCashMinor:body.countedCashMinor,notes:body.notes,
-        ...(body.idempotencyKey?{idempotencyKey:body.idempotencyKey}:{})},
-       idempotencyKey:body.idempotencyKey,signal:AbortSignal.timeout(25000)});
-    const summary=await one<{session:{openingCashMinor:number};expectedCashMinor:number;cashDifferenceMinor:number|null;
-      payments:Array<{method:'cash'|'external_card'|'manual_upi';transactions:number;amountMinor:number}>;
-      cashSalesMinor:number;cashInMinor:number;cashOutMinor:number;cashRefundMinor:number;cashMovementCount:number;closeAuditCount:number;cashSnapshotDriftMinor:number}>(
-      '/api/v1/register-sessions/'+id+'/summary',{signal:AbortSignal.timeout(15000)});
-    return {id,registerId:'',storeId:'',openedAt:'',
-      openingCashMinor:summary.session.openingCashMinor,closedAt:iso(closed.closedAt),
-      countedCashMinor:closed.closingCashMinor,expectedCashMinor:summary.expectedCashMinor,
-      varianceMinor:summary.cashDifferenceMinor??0,
-      summary:{orderCount:summary.payments.reduce((n,t)=>n+t.transactions,0),
-        totalMinor:summary.payments.reduce((n,t)=>n+t.amountMinor,0),
-        byTender:summary.payments.map(t=>({method:t.method,amountMinor:t.amountMinor})),
-        cashSalesMinor:summary.cashSalesMinor,cashInMinor:summary.cashInMinor,
-        cashOutMinor:summary.cashOutMinor,cashRefundMinor:summary.cashRefundMinor,
-        cashMovementCount:summary.cashMovementCount,closeAuditCount:summary.closeAuditCount,
-        cashSnapshotDriftMinor:summary.cashSnapshotDriftMinor}};
+  closeSession: async (id, body) => {
+    const closed = await one<{ id: string; closedAt: number; closingCashMinor: number }>(
+      '/api/v1/register-sessions/' + id + '/close',
+      {
+        method: 'POST', json: {
+          closingCashMinor: body.countedCashMinor, notes: body.notes,
+          ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}),
+        },
+        idempotencyKey: body.idempotencyKey, signal: AbortSignal.timeout(25000),
+      });
+    const summary = await one<{
+      session: { openingCashMinor: number }; expectedCashMinor: number; cashDifferenceMinor: number | null;
+      payments: Array<{ method: 'cash' | 'external_card' | 'manual_upi'; transactions: number; amountMinor: number }>;
+      cashSalesMinor: number; cashInMinor: number; cashOutMinor: number; cashRefundMinor: number; cashMovementCount: number; closeAuditCount: number; cashSnapshotDriftMinor: number;
+    }>('/api/v1/register-sessions/' + id + '/summary', { signal: AbortSignal.timeout(15000) });
+    return {
+      id, registerId: '', storeId: '', openedAt: '',
+      openingCashMinor: summary.session.openingCashMinor, closedAt: iso(closed.closedAt),
+      countedCashMinor: closed.closingCashMinor, expectedCashMinor: summary.expectedCashMinor,
+      varianceMinor: summary.cashDifferenceMinor ?? 0,
+      summary: {
+        orderCount: summary.payments.reduce((n, t) => n + t.transactions, 0),
+        totalMinor: summary.payments.reduce((n, t) => n + t.amountMinor, 0),
+        byTender: summary.payments.map((t) => ({ method: t.method, amountMinor: t.amountMinor })),
+        cashSalesMinor: summary.cashSalesMinor, cashInMinor: summary.cashInMinor,
+        cashOutMinor: summary.cashOutMinor, cashRefundMinor: summary.cashRefundMinor,
+        cashMovementCount: summary.cashMovementCount, closeAuditCount: summary.closeAuditCount,
+        cashSnapshotDriftMinor: summary.cashSnapshotDriftMinor,
+      },
+    };
   },
-  checkout: async (body:CheckoutBody) => {
-    checkoutRequestSchema.parse(body);
-    // A hung request is UNKNOWN, never proof of rejection. The journal was
-    // written before this network call and retries retain its idempotency key.
-    const result=await one<ServerReceipt>('/api/v1/checkout',{
-      method:'POST',json:body,idempotencyKey:body.idempotencyKey,
-      signal:AbortSignal.timeout(25000)});
-    if(!result?.id||result.status!=='completed')throw new StorefrontApiError(
-      'UNCONFIRMED_CHECKOUT','Checkout was not confirmed by the commerce server.',503);
-    // The POST has now COMMITTED. A receipt GET or decoding failure must NOT
-    // turn a real completed payment into a definitive rejected/failed sale.
+  checkout: async (body: CheckoutBody) => {
+    const payload = body.tenders?.length
+      ? { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tenders: body.tenders }
+      : { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tender: body.tender };
+    checkoutRequestSchema.parse(payload);
+    const result = await one<ServerReceipt>('/api/v1/checkout', {
+      method: 'POST', json: payload, idempotencyKey: body.idempotencyKey,
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!result?.id || result.status !== 'completed') throw new StorefrontApiError(
+      'UNCONFIRMED_CHECKOUT', 'Checkout was not confirmed by the commerce server.', 503);
     try {
-      const detailed=await one<Receipt>('/api/v1/orders/'+result.id+'/receipt',
-       {signal:AbortSignal.timeout(15000)});
-      const receipt=normalizeReceipt(detailed);
-      const cash=receipt.order.payments.find(p=>p.method==='cash');
-      if(cash && result.paymentMethod==='cash')cash.changeMinor=result.changeMinor;
+      const detailed = await one<Receipt>('/api/v1/orders/' + result.id + '/receipt',
+        { signal: AbortSignal.timeout(15000) });
+      const receipt = normalizeReceipt(detailed);
+      const cash = receipt.order.payments.find((p) => p.method === 'cash');
+      if (cash && !cash.changeMinor && result.changeMinor) cash.changeMinor = result.changeMinor;
       return receipt;
     } catch {
       throw new StorefrontApiError('CHECKOUT_RECEIPT_UNAVAILABLE',
-       'The server recorded this checkout but its receipt could not be loaded. Do not charge again; retry the saved payment reference to recover the receipt.',503);
+        'The server recorded this checkout but its receipt could not be loaded. Do not charge again; retry the saved payment reference to recover the receipt.', 503);
     }
   },
   listOrders: async (p) => {
-    const all=(await allPages<Order>('/api/v1/orders',{storeId:p.storeId})).map(normalizeOrder);
-    const from=p.from?Date.parse(p.from+'T00:00:00Z'):0;
-    const to=p.to?Date.parse(p.to+'T00:00:00Z')+86400000:Infinity;
-    return all.filter(order=>{const at=Date.parse(order.createdAt);return at>=from&&at<to;});
+    const range = reportQuery(p);
+    const all = (await allPages<Order>('/api/v1/orders', {
+      storeId: p.storeId,
+      from: range.from,
+      to: range.to,
+      search: p.search,
+      status: p.status && p.status !== 'all' ? p.status : undefined,
+    })).map(normalizeOrder);
+    return all;
   },
-  getOrder: async (id) => normalizeOrder(await one<Order>('/api/v1/orders/'+id)),
-  getReceipt: async (id) => normalizeReceipt(await one<Receipt>('/api/v1/orders/'+id+'/receipt')),
-  returnOrder: async (id,body:ReturnBody) => {
-    await one('/api/v1/orders/'+id+'/returns',{method:'POST',idempotencyKey:body.idempotencyKey,json:{
-      idempotencyKey:body.idempotencyKey,registerSessionId:body.registerSessionId,
-      reason:body.reason,method:body.refundTender,attestedByCashier:body.attestedByCashier,
-      items:body.lines.map(line=>({orderItemId:line.orderLineId,quantity:line.quantity,restock:body.restock})),
-    }});
-    return normalizeOrder(await one<Order>('/api/v1/orders/'+id));
+  getOrder: async (id) => normalizeOrder(await one<Order>('/api/v1/orders/' + id)),
+  getReceipt: async (id) => normalizeReceipt(await one<Receipt>('/api/v1/orders/' + id + '/receipt')),
+  returnOrder: async (id, body: ReturnBody) => {
+    await one('/api/v1/orders/' + id + '/returns', {
+      method: 'POST', idempotencyKey: body.idempotencyKey, json: {
+        idempotencyKey: body.idempotencyKey, registerSessionId: body.registerSessionId,
+        overrideToken: body.overrideToken,
+        reason: body.reason, method: body.refundTender, attestedByCashier: body.attestedByCashier,
+        items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: body.restock })),
+      },
+    });
+    return normalizeOrder(await one<Order>('/api/v1/orders/' + id));
   },
   reportSummary: async (p) => {
-    const [raw,org]=await Promise.all([
-      one<ReportSummary>('/api/v1/reports/summary'+qs(reportQuery(p))),
+    const [raw, org] = await Promise.all([
+      one<ReportSummary>('/api/v1/reports/summary' + qs(reportQuery(p))),
       one<Organization>('/api/v1/organization'),
     ]);
-    return normalizeSummary(raw,org.currency);
+    return normalizeSummary(raw, org.currency);
   },
   reportProducts: async (p) => (await many<ProductReportRow>(
-    '/api/v1/reports/products'+qs(reportQuery(p)))).map(normalizeProductReport),
+    '/api/v1/reports/products' + qs(reportQuery(p)))).map(normalizeProductReport),
+  reportCashiers: async (p) => many<CashierReportRow>('/api/v1/reports/cashiers' + qs(reportQuery(p))),
+  reportValuation: (p) => one<ValuationSummary>('/api/v1/reports/valuation' + qs(p ?? {})),
   listCustomers: async (search) => (await allPages<Customer>(
-    '/api/v1/customers',{search})).map(normalizeCustomer),
-  getCustomer: async (id) => normalizeCustomer(await one<Customer>('/api/v1/customers/'+id)),
+    '/api/v1/customers', { search })).map(normalizeCustomer),
+  getCustomer: async (id) => normalizeCustomer(await one<Customer>('/api/v1/customers/' + id)),
   createCustomer: async (body) => normalizeCustomer(await one<Customer>(
-    '/api/v1/customers',{method:'POST',json:body})),
-  updateCustomer: async (id,body) => normalizeCustomer(await one<Customer>(
-    '/api/v1/customers/'+id,{method:'PATCH',json:body})),
+    '/api/v1/customers', { method: 'POST', json: body })),
+  updateCustomer: async (id, body) => normalizeCustomer(await one<Customer>(
+    '/api/v1/customers/' + id, { method: 'PATCH', json: body })),
   wooStatus: async () => {
-    try{return normalizeWoo(await one<WooStatus>('/api/v1/integrations/woocommerce/status'));}
-    catch(e){if(e instanceof StorefrontApiError&&e.status===404)return {connected:false};throw e;}
+    try { return normalizeWoo(await one<WooStatus>('/api/v1/integrations/woocommerce/status')); }
+    catch (e) { if (e instanceof StorefrontApiError && e.status === 404) return { connected: false }; throw e; }
   },
   wooConnect: async (body) => normalizeWoo(await one<WooStatus>(
     '/api/v1/integrations/woocommerce/connect',
-    {method:'POST',json:{url:body.siteUrl,consumerKey:body.consumerKey,consumerSecret:body.consumerSecret}})),
-  wooSync: async () => {await call('/api/v1/integrations/woocommerce/sync',{method:'POST',json:{page:1}});},
+    { method: 'POST', json: { url: body.siteUrl, consumerKey: body.consumerKey, consumerSecret: body.consumerSecret } })),
+  wooSync: async () => { await call('/api/v1/integrations/woocommerce/sync', { method: 'POST', json: { page: 1 } }); },
   wooEvents: async () => (await many<WooEvent>('/api/v1/integrations/woocommerce/events')).map(normalizeWooEvent),
 };
 
 /** Woo 2.0 owner/manager console. Uses the existing in-memory CSRF/session flow. */
-export type Woo2ConnectReceipt={
- id:string;status:string;syncState:string;siteUrl:string;
- webhookEndpoint:string;webhookSecret:string;webhookSetupRequired:boolean;
- fulfillmentStoreId:string|null;
+export type Woo2ConnectReceipt = {
+  id: string; status: string; syncState: string; siteUrl: string;
+  webhookEndpoint: string; webhookSecret: string; webhookSetupRequired: boolean;
+  fulfillmentStoreId: string | null;
 };
-export type Woo2Mapping={
- id:string;remoteProductId:number;remoteVariationId:number;remoteName:string;sku:string|null;
- attributesJson:string;remotePriceMinor:number|null;remoteStockMode:string;
- state:'pending'|'approved'|'conflict'|'archived';localProductId:string|null;
- localVariantId:string|null;fulfillmentStoreId:string|null;lastSeenAt:number
+export type Woo2Mapping = {
+  id: string; remoteProductId: number; remoteVariationId: number; remoteName: string; sku: string | null;
+  attributesJson: string; remotePriceMinor: number | null; remoteStockMode: string;
+  state: 'pending' | 'approved' | 'conflict' | 'archived'; localProductId: string | null;
+  localVariantId: string | null; fulfillmentStoreId: string | null; lastSeenAt: number;
 };
-export type Woo2Conflict={
- id:string;mappingId:string|null;remoteOrderId:string|null;code:string;
- detailJson:string;state:string;createdAt:number
+export type Woo2Conflict = {
+  id: string; mappingId: string | null; remoteOrderId: string | null; code: string;
+  detailJson: string; state: string; createdAt: number;
 };
-export type Woo2Diagnostics={
- syncState:string;connectionId:string;
- inbox:Array<{state:string;count:number;nextAttemptAt:number|null}>;
- jobs:Array<{state:string;count:number;nextAttemptAt:number|null}>;
- outbox:Array<{state:string;count:number;nextAttemptAt:number|null}>
+export type Woo2Diagnostics = {
+  syncState: string; connectionId: string;
+  inbox: Array<{ state: string; count: number; nextAttemptAt: number | null }>;
+  jobs: Array<{ state: string; count: number; nextAttemptAt: number | null }>;
+  outbox: Array<{ state: string; count: number; nextAttemptAt: number | null }>;
 };
-export type Woo2DeadLetter={
- id:string;sourceKind:string;sourceId:string;errorCode:string;attempts:number;createdAt:number;
+export type Woo2DeadLetter = {
+  id: string; sourceKind: string; sourceId: string; errorCode: string; attempts: number; createdAt: number;
 };
-export type Woo2Job={
- id:string;kind:string;targetId:string|null;state:string;attempts:number;
- nextAttemptAt:number;leaseUntil:number|null;lastError:string|null;
- createdAt:number;updatedAt:number;
+export type Woo2Job = {
+  id: string; kind: string; targetId: string | null; state: string; attempts: number;
+  nextAttemptAt: number; leaseUntil: number | null; lastError: string | null;
+  createdAt: number; updatedAt: number;
 };
-export type Woo2SyncRun={
- id:string;kind:string;cursor:string|null;scanned:number;updated:number;
- conflicts:number;startedAt:number;completedAt:number|null;errorCode:string|null;
+export type Woo2SyncRun = {
+  id: string; kind: string; cursor: string | null; scanned: number; updated: number;
+  conflicts: number; startedAt: number; completedAt: number | null; errorCode: string | null;
 };
-export type Woo2OnlineOrder={
- id:string;externalOrderId:string;status:string;stockState:string;totalMinor:number;
- currency:string;createdAt:number
+export type Woo2OnlineOrder = {
+  id: string; externalOrderId: string; status: string; stockState: string; totalMinor: number;
+  currency: string; createdAt: number;
 };
-export type Woo2OrderLine={
- remoteLineId:string;productId:number;variationId:number;variantId:string|null;
- storeId:string|null;orderedQuantity:number;refundedQuantity:number;
- appliedQuantity:number;grossAppliedQuantity:number;restockApprovedQuantity:number
+export type Woo2OrderLine = {
+  remoteLineId: string; productId: number; variationId: number; variantId: string | null;
+  storeId: string | null; orderedQuantity: number; refundedQuantity: number;
+  appliedQuantity: number; grossAppliedQuantity: number; restockApprovedQuantity: number;
 };
-const wooPath='/api/v1/integrations/woocommerce';
-export const woo2Api={
- connectDetailed:(body:{siteUrl:string;consumerKey:string;consumerSecret:string})=>
-  one<Woo2ConnectReceipt>(wooPath+'/connect',{method:'POST',
-   json:{url:body.siteUrl,consumerKey:body.consumerKey,consumerSecret:body.consumerSecret}}),
- mappings:()=>many<Woo2Mapping>(wooPath+'/mappings'),
- conflicts:()=>many<Woo2Conflict>(wooPath+'/conflicts'),
- orders:()=>many<Woo2OnlineOrder>(wooPath+'/orders'),
- lines:(remoteId:string)=>many<Woo2OrderLine>(wooPath+'/orders/'+encodeURIComponent(remoteId)),
- diagnostics:()=>one<Woo2Diagnostics>(wooPath+'/diagnostics'),
- deadLetters:()=>many<Woo2DeadLetter>(wooPath+'/dead-letters'),
- jobs:()=>many<Woo2Job>(wooPath+'/jobs'),
- syncRuns:()=>many<Woo2SyncRun>(wooPath+'/sync-runs'),
- rotateSecret:()=>one<{webhookEndpoint:string;webhookSecret:string}>(wooPath+'/rotate-webhook-secret',
-  {method:'POST',json:{}}),
- remap:(mappingId:string,localVariantId:string,reason:string)=>one(wooPath+'/mappings/'+mappingId+'/remap',
-  {method:'POST',json:{localVariantId,reason}}),
- approve:(mappingId:string,body:{localVariantId?:string;fulfillmentStoreId?:string})=>
-  one<{id:string;state:string}>(wooPath+'/mappings/'+mappingId+'/approve',{method:'POST',json:body}),
- resolve:(id:string,resolution:string)=>one(wooPath+'/conflicts/'+id+'/resolve',{method:'POST',json:{resolution}}),
- setStore:(fulfillmentStoreId:string|null)=>one(wooPath+'/settings',{method:'PATCH',json:{fulfillmentStoreId}}),
- pause:()=>one<{state:string}>(wooPath+'/pause',{method:'POST',json:{}}),
- resume:()=>one<{state:string}>(wooPath+'/resume',{method:'POST',json:{}}),
- reconcile:()=>one(wooPath+'/reconciliation/run',{method:'POST',json:{}}),
- syncOrders:()=>one(wooPath+'/sync-orders',{method:'POST',json:{page:1}}),
- pushStock:()=>one(wooPath+'/push-stock',{method:'POST',json:{limit:50}}),
- redrive:(id:string)=>one(wooPath+'/dead-letters/'+id+'/redrive',{method:'POST',json:{}}),
- retryJob:(id:string)=>one(wooPath+'/jobs/'+id+'/retry',{method:'POST',json:{}}),
- restock:(orderId:string,lineId:string,quantity:number)=>one(
-  wooPath+'/orders/'+encodeURIComponent(orderId)+'/lines/'+encodeURIComponent(lineId)+'/restock',
-  {method:'POST',json:{quantity}})
+const wooPath = '/api/v1/integrations/woocommerce';
+export const woo2Api = {
+  connectDetailed: (body: { siteUrl: string; consumerKey: string; consumerSecret: string }) =>
+    one<Woo2ConnectReceipt>(wooPath + '/connect', {
+      method: 'POST',
+      json: { url: body.siteUrl, consumerKey: body.consumerKey, consumerSecret: body.consumerSecret },
+    }),
+  mappings: () => many<Woo2Mapping>(wooPath + '/mappings'),
+  conflicts: () => many<Woo2Conflict>(wooPath + '/conflicts'),
+  orders: () => many<Woo2OnlineOrder>(wooPath + '/orders'),
+  lines: (remoteId: string) => many<Woo2OrderLine>(wooPath + '/orders/' + encodeURIComponent(remoteId)),
+  diagnostics: () => one<Woo2Diagnostics>(wooPath + '/diagnostics'),
+  deadLetters: () => many<Woo2DeadLetter>(wooPath + '/dead-letters'),
+  jobs: () => many<Woo2Job>(wooPath + '/jobs'),
+  syncRuns: () => many<Woo2SyncRun>(wooPath + '/sync-runs'),
+  rotateSecret: () => one<{ webhookEndpoint: string; webhookSecret: string }>(wooPath + '/rotate-webhook-secret',
+    { method: 'POST', json: {} }),
+  remap: (mappingId: string, localVariantId: string, reason: string) => one(wooPath + '/mappings/' + mappingId + '/remap',
+    { method: 'POST', json: { localVariantId, reason } }),
+  approve: (mappingId: string, body: { localVariantId?: string; fulfillmentStoreId?: string }) =>
+    one<{ id: string; state: string }>(wooPath + '/mappings/' + mappingId + '/approve', { method: 'POST', json: body }),
+  resolve: (id: string, resolution: string) => one(wooPath + '/conflicts/' + id + '/resolve', { method: 'POST', json: { resolution } }),
+  setStore: (fulfillmentStoreId: string | null) => one(wooPath + '/settings', { method: 'PATCH', json: { fulfillmentStoreId } }),
+  pause: () => one<{ state: string }>(wooPath + '/pause', { method: 'POST', json: {} }),
+  resume: () => one<{ state: string }>(wooPath + '/resume', { method: 'POST', json: {} }),
+  reconcile: () => one(wooPath + '/reconciliation/run', { method: 'POST', json: {} }),
+  syncOrders: () => one(wooPath + '/sync-orders', { method: 'POST', json: { page: 1 } }),
+  pushStock: () => one(wooPath + '/push-stock', { method: 'POST', json: { limit: 50 } }),
+  redrive: (id: string) => one(wooPath + '/dead-letters/' + id + '/redrive', { method: 'POST', json: {} }),
+  retryJob: (id: string) => one(wooPath + '/jobs/' + id + '/retry', { method: 'POST', json: {} }),
+  restock: (orderId: string, lineId: string, quantity: number) => one(
+    wooPath + '/orders/' + encodeURIComponent(orderId) + '/lines/' + encodeURIComponent(lineId) + '/restock',
+    { method: 'POST', json: { quantity } }),
 };
 
 /** Manager-reviewed offline cash recovery: audit only, never writes order or stock. */
-export type OfflineRecoveryReview={
- idempotencyKey:string;storeId:string;registerSessionId:string;
- resolution:'cash_refunded'|'cash_not_taken'|'handled_in_another_order';
- note:string;orderId?:string;
+export type OfflineRecoveryReview = {
+  idempotencyKey: string; storeId: string; registerSessionId: string;
+  resolution: 'cash_refunded' | 'cash_not_taken' | 'handled_in_another_order';
+  note: string; orderId?: string;
 };
-export const offlineRecoveryApi={
- review:(body:OfflineRecoveryReview)=>
-  one<{id:string;resolution:string;alreadyReviewed:boolean}>(
-   '/api/v1/offline-recovery/reviews',{method:'POST',json:body})
+export const offlineRecoveryApi = {
+  review: (body: OfflineRecoveryReview) =>
+    one<{ id: string; resolution: string; alreadyReviewed: boolean }>(
+      '/api/v1/offline-recovery/reviews', { method: 'POST', json: body }),
 };

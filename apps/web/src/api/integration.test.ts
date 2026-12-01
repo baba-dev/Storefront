@@ -10,6 +10,10 @@ describe('CSV to Worker catalog rows',()=>{
  it('supports three-decimal currencies without rounding away value',()=>{
   expect(parseCatalogCsv('name,sku,price\nTea,T-1,1.234','OMR')[0]?.priceMinor).toBe(1234);
  });
+ it('supports optional cost column alongside price and stock',()=>{
+  const rows=parseCatalogCsv('name,sku,price,cost,stock\nLatte,LAT-1,250,115.50,10','INR');
+  expect(rows).toEqual([{name:'Latte',sku:'LAT-1',priceMinor:25000,costMinor:11550,taxRateBps:0,initialStock:10}]);
+ });
  it('rejects duplicate SKU in a single batch, including case variants',()=>{
   expect(()=>parseCatalogCsv('name,sku,price\nTea,T-1,1\nTea 2,t-1,1','INR')).toThrow(/Duplicate SKU/);
  });

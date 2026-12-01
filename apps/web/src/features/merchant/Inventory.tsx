@@ -1,18 +1,21 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, ClipboardCheck, Plus, Search, SlidersHorizontal } from 'lucide-react';
-import { Banner, Button, Combobox, DataGrid, Dialog, EmptyState, Field, Input, Panel, SearchInput, Select, StatusBadge, Tabs, useToast } from '@storefront/ui';
-import type { InventoryItem, InventoryMovement, Transfer } from '../../api';
+import { ArrowRightLeft, ClipboardCheck, Download, Package, Plus, Receipt, Search, SlidersHorizontal, Trash2, TrendingUp } from 'lucide-react';
+import { Banner, Button, Combobox, DataGrid, Dialog, EmptyState, Field, Input, Panel, SearchInput, Select, Stat, StatusBadge, Tabs, useToast } from '@storefront/ui';
+import type { InventoryItem, InventoryMovement, Transfer, ValuationRow } from '../../api';
 import { useSession } from '../../state/session';
+import { useMoney } from '../../components/useMoney';
 import { PageHead } from '../../components/PageHead';
 import { QueryBoundary } from '../../components/QueryBoundary';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { formatDateTime, newId } from '../../lib/format';
+import { downloadCsv, toCsv } from '../../lib/csv';
 import { fuzzySearch } from '../../lib/fuzzy';
 import { StorefrontApiError } from '../../lib/api';
+import { minorDigits, parseMajor } from '../../lib/money';
 import { isOutcomeUnknown } from '../../state/sales-queue';
 
-type Row = { variantId: string; name: string; sku: string; barcode: string | null; onHand: number; threshold: number; track: boolean };
+type Row = { variantId: string; name: string; sku: string; barcode: string | null; onHand: number; threshold: number; track: boolean; avgCostMinor?: number; totalCostMinor?: number };
 const REASONS = [['received', 'Stock received'], ['damaged', 'Damaged'], ['lost', 'Lost / stolen'], ['correction', 'Count correction'], ['other', 'Other']] as const;
 
 function useRows(storeId: string | null): { rows: Row[]; query: ReturnType<typeof useQuery<InventoryItem[]>>; ready: boolean } {
@@ -24,17 +27,22 @@ function useRows(storeId: string | null): { rows: Row[]; query: ReturnType<typeo
     return (products.data ?? []).flatMap((p) => p.variants.filter((v) => v.trackStock).map((v) => ({
       variantId: v.id, name: p.variants.length > 1 ? `${p.name} — ${v.name}` : p.name, sku: v.sku, barcode: v.barcode ?? null,
       onHand: stock.get(v.id)?.onHand ?? 0, threshold: stock.get(v.id)?.lowStockThreshold ?? 5, track: v.trackStock,
+      avgCostMinor: stock.get(v.id)?.avgCostMinor, totalCostMinor: stock.get(v.id)?.totalCostMinor,
     })));
   }, [products.data, inv.data]);
   return { rows, query: inv, ready: products.isSuccess && inv.isSuccess };
 }
 
 function AdjustDialog({ row, storeId, onClose }: { row: Row | null; storeId: string; onClose: () => void }) {
-  const { api } = useSession();
+  const { api, can } = useSession();
+  const { currency, locale } = useMoney();
+  const digits = minorDigits(currency, locale);
   const qc = useQueryClient();
   const toast = useToast();
   const [dir, setDir] = useState<'add' | 'remove'>('add');
   const [qty, setQty] = useState('1');
+  const [unitCost, setUnitCost] = useState('');
+  const [threshold, setThreshold] = useState(row ? String(row.threshold) : '5');
   const [reason, setReason] = useState<string>('received');
   const [note, setNote] = useState('');
   const [key, setKey] = useState(newId);
@@ -42,24 +50,48 @@ function AdjustDialog({ row, storeId, onClose }: { row: Row | null; storeId: str
   const [busy, setBusy] = useState(false);
   if (!row) return null;
   const n = Math.floor(Number(qty));
-  const valid = Number.isInteger(n) && n > 0 && n < 1_000_000;
+  const threshNum = Math.floor(Number(threshold));
+  const validQty = qty.trim() === '' || (Number.isInteger(n) && n > 0 && n < 1_000_000);
+  const validThresh = Number.isInteger(threshNum) && threshNum >= 0 && threshNum < 1_000_000;
+  const thresholdChanged = validThresh && threshNum !== row.threshold;
+  const hasStockDelta = qty.trim() !== '' && Number.isInteger(n) && n > 0 && n < 1_000_000;
+  const unitCostMinor = dir === 'add' && unitCost.trim() !== '' ? parseMajor(unitCost, currency, locale) : undefined;
+  const invalidCost = dir === 'add' && unitCost.trim() !== '' && unitCostMinor === null;
   const delta = dir === 'add' ? n : -n;
   const submit = async () => {
     setBusy(true); setError(null);
     try {
-      await api.adjustInventory({ storeId, variantId: row.variantId, delta, reason, note: note.trim() || undefined }, key);
-      await Promise.all([qc.invalidateQueries({ queryKey: ['inventory-full'] }), qc.invalidateQueries({ queryKey: ['inventory'] }), qc.invalidateQueries({ queryKey: ['movements'] })]);
-      toast.show(`Stock updated: ${row.name} ${delta > 0 ? '+' : ''}${delta}`); onClose();
+      if (hasStockDelta) {
+        await api.adjustInventory({
+          storeId, variantId: row.variantId, delta, reason,
+          note: note.trim() || undefined,
+          ...(unitCostMinor !== undefined && unitCostMinor !== null ? { unitCostMinor } : {}),
+        }, key);
+      }
+      if (thresholdChanged) {
+        await api.updateStockThreshold({ storeId, variantId: row.variantId, lowStockThreshold: threshNum });
+      }
+      await Promise.all([qc.invalidateQueries({ queryKey: ['inventory-full'] }), qc.invalidateQueries({ queryKey: ['inventory'] }), qc.invalidateQueries({ queryKey: ['movements'] }), qc.invalidateQueries({ queryKey: ['valuation'] })]);
+      toast.show(hasStockDelta ? `Stock updated: ${row.name} ${delta > 0 ? '+' : ''}${delta}` : `Low-stock threshold updated for ${row.name}`);
+      onClose();
     } catch (e) { setError(describeError(e)); if (!isOutcomeUnknown(e)) setKey(newId()); } finally { setBusy(false); }
   };
   return (
     <Dialog open onClose={onClose} title={`Adjust stock — ${row.name}`} description={`Currently ${row.onHand} on hand. Every change is recorded in the audit ledger.`} dismissible={!busy}
-      footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button loading={busy} disabled={!valid} onClick={submit}>Record {valid ? (delta > 0 ? `+${delta}` : delta) : ''}</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button loading={busy} disabled={!validQty || !validThresh || invalidCost || (!hasStockDelta && !thresholdChanged)} onClick={submit}>{hasStockDelta ? `Record ${delta > 0 ? `+${delta}` : delta}` : 'Save threshold'}</Button></>}>
       <div className="stack">
         {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
         <div className="sf-form-grid"><Field label="Change"><Select value={dir} onChange={(e) => { setDir(e.target.value as 'add' | 'remove'); setReason(e.target.value === 'add' ? 'received' : 'damaged'); }}><option value="add">Add stock</option><option value="remove">Remove stock</option></Select></Field>
-          <Field label="Quantity" error={qty && !valid ? 'Enter a whole number above 0' : undefined}><Input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} data-autofocus /></Field></div>
-        <Field label="Reason"><Select value={reason} onChange={(e) => setReason(e.target.value)}>{REASONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
+          <Field label="Quantity" hint="Leave blank to update threshold only" error={qty && !validQty ? 'Enter a whole number above 0' : undefined}><Input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} data-autofocus /></Field></div>
+        <div className="sf-form-grid">
+          <Field label="Reason"><Select value={reason} onChange={(e) => setReason(e.target.value)}>{REASONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
+          <Field label="Low-stock alert at" error={!validThresh ? 'Enter 0 or higher' : undefined}><Input inputMode="numeric" value={threshold} onChange={(e) => setThreshold(e.target.value)} /></Field>
+        </div>
+        {dir === 'add' && can('catalog:price') ? (
+          <Field label={`Unit cost (${currency}, optional)`} hint={row.avgCostMinor ? `Blank uses current avg cost (${(row.avgCostMinor / 10 ** digits).toFixed(digits)})` : 'Blank uses catalog reference cost'} error={invalidCost ? 'Invalid unit cost' : undefined}>
+            <Input inputMode="decimal" value={unitCost} placeholder={row.avgCostMinor ? (row.avgCostMinor / 10 ** digits).toFixed(digits) : '0'} onChange={(e) => setUnitCost(e.target.value)} />
+          </Field>
+        ) : null}
         <Field label="Note (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       </div>
     </Dialog>
@@ -92,9 +124,11 @@ function StockTab({ storeId }: { storeId: string }) {
 }
 
 function MovementsTab({ storeId }: { storeId: string }) {
-  const { api } = useSession();
+  const { api, can } = useSession();
+  const { fmt } = useMoney();
   const { rows } = useRows(storeId);
   const [variantId, setVariantId] = useState<string | null>(null);
+  const showCosts = can('reports:read') || can('catalog:price');
   const names = new Map(rows.map((r) => [r.variantId, r.name]));
   const q = useQuery({ queryKey: ['movements', storeId, variantId], queryFn: () => api.listMovements(storeId, variantId ?? undefined) });
   return (
@@ -108,6 +142,13 @@ function MovementsTab({ storeId }: { storeId: string }) {
             { key: 'r', header: 'Reason', render: (m) => <>{m.reason.replace('_', ' ')}{m.reference ? <span className="cell-sub">{m.reference}</span> : null}</> },
             { key: 'a', header: 'Who', render: (m) => m.actor ?? '—' },
             { key: 'd', header: 'Change', align: 'right', sortValue: (m) => m.delta, render: (m) => <strong style={{ color: m.delta < 0 ? 'var(--danger)' : 'var(--success)' }}>{m.delta > 0 ? '+' : ''}{m.delta}</strong> },
+            ...(showCosts ? [
+              { key: 'uc', header: 'Unit cost', align: 'right' as const, render: (m: InventoryMovement) => m.unitCostMinor !== undefined ? fmt(m.unitCostMinor) : '—' },
+              { key: 'cd', header: 'Value Δ', align: 'right' as const, render: (m: InventoryMovement) => {
+                const cd = m.costDeltaMinor ?? 0;
+                return <span className="mono" style={{ color: cd < 0 ? 'var(--danger)' : cd > 0 ? 'var(--success)' : undefined }}>{cd > 0 ? '+' : ''}{fmt(cd)}</span>;
+              } },
+            ] : []),
           ]} />
       )}</QueryBoundary>
     </Panel>
@@ -162,6 +203,7 @@ function TransfersTab({ storeId }: { storeId: string }) {
   const [to, setTo] = useState('');
   const [variantId, setVariantId] = useState<string | null>(null);
   const [qty, setQty] = useState('1');
+  const [lines, setLines] = useState<{ variantId: string; quantity: number }[]>([]);
   const [key, setKey] = useState(newId);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -173,12 +215,23 @@ function TransfersTab({ storeId }: { storeId: string }) {
   const n = Math.floor(Number(qty));
   const row = rows.find((r) => r.variantId === variantId);
   const tooMany = !!row && n > row.onHand;
+  const alreadyAdded = !!variantId && lines.some((l) => l.variantId === variantId);
+  const canAddLine = !!variantId && n > 0 && !tooMany && !alreadyAdded;
+  const effectiveLines = lines.length > 0 ? lines : (variantId && n > 0 && !tooMany ? [{ variantId, quantity: n }] : []);
+
+  const addLine = () => {
+    if (!canAddLine) return;
+    setLines((cur) => [...cur, { variantId: variantId!, quantity: n }]);
+    setVariantId(null);
+    setQty('1');
+  };
 
   const submit = async () => {
+    if (!to || effectiveLines.length === 0) return;
     setBusy(true); setError(null);
     try {
-      await api.createTransfer({ fromStoreId: storeId, toStoreId: to, lines: [{ variantId: variantId!, quantity: n }] }, key);
-      setVariantId(null); setQty('1'); setKey(newId());
+      await api.createTransfer({ fromStoreId: storeId, toStoreId: to, lines: effectiveLines }, key);
+      setLines([]); setVariantId(null); setQty('1'); setKey(newId());
       await Promise.all([qc.invalidateQueries({ queryKey: ['transfers'] }), qc.invalidateQueries({ queryKey: ['inventory-full'] })]);
       toast.show('Transfer sent. Stock is in transit.');
     } catch (e) { setError(describeError(e)); if (!isOutcomeUnknown(e) && !(e instanceof StorefrontApiError && e.status === 0)) setKey(newId()); }
@@ -194,15 +247,28 @@ function TransfersTab({ storeId }: { storeId: string }) {
   return (
     <div className="stack">
       {writable && others.length > 0 ? (
-        <Panel title="New transfer" description={`Move one item from ${storeName(storeId)} to another store.`}>
+        <Panel title="New transfer" description={`Move one or more items from ${storeName(storeId)} to another store.`}>
           <div className="stack">
             {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
             <div className="sf-form-grid">
               <Field label="Send to"><Select value={to} onChange={(e) => setTo(e.target.value)}><option value="">Choose a store</option>{others.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
               <Field label="Quantity" error={tooMany ? `Only ${row!.onHand} on hand here.` : qty && !(n > 0) ? 'Enter a whole number above 0' : undefined}><Input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
-              <div className="sf-span"><Field label="Item"><Combobox label="Item to transfer" placeholder="Find an item" value={variantId} onChange={setVariantId} options={rows.map((r) => ({ value: r.variantId, label: r.name, hint: `${r.sku} · ${r.onHand} here` }))} /></Field></div>
+              <div className="sf-span row" style={{ alignItems: 'flex-end' }}>
+                <div style={{ flex: 1 }}><Field label="Item"><Combobox label="Item to transfer" placeholder="Find an item" value={variantId} onChange={setVariantId} options={rows.map((r) => ({ value: r.variantId, label: r.name, hint: `${r.sku} · ${r.onHand} here` }))} /></Field></div>
+                <Button variant="secondary" icon={<Plus size={16} aria-hidden />} disabled={!canAddLine} onClick={addLine}>Add item</Button>
+              </div>
             </div>
-            <div><Button icon={<ArrowRightLeft size={18} aria-hidden />} loading={busy} disabled={!to || !variantId || !(n > 0) || tooMany} onClick={submit}>Send transfer</Button></div>
+            {lines.length > 0 ? (
+              <ul className="list" aria-label="Transfer items">
+                {lines.map((l) => (
+                  <li key={l.variantId}>
+                    <span>{itemName(l.variantId)}</span>
+                    <span className="mono">{l.quantity} <Button size="sm" variant="ghost" aria-label={`Remove ${itemName(l.variantId)}`} icon={<Trash2 size={15} aria-hidden />} onClick={() => setLines((cur) => cur.filter((x) => x.variantId !== l.variantId))} /></span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div><Button icon={<ArrowRightLeft size={18} aria-hidden />} loading={busy} disabled={!to || effectiveLines.length === 0} onClick={submit}>Send transfer ({effectiveLines.length} item{effectiveLines.length === 1 ? '' : 's'})</Button></div>
           </div>
         </Panel>
       ) : writable ? <Banner tone="info" title="Add a second store to transfer stock.">Transfers move stock between stores in your business.</Banner> : <Banner tone="info">Your role can view transfers but not create or receive them.</Banner>}
@@ -222,16 +288,104 @@ function TransfersTab({ storeId }: { storeId: string }) {
   );
 }
 
+function RevalueDialog({ row, storeId, onClose }: { row: ValuationRow | null; storeId: string; onClose: () => void }) {
+  const { api } = useSession();
+  const { fmt, currency, locale } = useMoney();
+  const digits = minorDigits(currency, locale);
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [unitCost, setUnitCost] = useState(row ? (row.avgCostMinor / 10 ** digits).toFixed(digits) : '');
+  const [reason, setReason] = useState('Supplier cost revaluation');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<FriendlyError | null>(null);
+  if (!row) return null;
+  const nextMinor = parseMajor(unitCost, currency, locale);
+  const valid = nextMinor !== null && reason.trim().length >= 3;
+  const submit = async () => {
+    setBusy(true); setError(null);
+    try {
+      await api.revalueInventory({ storeId, variantId: row.variantId, newUnitCostMinor: nextMinor!, reason: reason.trim() });
+      await Promise.all([qc.invalidateQueries({ queryKey: ['valuation'] }), qc.invalidateQueries({ queryKey: ['inventory-full'] }), qc.invalidateQueries({ queryKey: ['movements'] }), qc.invalidateQueries({ queryKey: ['report'] })]);
+      toast.show(`Revalued ${row.productName} to ${fmt(nextMinor!)}/unit`);
+      onClose();
+    } catch (e) { setError(describeError(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open onClose={onClose} title={`Revalue unit cost — ${row.productName}`} description={`${row.onHand} units on hand at current avg cost ${fmt(row.avgCostMinor)} (${fmt(row.totalCostMinor)} total asset value).`} dismissible={!busy}
+      footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button loading={busy} disabled={!valid} onClick={submit}>Apply revaluation</Button></>}>
+      <div className="stack">
+        {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
+        <Field label={`New unit cost (${currency})`} error={unitCost && nextMinor === null ? 'Invalid unit cost' : undefined}>
+          <Input inputMode="decimal" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} data-autofocus />
+        </Field>
+        {nextMinor !== null ? (
+          <p className="muted">New asset value: <strong className="mono">{fmt(nextMinor * row.onHand)}</strong> (Δ <span className="mono">{nextMinor * row.onHand - row.totalCostMinor >= 0 ? '+' : ''}{fmt(nextMinor * row.onHand - row.totalCostMinor)}</span>)</p>
+        ) : null}
+        <Field label="Audit reason" error={reason.trim().length > 0 && reason.trim().length < 3 ? 'At least 3 characters' : undefined}>
+          <Input value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
+function ValuationTab({ storeId }: { storeId: string }) {
+  const { api, can } = useSession();
+  const { fmt } = useMoney();
+  const [search, setSearch] = useState('');
+  const [revalueRow, setRevalueRow] = useState<ValuationRow | null>(null);
+  const canRevalue = can('inventory:write') && can('catalog:price');
+  const q = useQuery({ queryKey: ['valuation', storeId, search], queryFn: () => api.reportValuation({ storeId, search: search.trim() || undefined }) });
+  const exportCsv = () => {
+    if (!q.data) return;
+    const csv = toCsv(
+      ['Product', 'Variant', 'SKU', 'Category', 'On hand', 'Avg unit cost (minor)', 'Total asset value (minor)', 'Selling price (minor)', 'Retail value (minor)', 'Potential profit (minor)', 'Margin %'],
+      q.data.rows.map((r) => [r.productName, r.variantName, r.sku ?? '', r.categoryName ?? 'Uncategorized', r.onHand, r.avgCostMinor, r.totalCostMinor, r.priceMinor, r.retailValueMinor, r.potentialProfitMinor, (r.marginBps / 100).toFixed(2)])
+    );
+    downloadCsv(`storefront-valuation-${storeId}.csv`, csv);
+  };
+  return (
+    <div className="stack">
+      <div className="grid-stats">
+        <Stat icon={Package} label="Total asset value" value={q.data ? fmt(q.data.totalCostMinor) : '…'} note={q.data ? `${q.data.totalUnits} units in stock` : undefined} />
+        <Stat icon={Receipt} label="Total retail value" value={q.data ? fmt(q.data.totalRetailMinor) : '…'} />
+        <Stat icon={TrendingUp} label="Potential gross profit" value={q.data ? fmt(q.data.potentialProfitMinor) : '…'} note={q.data ? `${(q.data.marginBps / 100).toFixed(1)}% portfolio margin` : undefined} />
+      </div>
+      <Panel flush>
+        <div className="toolbar">
+          <SearchInput className="grow" icon={<Search size={18} aria-hidden />} aria-label="Search valuation" placeholder="Search product, variant or SKU" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Button variant="secondary" icon={<Download size={18} aria-hidden />} disabled={!q.data} onClick={exportCsv}>Export CSV</Button>
+        </div>
+        <QueryBoundary query={q} rows={6}>{(v) => (
+          <DataGrid<ValuationRow> caption="Inventory valuation" rows={v.rows} rowKey={(r) => `${r.storeId}:${r.variantId}`} initialSort={{ key: 'tc', dir: 'desc' }} emptyTitle="No valued inventory on hand" emptyBody="Receive a purchase order or add stock with a unit cost to track inventory valuation."
+            columns={[
+              { key: 'n', header: 'Item', sortValue: (r) => r.productName, render: (r) => <><span className="cell-strong">{r.variantName && r.variantName !== 'Default' ? `${r.productName} — ${r.variantName}` : r.productName}</span><span className="cell-sub">{r.sku ?? '—'}{r.categoryName ? ` · ${r.categoryName}` : ''}</span></> },
+              { key: 'q', header: 'On hand', align: 'right', sortValue: (r) => r.onHand, render: (r) => r.onHand },
+              { key: 'ac', header: 'Avg cost', align: 'right', sortValue: (r) => r.avgCostMinor, render: (r) => fmt(r.avgCostMinor) },
+              { key: 'tc', header: 'Asset value', align: 'right', sortValue: (r) => r.totalCostMinor, render: (r) => <strong className="mono">{fmt(r.totalCostMinor)}</strong> },
+              { key: 'rv', header: 'Retail value', align: 'right', sortValue: (r) => r.retailValueMinor, render: (r) => fmt(r.retailValueMinor) },
+              { key: 'm', header: 'Margin', align: 'right', sortValue: (r) => r.marginBps, render: (r) => `${(r.marginBps / 100).toFixed(1)}%` },
+              ...(canRevalue ? [{ key: 'act', header: 'Actions', align: 'right' as const, render: (r: ValuationRow) => <Button size="sm" variant="secondary" onClick={() => setRevalueRow(r)}>Revalue</Button> }] : []),
+            ]} />
+        )}</QueryBoundary>
+      </Panel>
+      {revalueRow ? <RevalueDialog key={`${revalueRow.storeId}:${revalueRow.variantId}`} row={revalueRow} storeId={storeId} onClose={() => setRevalueRow(null)} /> : null}
+    </div>
+  );
+}
+
 export function Inventory() {
-  const { workspace, me } = useSession();
+  const { workspace, me, can } = useSession();
   const [tab, setTab] = useState('stock');
   const storeId = workspace.storeId;
+  const showValuation = can('reports:read') || can('catalog:price');
   if (!storeId) return <div className="page"><EmptyState title="Choose a store">Pick a store from the top bar to manage its inventory.</EmptyState></div>;
   return (
     <div className="page">
       <PageHead title="Inventory" subtitle={`Stock levels, history and transfers for ${me?.stores.find((s) => s.id === storeId)?.name ?? 'this store'}.`} />
       <Tabs label="Inventory sections" value={tab} onChange={setTab} items={[
         { id: 'stock', label: 'Stock', panel: <StockTab storeId={storeId} /> },
+        ...(showValuation ? [{ id: 'valuation', label: 'Valuation', panel: <ValuationTab storeId={storeId} /> }] : []),
         { id: 'history', label: 'History', panel: <MovementsTab storeId={storeId} /> },
         { id: 'stocktake', label: 'Stocktake', panel: <StocktakeTab storeId={storeId} /> },
         { id: 'transfers', label: 'Transfers', panel: <TransfersTab storeId={storeId} /> },

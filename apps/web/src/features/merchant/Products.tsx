@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ImagePlus, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { ImagePlus, Plus, Printer, Search, Trash2, Upload } from 'lucide-react';
 import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, SearchInput, Select, StatusBadge, Switch, Textarea, useToast } from '@storefront/ui';
 import type { Category, ImportPreview, Product, Variant } from '../../api';
 import { useSession } from '../../state/session';
@@ -10,10 +10,11 @@ import { PageHead } from '../../components/PageHead';
 import { QueryBoundary } from '../../components/QueryBoundary';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
+import { calculateMarginBps } from '@storefront/domain';
 import { formatMoney, minorDigits, parseMajor } from '../../lib/money';
 
-type VariantDraft = { id?: string; name: string; sku: string; barcode: string; price: string; taxPct: string; taxMode:'exclusive'|'inclusive'; trackStock: boolean };
-const emptyVariant = (): VariantDraft => ({ name: 'Default', sku: '', barcode: '', price: '', taxPct: '', taxMode:'exclusive', trackStock: true });
+type VariantDraft = { id?: string; name: string; sku: string; barcode: string; price: string; cost: string; taxPct: string; taxMode: 'exclusive' | 'inclusive'; trackStock: boolean };
+const emptyVariant = (): VariantDraft => ({ name: 'Default', sku: '', barcode: '', price: '', cost: '', taxPct: '', taxMode: 'exclusive', trackStock: true });
 
 function ProductSheet({ product, categories, open, onClose }: { product: Product | null; categories: Category[]; open: boolean; onClose: () => void }) {
   const { api, me, can } = useSession();
@@ -25,13 +26,17 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
   const [categoryId, setCategoryId] = useState(product?.categoryId ?? '');
   const [description, setDescription] = useState(product?.description ?? '');
   const [active, setActive] = useState(product?.active ?? true);
-  const [variants, setVariants] = useState<VariantDraft[]>(product?.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode ?? '', price: (v.priceMinor / 10 ** digits).toFixed(digits), taxPct: v.taxRateBps !== undefined ? String(v.taxRateBps / 100) : '', taxMode:v.taxMode??'exclusive', trackStock: v.trackStock })) ?? [emptyVariant()]);
+  const [variants, setVariants] = useState<VariantDraft[]>(product?.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode ?? '', price: (v.priceMinor / 10 ** digits).toFixed(digits), cost: v.costMinor ? (v.costMinor / 10 ** digits).toFixed(digits) : '', taxPct: v.taxRateBps !== undefined ? String(v.taxRateBps / 100) : '', taxMode: v.taxMode ?? 'exclusive', trackStock: v.trackStock })) ?? [emptyVariant()]);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
   const readOnly = !can('catalog:write');
   const canPrice = can('catalog:price');
-  const parsed = variants.map((v) => ({ price: parseMajor(v.price, currency, locale), tax: v.taxPct === '' ? undefined : Math.round(Number(v.taxPct) * 100) }));
-  const invalid = !name.trim() || variants.some((v, i) => !v.sku.trim() || !v.name.trim() || parsed[i]!.price === null || (parsed[i]!.tax !== undefined && !(parsed[i]!.tax! >= 0 && parsed[i]!.tax! <= 10000)));
+  const parsed = variants.map((v) => ({
+    price: parseMajor(v.price, currency, locale),
+    cost: v.cost.trim() === '' ? 0 : parseMajor(v.cost, currency, locale),
+    tax: v.taxPct === '' ? undefined : Math.round(Number(v.taxPct) * 100),
+  }));
+  const invalid = !name.trim() || variants.some((v, i) => !v.sku.trim() || !v.name.trim() || parsed[i]!.price === null || parsed[i]!.cost === null || (parsed[i]!.tax !== undefined && !(parsed[i]!.tax! >= 0 && parsed[i]!.tax! <= 10000)));
 
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
@@ -63,18 +68,18 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
       if (!product) {
         if(!canPrice) throw new Error('Only owners or managers can create priced products.');
         const created = await api.createProduct({ name: name.trim(), categoryId: categoryId || null, description: description.trim() || undefined,
-          variants: variants.map((v, i) => ({ name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, priceMinor: parsed[i]!.price!, currency, taxRateBps: parsed[i]!.tax ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode, trackStock: v.trackStock })) });
+          variants: variants.map((v, i) => ({ name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, currency, taxRateBps: parsed[i]!.tax ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode: v.taxMode, trackStock: v.trackStock })) });
         createdId = created.id;
       } else {
         await api.updateProduct(product.id, { name: name.trim(), categoryId: categoryId || null, description: description.trim(), active });
         for (const [i, v] of variants.entries()) {
           const body = { name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, trackStock: v.trackStock,
-            ...(canPrice ? {priceMinor:parsed[i]!.price!, taxRateBps:parsed[i]!.tax, taxMode:v.taxMode} : {}) };
+            ...(canPrice ? { priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, taxRateBps: parsed[i]!.tax, taxMode: v.taxMode } : {}) };
           if (v.id) await api.updateVariant(v.id, body);
           else {
             if (!canPrice) throw new Error('Only owners or managers can add priced variants.');
             await api.createVariant({ productId: product.id, ...body, currency,
-              priceMinor:parsed[i]!.price!,taxRateBps:parsed[i]!.tax ?? 0,taxMode:v.taxMode });
+              priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, taxRateBps: parsed[i]!.tax ?? 0, taxMode: v.taxMode });
           }
         }
       }
@@ -114,7 +119,14 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
         </div>
         {product ? <Switch checked={active} disabled={readOnly} onChange={(e) => setActive(e.target.checked)} label={active ? 'Active — sellable at the register' : 'Inactive — hidden from the register'} /> : null}
         <h3>Variants & pricing</h3>
-        {variants.map((v, i) => (
+        {variants.map((v, i) => {
+          const pVal = parsed[i]!.price;
+          const cVal = parsed[i]!.cost;
+          const taxBps = parsed[i]!.tax ?? me?.organization?.defaultTaxRateBps ?? 0;
+          const netPrice = pVal !== null ? (v.taxMode === 'inclusive' ? Math.round((pVal * 10000) / (10000 + taxBps)) : pVal) : null;
+          const profit = netPrice !== null && cVal !== null ? netPrice - cVal : null;
+          const marginBps = netPrice !== null && cVal !== null ? calculateMarginBps(netPrice, cVal) : 0;
+          return (
           <fieldset key={v.id ?? `new-${i}`} className="sf-panel" style={{ padding: 16, margin: 0 }}>
             <legend className="sf-label" style={{ padding: '0 6px' }}>Variant {i + 1}</legend>
             <div className="sf-form-grid">
@@ -122,13 +134,24 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
               <Field label="SKU" required><Input value={v.sku} disabled={readOnly} onChange={(e) => upd(i, { sku: e.target.value })} /></Field>
               <Field label="Barcode"><Input value={v.barcode} inputMode="numeric" disabled={readOnly} onChange={(e) => upd(i, { barcode: e.target.value })} /></Field>
               <Field label={`Price (${currency})`} required error={v.price && parsed[i]!.price === null ? `Use up to ${digits} decimals, e.g. ${formatMoney(123456, currency, locale)}` : undefined}><Input inputMode="decimal" value={v.price} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { price: e.target.value })} /></Field>
+              {canPrice ? <Field label={`Cost (${currency})`} error={v.cost && parsed[i]!.cost === null ? 'Invalid cost' : undefined}><Input inputMode="decimal" value={v.cost} disabled={readOnly} onChange={(e) => upd(i, { cost: e.target.value })} /></Field> : null}
               <Field label="Tax rate (%)" hint="Applied to this variant"><Input inputMode="decimal" value={v.taxPct} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { taxPct: e.target.value })} /></Field>
               <Field label="Price includes tax"><Select value={v.taxMode} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { taxMode: e.target.value as 'exclusive'|'inclusive' })}><option value="exclusive">No — add tax at checkout</option><option value="inclusive">Yes — extract tax from price</option></Select></Field>
               <div style={{ alignSelf: 'end' }}><Switch checked={v.trackStock} disabled={readOnly} onChange={(e) => upd(i, { trackStock: e.target.checked })} label="Track stock" /></div>
             </div>
+            {canPrice && profit !== null ? (
+              <div className="row" style={{ marginTop: 10, gap: 8 }}>
+                {profit < 0 ? (
+                  <StatusBadge tone="danger">Below cost ({formatMoney(profit, currency, locale)} · {(marginBps / 100).toFixed(1)}%)</StatusBadge>
+                ) : (
+                  <StatusBadge tone="success">Gross profit {formatMoney(profit, currency, locale)} ({(marginBps / 100).toFixed(1)}% ex-tax margin)</StatusBadge>
+                )}
+              </div>
+            ) : null}
             {!v.id && variants.length > 1 && !readOnly && canPrice ? <Button variant="ghost" size="sm" icon={<Trash2 size={16} aria-hidden />} onClick={() => setVariants((vs) => vs.filter((_, j) => j !== i))}>Remove variant</Button> : null}
           </fieldset>
-        ))}
+          );
+        })}
         {!readOnly && canPrice ? <Button variant="secondary" icon={<Plus size={18} aria-hidden />} onClick={() => setVariants((vs) => [...vs, { ...emptyVariant(), name: '' }])}>Add variant</Button> : null}
       </div>
     </Dialog>
@@ -146,7 +169,7 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const fileRef = useRef<HTMLInputElement>(null);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(describeError(e)); } finally { setBusy(false); } };
   return (
-    <Dialog wide open={open} onClose={onClose} title="Import products from CSV" description="Columns: name, sku, barcode, price. Nothing is created until you review and confirm." dismissible={!busy}
+    <Dialog wide open={open} onClose={onClose} title="Import products from CSV" description="Columns: name, sku, price, optional cost, barcode, tax rate, stock. Nothing is created until you review and confirm." dismissible={!busy}
       footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Close</Button>
         {!preview ? <Button loading={busy} disabled={!csv.trim()} onClick={() => void run(async () => setPreview(await api.previewImport(csv)))}>Preview</Button>
           : <Button loading={busy} disabled={preview.validCount === 0} onClick={() => void run(async () => { const r = await api.commitImport(preview.importId); toast.show(`${r.created} product${r.created === 1 ? '' : 's'} imported`); await qc.invalidateQueries({ queryKey: ['products'] }); await qc.invalidateQueries({ queryKey: ['catalog'] }); onClose(); setPreview(null); setCsv(''); })}>Import {preview.validCount} valid rows</Button>}</>}>
@@ -180,6 +203,7 @@ export function Products() {
   const [cat, setCat] = useState('');
   const [editing, setEditing] = useState<Product | null | 'new'>(null);
   const [importing, setImporting] = useState(false);
+  const [labelsOpen, setLabelsOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkCat, setBulkCat] = useState('');
   const [newCat, setNewCat] = useState<string | null>(null);
@@ -206,7 +230,12 @@ export function Products() {
 
   return (
     <div className="page">
-      <PageHead title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={can('catalog:price') ? <><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => setImporting(true)}>Import CSV</Button><Button icon={<Plus size={18} aria-hidden />} onClick={() => setEditing('new')}>New product</Button></> : undefined} />
+      <PageHead title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={
+        <div className="row">
+          <Button variant="secondary" icon={<Printer size={18} aria-hidden />} disabled={rows.length === 0} onClick={() => setLabelsOpen(true)}>Print labels</Button>
+          {can('catalog:price') ? <><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => setImporting(true)}>Import CSV</Button><Button icon={<Plus size={18} aria-hidden />} onClick={() => setEditing('new')}>New product</Button></> : null}
+        </div>
+      } />
       <Panel flush>
         <div className="toolbar">
           <SearchInput className="grow" icon={<Search size={18} aria-hidden />} aria-label="Search products" placeholder="Search name, SKU or barcode" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -240,6 +269,19 @@ export function Products() {
       <ImportDialog open={importing} onClose={() => setImporting(false)} />
       <Dialog open={newCat !== null} onClose={() => setNewCat(null)} title="New category" footer={<><Button variant="secondary" onClick={() => setNewCat(null)}>Cancel</Button><Button disabled={!newCat?.trim()} onClick={async () => { try { await api.createCategory(newCat!.trim()); await qc.invalidateQueries({ queryKey: ['categories'] }); setNewCat(null); } catch (e) { toast.show(describeError(e).message, 'danger'); } }}>Create</Button></>}>
         <Field label="Category name"><Input value={newCat ?? ''} onChange={(e) => setNewCat(e.target.value)} data-autofocus /></Field>
+      </Dialog>
+      <Dialog wide open={labelsOpen} onClose={() => setLabelsOpen(false)} title="Barcode & shelf labels"
+        footer={<><Button variant="secondary" onClick={() => setLabelsOpen(false)}>Close</Button><Button icon={<Printer size={16} aria-hidden />} onClick={() => window.print()}>Print labels</Button></>}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10 }}>
+          {(selected.size ? rows.filter((p) => selected.has(p.id)) : rows).flatMap((p) => p.variants.map((v) => (
+            <div key={v.id} className="sf-panel" style={{ padding: 10, border: '1px dashed var(--line)' }}>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>{p.name}{v.name !== 'Default' ? ` — ${v.name}` : ''}</div>
+              <div className="mono" style={{ fontSize: 16, fontWeight: 800, margin: '4px 0' }}>{fmt(v.priceMinor)}</div>
+              <div className="mono" style={{ fontSize: 11 }}>{v.barcode || v.sku}</div>
+              <div className="muted" style={{ fontSize: 11 }}>SKU: {v.sku}</div>
+            </div>
+          )))}
+        </div>
       </Dialog>
     </div>
   );

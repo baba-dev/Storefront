@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
 import { Banner, Button, Combobox, DataGrid, Dialog, Field, Input, Panel, Select, StatusBadge, Tabs, useToast, type Tone } from '@storefront/ui';
-import type { PurchaseOrderDetail, PurchaseOrderLine, PurchaseOrderStatus, PurchaseOrderSummary, Supplier } from '../../api';
+import type { LandedAllocationMethod, PurchaseOrderDetail, PurchaseOrderLine, PurchaseOrderStatus, PurchaseOrderSummary, Supplier } from '../../api';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
 import { PageHead } from '../../components/PageHead';
@@ -57,6 +57,9 @@ function NewPurchaseOrder({ onClose, onCreated }: { onClose: () => void; onCreat
   const [variantId, setVariantId] = useState<string | null>(null);
   const [qty, setQty] = useState('1');
   const [cost, setCost] = useState('');
+  const [shippingCost, setShippingCost] = useState('');
+  const [otherCost, setOtherCost] = useState('');
+  const [landedAllocation, setLandedAllocation] = useState<LandedAllocationMethod>('by_value');
   const [lines, setLines] = useState<{ variantId: string; quantity: number; unitCostMinor: number }[]>([]);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -64,23 +67,41 @@ function NewPurchaseOrder({ onClose, onCreated }: { onClose: () => void; onCreat
   const nameOf = (id: string) => variants.find((v) => v.id === id)?.name ?? 'Item';
   const n = Math.floor(Number(qty));
   const costMinor = parseMajor(cost || '0', currency, locale);
+  const shippingCostMinor = parseMajor(shippingCost || '0', currency, locale);
+  const otherCostMinor = parseMajor(otherCost || '0', currency, locale);
   const canAdd = !!variantId && n > 0 && costMinor !== null && !lines.some((l) => l.variantId === variantId);
-  const total = lines.reduce((a, l) => a + l.quantity * l.unitCostMinor, 0);
+  const itemsTotal = lines.reduce((a, l) => a + l.quantity * l.unitCostMinor, 0);
+  const total = itemsTotal + (shippingCostMinor ?? 0) + (otherCostMinor ?? 0);
 
   const submit = async () => {
     setBusy(true); setError(null);
-    try { const po = await api.createPurchaseOrder({ storeId, supplierId, items: lines }); await qc.invalidateQueries({ queryKey: ['purchase-orders'] }); onCreated(po); }
+    try {
+      const po = await api.createPurchaseOrder({
+        storeId, supplierId,
+        shippingCostMinor: shippingCostMinor ?? 0,
+        otherCostMinor: otherCostMinor ?? 0,
+        landedAllocation,
+        items: lines,
+      });
+      await qc.invalidateQueries({ queryKey: ['purchase-orders'] });
+      onCreated(po);
+    }
     catch (e) { setError(describeError(e)); } finally { setBusy(false); }
   };
   return (
     <Dialog wide open onClose={onClose} title="New purchase order" description="Order stock from a supplier. Stock increases only when you receive goods." dismissible={!busy}
-      footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button loading={busy} disabled={!storeId || !supplierId || lines.length === 0} onClick={submit}>Create order · {fmt(total)}</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button loading={busy} disabled={!storeId || !supplierId || lines.length === 0 || shippingCostMinor === null || otherCostMinor === null} onClick={submit}>Create order · {fmt(total)}</Button></>}>
       <div className="stack">
         {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
         {suppliers.data && suppliers.data.length === 0 ? <Banner tone="info" title="Add a supplier first.">Create a supplier on the Suppliers tab, then come back.</Banner> : null}
         <div className="sf-form-grid">
           <Field label="Deliver to store"><Select value={storeId} onChange={(e) => setStoreId(e.target.value)}>{(me?.stores ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
           <Field label="Supplier"><Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}><option value="">Choose a supplier</option>{(suppliers.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
+        </div>
+        <div className="sf-form-grid">
+          <Field label={`Shipping / freight (${currency})`} error={shippingCost && shippingCostMinor === null ? 'Invalid amount' : undefined}><Input inputMode="decimal" placeholder="0" value={shippingCost} onChange={(e) => setShippingCost(e.target.value)} /></Field>
+          <Field label={`Duties / other landed (${currency})`} error={otherCost && otherCostMinor === null ? 'Invalid amount' : undefined}><Input inputMode="decimal" placeholder="0" value={otherCost} onChange={(e) => setOtherCost(e.target.value)} /></Field>
+          <Field label="Allocate landed cost"><Select value={landedAllocation} onChange={(e) => setLandedAllocation(e.target.value as LandedAllocationMethod)}><option value="by_value">Proportional by value</option><option value="by_quantity">Proportional by quantity</option></Select></Field>
         </div>
         <div className="row" style={{ alignItems: 'flex-end' }}>
           <div style={{ flex: 1, minWidth: 220 }}><Field label="Item"><Combobox label="Item to order" placeholder="Find an item" value={variantId} onChange={setVariantId} options={variants.map((v) => ({ value: v.id, label: v.name, hint: v.sku }))} /></Field></div>
@@ -132,15 +153,23 @@ function PurchaseOrderDialog({ id, onClose }: { id: string; onClose: () => void 
         const open = ['ordered', 'partial'].includes(d.status);
         const selected = d.items.reduce((a, l) => a + Math.floor(Number(recv[l.id] ?? 0)), 0);
         const bad = d.items.some((l) => { const q = Math.floor(Number(recv[l.id] ?? 0)); return !Number.isFinite(q) || q < 0 || q > l.quantity - l.receivedQuantity; });
+        const extraCost = (d.shippingCostMinor ?? 0) + (d.otherCostMinor ?? 0);
+        const subtotal = d.items.reduce((a, l) => a + l.quantity * l.unitCostMinor, 0);
         return (
           <div className="stack">
-            <div className="row"><StatusBadge tone={tone[d.status]}>{label[d.status]}</StatusBadge><span className="muted">Total {fmt(d.items.reduce((a, l) => a + l.quantity * l.unitCostMinor, 0))}</span></div>
+            <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+              <StatusBadge tone={tone[d.status]}>{label[d.status]}</StatusBadge>
+              <span className="muted">Subtotal {fmt(subtotal)}</span>
+              {extraCost > 0 ? <span className="muted">Landed +{fmt(extraCost)} ({d.landedAllocation === 'by_quantity' ? 'by qty' : 'by value'})</span> : null}
+              <strong className="mono">Total {fmt(subtotal + extraCost)}</strong>
+            </div>
             {error ? <Banner tone="danger" title={unknown ? 'Not confirmed — retry is safe.' : error.title}>{unknown ? 'We could not confirm whether the goods were received. Retrying uses the same reference, so stock cannot be added twice.' : error.message}</Banner> : null}
             <DataGrid<PurchaseOrderLine> caption="Order lines" rows={d.items} rowKey={(l) => l.id} columns={[
               { key: 'n', header: 'Item', render: (l) => <span className="cell-strong">{l.name ?? 'Item'}</span> },
               { key: 'o', header: 'Ordered', align: 'right', render: (l) => l.quantity },
               { key: 'r', header: 'Received', align: 'right', render: (l) => l.receivedQuantity },
               { key: 'c', header: 'Unit cost', align: 'right', render: (l) => fmt(l.unitCostMinor) },
+              ...(extraCost > 0 ? [{ key: 'lc', header: 'Landed unit', align: 'right' as const, render: (l: PurchaseOrderLine) => fmt(l.landedUnitCostMinor ?? l.unitCostMinor) }] : []),
               ...(open && writable ? [{ key: 'x', header: 'Receive now', align: 'right' as const, render: (l: PurchaseOrderLine) => {
                 const remaining = l.quantity - l.receivedQuantity;
                 return remaining <= 0 ? <span className="muted">Done</span> : <Input aria-label={`Receive quantity for ${l.name ?? 'item'}`} inputMode="numeric" style={{ width: 90, textAlign: 'right' }} value={recv[l.id] ?? ''} placeholder={`0–${remaining}`} disabled={unknown} onChange={(e) => setRecv({ ...recv, [l.id]: e.target.value })} />;

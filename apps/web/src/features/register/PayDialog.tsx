@@ -1,19 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Banknote, CheckCircle2, CreditCard, QrCode, RefreshCw } from 'lucide-react';
+import { Banknote, CheckCircle2, CreditCard, Plus, QrCode, RefreshCw, ShieldCheck, Split, Trash2 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Banner, Button, Checkbox, Dialog, NumericKeypad, StatusBadge } from '@storefront/ui';
-import type { CheckoutBody, Receipt, TenderMethod } from '../../api';
+import { Banner, Button, Checkbox, Dialog, Field, IconButton, Input, NumericKeypad, Select, StatusBadge, useToast } from '@storefront/ui';
+import { roundCashMinor } from '@storefront/domain';
+import type { CheckoutBody, CheckoutTenderLine, Receipt, TenderMethod } from '../../api';
 import { effectiveLineDiscounts, estimateTotals, cartItemCount, type CartState } from '../../state/cart';
 import { retryPendingSale, submitCheckout, type SaleSummary } from '../../state/sales-queue';
 import { offlineDB, type Scope } from '../../lib/offline-db';
 import { isOnline, useConnectivity } from '../../state/connectivity';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
-import { minorDigits, roundCash } from '../../lib/money';
+import { minorDigits, parseMajor, roundCash } from '../../lib/money';
 import { tenderLabel } from '../../lib/receipt-text';
 import { newId } from '../../lib/format';
 import type { FriendlyError } from '../../lib/errors';
+import { usePrefs } from '../../state/prefs';
+import { kickCashDrawerHardware, printEscPosReceipt } from '../../lib/printer';
 import { ReceiptActions } from './Receipt';
+import { ManagerOverrideDialog } from './ManagerOverrideDialog';
 
 type Phase = 'entry' | 'submitting' | 'receipt' | 'unconfirmed' | 'provisional' | 'conflict';
 const METHODS: { id: TenderMethod; label: string; icon: typeof Banknote; note: string }[] = [
@@ -21,8 +25,7 @@ const METHODS: { id: TenderMethod; label: string; icon: typeof Banknote; note: s
   { id: 'external_card', label: 'Card', icon: CreditCard, note: 'Charged on a separate card terminal' },
   { id: 'manual_upi', label: 'UPI', icon: QrCode, note: 'Customer paid by UPI; confirmed by you' },
 ];
-// Offline provisional payments are a separately approved pilot capability.
-// Shipping recovery code must never enable taking real cash while disconnected.
+
 export const provisionalEnabledFor = (mode: 'live' | 'demo') => mode === 'demo' ||
   (mode === 'live' && import.meta.env.VITE_PROVISIONAL_QUEUE === 'true');
 
@@ -35,64 +38,200 @@ export function cashSuggestions(totalMinor: number, currency: string, locale: st
   return [...out].slice(0, 4);
 }
 
+type SplitDraft = { id: string; method: TenderMethod; amountText: string; reference: string };
+
 export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, onSessionClosed, onStockConflict }: {
   open: boolean; onClose: () => void; cart: CartState; scope: Required<Scope>; sessionId: string;
   onFinished: () => void; onSessionClosed: () => void; onStockConflict: (details: unknown) => void;
 }) {
-  const { api, mode, accountId, organizationId, offlineSession } = useSession();
-  const browserOnline=useConnectivity(s=>s.browserOnline);
-  const serviceOnline=useConnectivity(s=>s.browserOnline&&s.serviceReachable);
-  // Demo is local: it should not require an external Worker health check.
-  const online=mode==='demo'?browserOnline:serviceOnline;
+  const { api, me, mode, accountId, organizationId, offlineSession } = useSession();
+  const browserOnline = useConnectivity((s) => s.browserOnline);
+  const serviceOnline = useConnectivity((s) => s.browserOnline && s.serviceReachable);
+  const online = mode === 'demo' ? browserOnline : serviceOnline;
   const { fmt, currency, locale } = useMoney();
+  const toast = useToast();
   const qc = useQueryClient();
+  const { printerTransport, printerCols, autoPrintReceipt, autoKickDrawer } = usePrefs();
   const estimate = useMemo(() => estimateTotals(cart), [cart]);
+  const discounts = useMemo(() => effectiveLineDiscounts(cart), [cart]);
+  const hasDiscount = discounts.some((d) => d > 0);
+  const needsOverride = me?.role === 'cashier' && hasDiscount;
+  const cashRoundingStep = me?.organization?.cashRoundingMinor ?? 0;
+
+  const [splitMode, setSplitMode] = useState(false);
   const [method, setMethod] = useState<TenderMethod>('cash');
   const [tenderMinor, setTenderMinor] = useState(0);
   const [digits, setDigits] = useState('');
+  const [reference, setReference] = useState('');
+  const [splits, setSplits] = useState<SplitDraft[]>([]);
   const [confirmed, setConfirmed] = useState(false);
   const [provisionalAck, setProvisionalAck] = useState(false);
+  const [overrideToken, setOverrideToken] = useState<string | null>(null);
+  const [overrideOpen, setOverrideOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>('entry');
   const [key, setKey] = useState(newId);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const unit = 10 ** minorDigits(currency, locale);
+  const decimals = minorDigits(currency, locale);
 
-  useEffect(() => { if (open) { setPhase('entry'); setMethod('cash'); setTenderMinor(estimate.totalMinor); setDigits(''); setConfirmed(false); setProvisionalAck(false); setError(null); setReceipt(null); setKey(newId()); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (open) {
+      setPhase('entry');
+      setSplitMode(false);
+      setMethod('cash');
+      const rounded = cashRoundingStep > 1 ? roundCashMinor(estimate.totalMinor, cashRoundingStep) : estimate.totalMinor;
+      setTenderMinor(rounded);
+      setDigits('');
+      setReference('');
+      setSplits([
+        { id: 's1', method: 'manual_upi', amountText: '', reference: '' },
+        { id: 's2', method: 'cash', amountText: '', reference: '' },
+      ]);
+      setConfirmed(false);
+      setProvisionalAck(false);
+      setOverrideToken(null);
+      setOverrideOpen(false);
+      setError(null);
+      setReceipt(null);
+      setKey(newId());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
-  const total = estimate.totalMinor;
-  const tender = method === 'cash' ? tenderMinor : total;
-  const change = method === 'cash' ? Math.max(0, tenderMinor - total) : 0;
-  const canCharge = cart.lines.length > 0 && (!online ? (provisionalEnabledFor(mode) && method === 'cash' && provisionalAck && tenderMinor >= total) : (method === 'cash' ? tenderMinor >= total : confirmed));
+  const rawTotal = estimate.totalMinor;
+
+  const splitEval = useMemo(() => {
+    if (!splitMode) return null;
+    const parsed = splits.map((s) => ({
+      ...s,
+      minor: s.amountText.trim() === '' ? 0 : parseMajor(s.amountText, currency, locale),
+    }));
+    const validNums = parsed.every((s) => s.minor !== null && s.minor > 0);
+    const cashRows = parsed.filter((s) => s.method === 'cash');
+    const nonCashRows = parsed.filter((s) => s.method !== 'cash');
+    const nonCashSum = nonCashRows.reduce((a, s) => a + (s.minor ?? 0), 0);
+    const cashSum = cashRows.reduce((a, s) => a + (s.minor ?? 0), 0);
+    const hasCash = cashRows.length > 0;
+    const duplicateCash = cashRows.length > 1;
+    const remainingBeforeCash = Math.max(0, rawTotal - nonCashSum);
+    const roundedRemaining = hasCash && cashRoundingStep > 1 ? roundCashMinor(remainingBeforeCash, cashRoundingStep) : remainingBeforeCash;
+    const roundingMinor = hasCash && cashRoundingStep > 1 ? roundedRemaining - remainingBeforeCash : 0;
+    const finalTotal = rawTotal + roundingMinor;
+    const totalEntered = nonCashSum + cashSum;
+    const nonCashExceeds = nonCashSum > rawTotal;
+    const shortBy = Math.max(0, finalTotal - totalEntered);
+    const change = hasCash ? Math.max(0, cashSum - Math.max(0, finalTotal - nonCashSum)) : 0;
+    const exactNonCash = !hasCash && nonCashSum === rawTotal;
+    const valid =
+      parsed.length >= 1 &&
+      parsed.length <= 5 &&
+      validNums &&
+      !duplicateCash &&
+      !nonCashExceeds &&
+      (hasCash ? totalEntered >= finalTotal : exactNonCash) &&
+      (nonCashRows.length === 0 || confirmed);
+    return { parsed, hasCash, nonCashRows, duplicateCash, nonCashExceeds, roundingMinor, finalTotal, shortBy, change, valid };
+  }, [splitMode, splits, currency, locale, rawTotal, cashRoundingStep, confirmed]);
+
+  const singleRoundingMinor = !splitMode && method === 'cash' && cashRoundingStep > 1
+    ? roundCashMinor(rawTotal, cashRoundingStep) - rawTotal
+    : 0;
+  const payableTotal = splitMode ? (splitEval?.finalTotal ?? rawTotal) : (rawTotal + singleRoundingMinor);
+  const singleChange = method === 'cash' ? Math.max(0, tenderMinor - payableTotal) : 0;
+
+  const canCharge = cart.lines.length > 0 && (!needsOverride || Boolean(overrideToken)) && (
+    !online
+      ? (!splitMode && provisionalEnabledFor(mode) && method === 'cash' && provisionalAck && tenderMinor >= payableTotal)
+      : splitMode
+        ? Boolean(splitEval?.valid)
+        : (method === 'cash' ? tenderMinor >= payableTotal : confirmed)
+  );
   const busy = phase === 'submitting';
 
   const finish = () => { onFinished(); onClose(); };
 
+  const handleHardwareEffects = async (confirmedReceipt: Receipt) => {
+    if (printerTransport === 'browser') return;
+    const hasCashPayment = confirmedReceipt.order.payments.some((p) => p.method === 'cash' && p.amountMinor > 0);
+    try {
+      if (autoPrintReceipt) {
+        await printEscPosReceipt(confirmedReceipt, fmt, {
+          transport: printerTransport,
+          widthCols: printerCols,
+          openDrawer: autoKickDrawer && hasCashPayment,
+          demo: mode === 'demo',
+        });
+      } else if (autoKickDrawer && hasCashPayment) {
+        await kickCashDrawerHardware(printerTransport);
+      }
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Thermal printer action failed', 'danger');
+    }
+  };
+
   const charge = async () => {
-    if(!canCharge)return;
-    setPhase('submitting'); setError(null);
-    const discounts = effectiveLineDiscounts(cart);
+    if (!canCharge) return;
+    setPhase('submitting');
+    setError(null);
+    const tendersList: CheckoutTenderLine[] = splitMode && splitEval
+      ? splitEval.parsed.map((s) => ({
+          method: s.method,
+          amountMinor: s.minor!,
+          ...(s.method !== 'cash' ? { attestedByCashier: confirmed } : {}),
+          ...(s.reference.trim() ? { reference: s.reference.trim() } : {}),
+        }))
+      : [{
+          method,
+          amountMinor: method === 'cash' ? tenderMinor : rawTotal,
+          ...(method !== 'cash' ? { attestedByCashier: confirmed } : {}),
+          ...(method !== 'cash' && reference.trim() ? { reference: reference.trim() } : {}),
+        }];
+
+    const primary = tendersList[0]!;
     const body: CheckoutBody = {
-      registerSessionId: sessionId, idempotencyKey: key,
+      registerSessionId: sessionId,
+      idempotencyKey: key,
       lines: cart.lines.map((l, i) => ({ variantId: l.variantId, quantity: l.quantity, ...(discounts[i] ? { discountMinor: discounts[i] } : {}) })),
-      tender: { method, amountMinor: tender, ...(method !== 'cash' ? {attestedByCashier:confirmed} : {}) }, ...(cart.customer ? { customerId: cart.customer.id } : {}),
+      tender: primary,
+      ...(tendersList.length > 1 ? { tenders: tendersList } : {}),
+      ...(cart.customer ? { customerId: cart.customer.id } : {}),
+      ...(overrideToken ? { overrideToken } : {}),
     };
-    const summary: SaleSummary = { estimatedTotalMinor: total, currency, itemCount: cartItemCount(cart.lines), lines: cart.lines.map((l) => ({ name: l.name, quantity: l.quantity })), method, createdLabel: new Date().toISOString() };
-    const res = await submitCheckout({ api, scope, body, summary, online:mode==='demo'?browserOnline:isOnline(), provisionalEnabled: provisionalEnabledFor(mode) && provisionalAck });
+    const summary: SaleSummary = {
+      estimatedTotalMinor: payableTotal,
+      currency,
+      itemCount: cartItemCount(cart.lines),
+      lines: cart.lines.map((l) => ({ name: l.name, quantity: l.quantity })),
+      method: primary.method,
+      createdLabel: new Date().toISOString(),
+    };
+    const res = await submitCheckout({
+      api, scope, body, summary,
+      online: mode === 'demo' ? browserOnline : isOnline(),
+      provisionalEnabled: !splitMode && provisionalEnabledFor(mode) && provisionalAck,
+    });
     if (res.kind === 'confirmed') {
-      setReceipt(res.receipt); setPhase('receipt');
-      void qc.invalidateQueries({ queryKey: ['inventory'] }); void qc.invalidateQueries({ queryKey: ['orders'] }); void qc.invalidateQueries({ queryKey: ['report'] });
-    } else if (res.kind === 'unconfirmed') { setPendingKey(res.pendingKey); setError(res.error); setPhase('unconfirmed'); }
-    else if (res.kind === 'provisional') { setPendingKey(res.pendingKey); setPhase('provisional'); }
-    else {
+      setReceipt(res.receipt);
+      setPhase('receipt');
+      void qc.invalidateQueries({ queryKey: ['inventory'] });
+      void qc.invalidateQueries({ queryKey: ['orders'] });
+      void qc.invalidateQueries({ queryKey: ['report'] });
+      void handleHardwareEffects(res.receipt);
+    } else if (res.kind === 'unconfirmed') {
+      setPendingKey(res.pendingKey);
       setError(res.error);
-      if(res.pendingKey){
-        // Server rejected a persisted cash attempt: its payment liability must
-        // be manager-reviewed before another checkout, not silently recharged.
-        setPendingKey(res.pendingKey);setPhase('conflict');
-      }else{
-        // No request was sent (storage unavailable or prohibited offline tender).
+      setPhase('unconfirmed');
+    } else if (res.kind === 'provisional') {
+      setPendingKey(res.pendingKey);
+      setPhase('provisional');
+    } else {
+      setError(res.error);
+      if (res.pendingKey) {
+        setPendingKey(res.pendingKey);
+        setPhase('conflict');
+      } else {
         setPhase('entry');
       }
       if (res.error.code === 'SESSION_CLOSED') onSessionClosed();
@@ -105,96 +244,218 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     const rec = await offlineDB.pendingSales.get(pendingKey);
     if (!rec) { setPhase('entry'); return; }
     setPhase('submitting');
-    if(!(mode==='demo'?browserOnline:isOnline())||offlineSession){
-      setPhase('unconfirmed');return;
+    if (!(mode === 'demo' ? browserOnline : isOnline()) || offlineSession) {
+      setPhase('unconfirmed');
+      return;
     }
-    if(mode==='live'){
-      const current=await api.me().catch(()=>null);
-      if(!current||current.user.id!==accountId||current.organization?.id!==organizationId){
-        setPhase('unconfirmed');return;
+    if (mode === 'live') {
+      const current = await api.me().catch(() => null);
+      if (!current || current.user.id !== accountId || current.organization?.id !== organizationId) {
+        setPhase('unconfirmed');
+        return;
       }
-    }else if(mode!=='demo'||accountId!=='demo'){
-      setPhase('unconfirmed');return;
+    } else if (mode !== 'demo' || accountId !== 'demo') {
+      setPhase('unconfirmed');
+      return;
     }
     const res = await retryPendingSale(api, rec, scope, true);
-    if (res.outcome === 'confirmed') { setReceipt(res.receipt); setPhase('receipt'); void qc.invalidateQueries({ queryKey: ['inventory'] }); void qc.invalidateQueries({ queryKey: ['orders'] }); }
-    else if(res.outcome==='busy'){setPhase('unconfirmed');}
-    else { setError(res.error); setPhase(res.outcome === 'conflict' ? 'conflict' : 'unconfirmed'); }
+    if (res.outcome === 'confirmed') {
+      setReceipt(res.receipt);
+      setPhase('receipt');
+      void qc.invalidateQueries({ queryKey: ['inventory'] });
+      void qc.invalidateQueries({ queryKey: ['orders'] });
+    } else if (res.outcome === 'busy') {
+      setPhase('unconfirmed');
+    } else {
+      setError(res.error);
+      setPhase(res.outcome === 'conflict' ? 'conflict' : 'unconfirmed');
+    }
+  };
+
+  const fillRemaining = (draftId: string) => {
+    const others = splits.filter((s) => s.id !== draftId).reduce((a, s) => a + (parseMajor(s.amountText, currency, locale) ?? 0), 0);
+    const rem = Math.max(0, rawTotal - others);
+    const target = splits.find((s) => s.id === draftId);
+    const rounded = target?.method === 'cash' && cashRoundingStep > 1 ? roundCashMinor(rem, cashRoundingStep) : rem;
+    setSplits((cur) => cur.map((s) => (s.id === draftId ? { ...s, amountText: (rounded / 10 ** decimals).toFixed(decimals) } : s)));
   };
 
   const title = phase === 'receipt' ? 'Payment recorded' : phase === 'unconfirmed' ? 'Payment not confirmed' : phase === 'provisional' ? 'Saved on this device only' : phase === 'conflict' ? 'Manager review required' : 'Take payment';
-  const mismatch = receipt && receipt.order.totalMinor !== total;
+  const mismatch = receipt && receipt.order.totalMinor !== payableTotal;
 
   return (
-    <Dialog open={open} onClose={phase === 'receipt' ? finish : onClose} title={title} dismissible={!busy && phase !== 'unconfirmed'} wide={phase === 'receipt'}
-      footer={phase === 'entry' || phase === 'submitting' ? (
-        <><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button size="lg" loading={busy} disabled={!canCharge} onClick={charge} data-testid="charge">{busy ? 'Waiting for server…' : `Charge ${fmt(total)}`}</Button></>
-      ) : phase === 'receipt' ? <Button size="lg" onClick={finish} data-autofocus>New sale</Button>
-      : phase === 'provisional' ? <Button size="lg" onClick={finish} data-autofocus>Start next sale</Button>
-      : phase === 'conflict' ? <Button size="lg" onClick={finish}>Leave in manager review queue</Button>
-      : <><Button variant="secondary" onClick={() => { onFinished(); onClose(); }}>Keep as unsynced &amp; continue</Button>
-        <Button icon={<RefreshCw size={16} aria-hidden />} disabled={!online||offlineSession} onClick={retry}>Retry safely</Button></>}>
-      {(phase === 'entry' || phase === 'submitting') && (
-        <div className="stack">
-          {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
-          <div className="pay-amount"><span className="muted">Amount due <small>(estimate — the server confirms the final total)</small></span><strong data-testid="amount-due">{fmt(total)}</strong></div>
-          {!online ? <Banner tone="warn" title="Offline · transactions are not confirmed">
-            {provisionalEnabledFor(mode)
-              ? 'Cash may be accepted provisionally after you acknowledge the risk. Stock is not reserved, and the last known shift may have closed. Card and UPI cannot be accepted offline.'
-              : 'Offline checkout is disabled for this merchant. Reconnect before accepting payment. No final receipt or stock reservation is possible while disconnected.'}
-          </Banner> : null}
-          <div role="radiogroup" aria-label="Payment method" className="method-tabs">
-            {METHODS.map((m) => (
-              <button key={m.id} type="button" role="radio" aria-checked={method === m.id} className="method" onClick={() => setMethod(m.id)} disabled={busy||(!online&&m.id!=='cash')}><m.icon size={22} aria-hidden />{m.label}</button>
-            ))}
-          </div>
-          {method === 'cash' ? (
-            <div className="stack" style={{ gap: 12 }}>
-              <div className="row-between"><span>Cash received</span><strong className="mono" data-testid="tendered">{fmt(tenderMinor)}</strong></div>
-              <div className="quick-cash">
-                <Button size="sm" variant="secondary" onClick={() => { setTenderMinor(roundCash(total, 0)); setDigits(''); }}>Exact</Button>
-                {cashSuggestions(total, currency, locale).map((s) => <Button key={s} size="sm" variant="secondary" onClick={() => { setTenderMinor(s); setDigits(''); }}>{fmt(s)}</Button>)}
+    <>
+      <Dialog
+        open={open}
+        onClose={phase === 'receipt' ? finish : onClose}
+        title={title}
+        dismissible={!busy && phase !== 'unconfirmed'}
+        wide={phase === 'receipt' || splitMode}
+        footer={phase === 'entry' || phase === 'submitting' ? (
+          <>
+            <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button size="lg" loading={busy} disabled={!canCharge} onClick={charge} data-testid="charge">
+              {busy ? 'Waiting for server…' : `Charge ${fmt(payableTotal)}`}
+            </Button>
+          </>
+        ) : phase === 'receipt' ? <Button size="lg" onClick={finish} data-autofocus>New sale</Button>
+          : phase === 'provisional' ? <Button size="lg" onClick={finish} data-autofocus>Start next sale</Button>
+            : phase === 'conflict' ? <Button size="lg" onClick={finish}>Leave in manager review queue</Button>
+              : <>
+                <Button variant="secondary" onClick={() => { onFinished(); onClose(); }}>Keep as unsynced &amp; continue</Button>
+                <Button icon={<RefreshCw size={16} aria-hidden />} disabled={!online || offlineSession} onClick={retry}>Retry safely</Button>
+              </>}
+      >
+        {(phase === 'entry' || phase === 'submitting') && (
+          <div className="stack">
+            {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
+            <div className="pay-amount">
+              <span className="muted">
+                Amount due <small>(estimate — server confirms total{singleRoundingMinor || splitEval?.roundingMinor ? ` · cash rounded ${fmt(singleRoundingMinor || splitEval?.roundingMinor || 0)}` : ''})</small>
+              </span>
+              <strong data-testid="amount-due">{fmt(payableTotal)}</strong>
+            </div>
+            {needsOverride ? (
+              <Banner
+                tone={overrideToken ? 'success' : 'warn'}
+                title={overrideToken ? 'Discount approved by manager' : 'Manager approval required for discounts'}
+                actions={!overrideToken ? <Button size="sm" icon={<ShieldCheck size={16} aria-hidden />} onClick={() => setOverrideOpen(true)}>Approve with Manager PIN</Button> : undefined}
+              >
+                {overrideToken ? 'Single-use manager approval attached to this checkout.' : 'Cashiers require a manager PIN or credentials before charging a discounted cart.'}
+              </Banner>
+            ) : null}
+            {!online ? (
+              <Banner tone="warn" title="Offline · transactions are not confirmed">
+                {provisionalEnabledFor(mode)
+                  ? 'Cash may be accepted provisionally after you acknowledge the risk. Stock is not reserved, and the last known shift may have closed. Split, card and UPI payments cannot be accepted offline.'
+                  : 'Offline checkout is disabled for this merchant. Reconnect before accepting payment. No final receipt or stock reservation is possible while disconnected.'}
+              </Banner>
+            ) : (
+              <div className="row-between">
+                <span className="muted">{splitMode ? 'Split across multiple tender methods' : 'Single payment method'}</span>
+                <Button
+                  size="sm"
+                  variant={splitMode ? 'primary' : 'secondary'}
+                  icon={<Split size={15} aria-hidden />}
+                  disabled={busy}
+                  onClick={() => { setSplitMode(!splitMode); setConfirmed(false); }}
+                >
+                  {splitMode ? 'Use single payment' : 'Split payment'}
+                </Button>
               </div>
-              <NumericKeypad value={digits} onChange={(d) => { setDigits(d); setTenderMinor(d ? Number(d) * unit : 0); }} />
-              <div className="row-between"><span className="muted">Change due</span><strong className="mono" data-testid="change">{fmt(change)}</strong></div>
-              {tenderMinor < total ? <span className="sf-error-text">Cash received is less than the amount due.</span> : null}
-              {!online&&provisionalEnabledFor(mode)?<Checkbox checked={provisionalAck} onChange={e=>setProvisionalAck(e.target.checked)}
-               label="I have received this cash and understand this is NOT a completed sale, stock reservation or final receipt. It may need refund/review after reconnection."/>:null}
-            </div>
-          ) : (
-            <div className="stack" style={{ gap: 12 }}>
-              <Banner tone="warn" title="Manual confirmation.">Storefront does not verify {method === 'external_card' ? 'card' : 'UPI'} payments. Only continue once the payment has been confirmed on {method === 'external_card' ? 'your card terminal' : 'your UPI app'}.</Banner>
-              <Checkbox checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} label={`I confirm ${fmt(total)} was received by ${tenderLabel[method].toLowerCase()}`} data-autofocus />
-            </div>
-          )}
-        </div>
-      )}
-      {phase === 'receipt' && receipt ? (
-        <div className="stack">
-          <div className="change-due" role="status"><CheckCircle2 size={26} aria-hidden /><div>Confirmed by the server · {receipt.order.number}</div>
-            {receipt.order.payments[0]?.changeMinor ? <><div style={{ marginTop: 6 }}>Change due</div><strong data-testid="change-due">{fmt(receipt.order.payments[0].changeMinor)}</strong></> : <strong>{fmt(receipt.order.totalMinor)}</strong>}
+            )}
+
+            {splitMode && online ? (
+              <div className="stack" style={{ gap: 10 }}>
+                {splits.map((s, idx) => (
+                  <div key={s.id} className="sf-panel row" style={{ padding: 12, gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                    <Field label={`Method ${idx + 1}`}>
+                      <Select value={s.method} onChange={(e) => setSplits((cur) => cur.map((x) => (x.id === s.id ? { ...x, method: e.target.value as TenderMethod } : x)))} style={{ width: 150 }}>
+                        {METHODS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                      </Select>
+                    </Field>
+                    <Field label={`Amount (${currency})`}>
+                      <Input inputMode="decimal" value={s.amountText} onChange={(e) => setSplits((cur) => cur.map((x) => (x.id === s.id ? { ...x, amountText: e.target.value } : x)))} style={{ width: 130 }} />
+                    </Field>
+                    {s.method !== 'cash' ? (
+                      <Field label="Ref / UTR (optional)">
+                        <Input value={s.reference} maxLength={80} placeholder="Auth code / UTR" onChange={(e) => setSplits((cur) => cur.map((x) => (x.id === s.id ? { ...x, reference: e.target.value } : x)))} style={{ width: 160 }} />
+                      </Field>
+                    ) : null}
+                    <Button size="sm" variant="ghost" onClick={() => fillRemaining(s.id)}>Remaining</Button>
+                    {splits.length > 2 ? <IconButton label="Remove tender" onClick={() => setSplits((cur) => cur.filter((x) => x.id !== s.id))}><Trash2 size={16} /></IconButton> : null}
+                  </div>
+                ))}
+                {splits.length < 5 ? (
+                  <div>
+                    <Button size="sm" variant="secondary" icon={<Plus size={15} aria-hidden />} onClick={() => setSplits((cur) => [...cur, { id: newId(), method: 'external_card', amountText: '', reference: '' }])}>
+                      Add payment line
+                    </Button>
+                  </div>
+                ) : null}
+                {splitEval?.duplicateCash ? <span className="sf-error-text">Combine cash into a single cash line.</span> : null}
+                {splitEval?.nonCashExceeds ? <span className="sf-error-text">Card/UPI amounts cannot exceed the order total.</span> : null}
+                <div className="row-between"><span className="muted">Remaining due</span><strong className="mono">{fmt(splitEval?.shortBy ?? rawTotal)}</strong></div>
+                {splitEval?.hasCash ? <div className="row-between"><span className="muted">Cash change due</span><strong className="mono">{fmt(splitEval.change)}</strong></div> : null}
+                {splitEval && splitEval.nonCashRows.length > 0 ? (
+                  <Checkbox checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} label="I confirm the card/UPI amounts above were confirmed on the external terminal or UPI app." />
+                ) : null}
+              </div>
+            ) : (
+              <>
+                <div role="radiogroup" aria-label="Payment method" className="method-tabs">
+                  {METHODS.map((m) => (
+                    <button key={m.id} type="button" role="radio" aria-checked={method === m.id} className="method" onClick={() => setMethod(m.id)} disabled={busy || (!online && m.id !== 'cash')}>
+                      <m.icon size={22} aria-hidden />{m.label}
+                    </button>
+                  ))}
+                </div>
+                {method === 'cash' ? (
+                  <div className="stack" style={{ gap: 12 }}>
+                    <div className="row-between"><span>Cash received</span><strong className="mono" data-testid="tendered">{fmt(tenderMinor)}</strong></div>
+                    <div className="quick-cash">
+                      <Button size="sm" variant="secondary" onClick={() => { setTenderMinor(roundCash(payableTotal, 0)); setDigits(''); }}>Exact</Button>
+                      {cashSuggestions(payableTotal, currency, locale).map((s) => <Button key={s} size="sm" variant="secondary" onClick={() => { setTenderMinor(s); setDigits(''); }}>{fmt(s)}</Button>)}
+                    </div>
+                    <NumericKeypad value={digits} onChange={(d) => { setDigits(d); setTenderMinor(d ? Number(d) * unit : 0); }} />
+                    <div className="row-between"><span className="muted">Change due</span><strong className="mono" data-testid="change">{fmt(singleChange)}</strong></div>
+                    {tenderMinor < payableTotal ? <span className="sf-error-text">Cash received is less than the amount due.</span> : null}
+                    {!online && provisionalEnabledFor(mode) ? (
+                      <Checkbox checked={provisionalAck} onChange={(e) => setProvisionalAck(e.target.checked)}
+                        label="I have received this cash and understand this is NOT a completed sale, stock reservation or final receipt. It may need refund/review after reconnection." />
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="stack" style={{ gap: 12 }}>
+                    <Banner tone="warn" title="Manual confirmation.">Storefront does not verify {method === 'external_card' ? 'card' : 'UPI'} payments. Only continue once the payment has been confirmed on {method === 'external_card' ? 'your card terminal' : 'your UPI app'}.</Banner>
+                    <Field label="Reference / UTR / Auth code (optional)">
+                      <Input value={reference} maxLength={80} placeholder="e.g. UTR or terminal approval #" onChange={(e) => setReference(e.target.value)} />
+                    </Field>
+                    <Checkbox checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} label={`I confirm ${fmt(rawTotal)} was received by ${tenderLabel[method].toLowerCase()}`} data-autofocus />
+                  </div>
+                )}
+              </>
+            )}
           </div>
-          {mismatch ? <Banner tone="warn" title="Totals updated by the server.">The estimate was {fmt(total)} but the final total is {fmt(receipt.order.totalMinor)} (prices or tax changed). The receipt below is correct.</Banner> : null}
-          <ReceiptActions receipt={receipt} />
-        </div>
-      ) : null}
-      {phase === 'unconfirmed' ? (
-        <div className="stack">
-          <Banner tone="danger" title="We could not confirm this payment.">{error?.message} The sale was <strong>not</strong> marked as paid. It is saved on this device. Retrying uses the same reference ({key.slice(0, 8)}), so the customer cannot be charged twice in Storefront.</Banner>
-          <StatusBadge tone="warn">Outcome unknown</StatusBadge>
-        </div>
-      ) : null}
-      {phase === 'conflict' ? <Banner tone="danger" title="Server rejected this saved sale">
-        {error?.message} The original request and payment reference are retained for manager review. Do not charge again or issue a final receipt until the cash and stock discrepancy is settled.
-      </Banner> : null}
-      {phase === 'provisional' ? (
-        <div className="stack">
-          <Banner tone="warn" title="Provisional cash sale — not recorded by the server.">You are offline. This cash sale is saved on this device and will be sent when the connection returns. Stock is not reserved and it may be rejected if items sold out or the shift closed. Give the customer a handwritten note, not a final receipt.</Banner>
-          <div className="pay-amount"><span className="muted">Cash to take</span><strong>{fmt(total)}</strong><span className="muted">Change due {fmt(change)}</span></div>
-          <StatusBadge tone="warn">Reference {key.slice(0, 8)} · Pending</StatusBadge>
-        </div>
-      ) : null}
-    </Dialog>
+        )}
+        {phase === 'receipt' && receipt ? (
+          <div className="stack">
+            <div className="change-due" role="status">
+              <CheckCircle2 size={26} aria-hidden />
+              <div>Confirmed by the server · {receipt.order.number}</div>
+              {receipt.order.payments.find((p) => (p.changeMinor ?? 0) > 0)?.changeMinor ? (
+                <><div style={{ marginTop: 6 }}>Change due</div><strong data-testid="change-due">{fmt(receipt.order.payments.find((p) => (p.changeMinor ?? 0) > 0)!.changeMinor!)}</strong></>
+              ) : <strong>{fmt(receipt.order.totalMinor)}</strong>}
+            </div>
+            {mismatch ? <Banner tone="warn" title="Totals updated by the server.">The estimate was {fmt(payableTotal)} but the final total is {fmt(receipt.order.totalMinor)} (prices or tax changed). The receipt below is correct.</Banner> : null}
+            <ReceiptActions receipt={receipt} />
+          </div>
+        ) : null}
+        {phase === 'unconfirmed' ? (
+          <div className="stack">
+            <Banner tone="danger" title="We could not confirm this payment.">{error?.message} The sale was <strong>not</strong> marked as paid. It is saved on this device. Retrying uses the same reference ({key.slice(0, 8)}), so the customer cannot be charged twice in Storefront.</Banner>
+            <StatusBadge tone="warn">Outcome unknown</StatusBadge>
+          </div>
+        ) : null}
+        {phase === 'conflict' ? <Banner tone="danger" title="Server rejected this saved sale">
+          {error?.message} The original request and payment reference are retained for manager review. Do not charge again or issue a final receipt until the cash and stock discrepancy is settled.
+        </Banner> : null}
+        {phase === 'provisional' ? (
+          <div className="stack">
+            <Banner tone="warn" title="Provisional cash sale — not recorded by the server.">You are offline. This cash sale is saved on this device and will be sent when the connection returns. Stock is not reserved and it may be rejected if items sold out or the shift closed. Give the customer a handwritten note, not a final receipt.</Banner>
+            <div className="pay-amount"><span className="muted">Cash to take</span><strong>{fmt(payableTotal)}</strong><span className="muted">Change due {fmt(singleChange)}</span></div>
+            <StatusBadge tone="warn">Reference {key.slice(0, 8)} · Pending</StatusBadge>
+          </div>
+        ) : null}
+      </Dialog>
+      <ManagerOverrideDialog
+        open={overrideOpen}
+        action="discount"
+        registerSessionId={sessionId}
+        description="Approve discounts on this cart for the current checkout."
+        onCancel={() => setOverrideOpen(false)}
+        onApproved={(tok) => { setOverrideToken(tok); setOverrideOpen(false); }}
+      />
+    </>
   );
 }

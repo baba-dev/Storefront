@@ -199,4 +199,178 @@ assert.equal(whoStaff.data.data.role,'manager');
 await req('DELETE','/team/'+staff.id,undefined,owner);
 await req('GET','/auth/me',undefined,staff,401);
 
-console.log('Storefront API smoke passed: session auth, CSRF, tenant boundaries, catalog, stock, concurrent checkout, order, return and cash reconciliation.');
+// Phase 1-4 POS features: org settings, store code, split tender, sequential fiscal-year receipt,
+// staff PIN switching, single-use manager discount override, drawer open, and rich reports.
+await req('PATCH','/organization',{
+  defaultTaxRateBps:1800,taxInclusive:false,cashRoundingMinor:50,
+  receiptHeader:'FIXTURE HEADER',receiptFooter:'THANK YOU',taxId:'29ABCDE1234F1Z5',fiscalYearStartMonth:4
+},owner);
+const orgAfter=await req('GET','/organization',undefined,owner);
+assert.equal(orgAfter.data.data.cashRoundingMinor,50);
+assert.equal(orgAfter.data.data.receiptHeader,'FIXTURE HEADER');
+assert.equal(orgAfter.data.data.taxId,'29ABCDE1234F1Z5');
+await req('PATCH','/stores/'+owner.storeId,{address:'42 Market St',code:'M01'},owner);
+
+const pinCashierEmail='pin-cashier-'+trace+'@storefront.test';
+const pinInvite=await req('POST','/team/invitations',{email:pinCashierEmail,role:'cashier'},owner,201);
+const pinCashier=authResult(await req('POST','/auth/invitations/accept',{
+  email:pinCashierEmail,token:pinInvite.data.data.devInvitationToken,password:'pin-cashier-password-12345'
+},undefined,201));
+await req('POST','/team/me/pin',{pin:'2468'},owner);
+await req('POST','/team/me/pin',{pin:'1357'},pinCashier);
+const ops=await req('GET','/team/operators',undefined,pinCashier);
+assert.ok(ops.data.data.some(o=>o.id===owner.id&&o.hasPin));
+
+const ov=await req('POST','/auth/manager-override',{
+  action:'discount',registerSessionId:linkedShift.data.data.id,managerUserId:owner.id,pin:'2468'
+},pinCashier,201);
+const overrideToken=ov.data.data.overrideToken;
+assert.ok(overrideToken);
+
+const splitKey=crypto.randomUUID();
+const splitSale=await req('POST','/checkout',{
+  registerSessionId:linkedShift.data.data.id,
+  idempotencyKey:splitKey,
+  overrideToken,
+  lines:[{variantId:applied.data.data.created[0].variantId,quantity:1,discountMinor:5000}],
+  tenders:[
+    {method:'manual_upi',amountMinor:15000,attestedByCashier:true,reference:'UTR-SPLIT-1'},
+    {method:'cash',amountMinor:20000}
+  ]
+},pinCashier,201,splitKey);
+assert.match(splitSale.data.data.orderNumber,/^FY\d{4}-M01-000003$/);
+assert.equal(splitSale.data.data.totalMinor,30000);
+assert.equal(splitSale.data.data.changeMinor,5000);
+const splitReceipt=await req('GET','/orders/'+splitSale.data.data.id+'/receipt',undefined,pinCashier);
+assert.equal(splitReceipt.data.data.organization.receiptHeader,'FIXTURE HEADER');
+assert.equal(splitReceipt.data.data.store.address,'42 Market St');
+assert.equal(splitReceipt.data.data.order.payments.length,2);
+
+// Reusing the single-use override token must fail with 409 OVERRIDE_ALREADY_USED.
+const reuseKey=crypto.randomUUID();
+await req('POST','/checkout',{
+  registerSessionId:linkedShift.data.data.id,idempotencyKey:reuseKey,overrideToken,
+  lines:[{variantId:applied.data.data.created[0].variantId,quantity:1,discountMinor:100}],
+  tender:{method:'cash',amountMinor:35000}
+},pinCashier,409,reuseKey);
+
+// Switch operator back to owner via PIN on the cashier's browser session.
+const switched=await req('POST','/auth/pin-switch',{userId:owner.id,pin:'2468'},pinCashier);
+assert.equal(switched.data.data.role,'owner');
+const switchedSess={cookie:pinCashier.cookie,csrf:switched.data.data.csrfToken};
+
+await req('POST','/register-sessions/'+linkedShift.data.data.id+'/drawer-open',{reason:'Make change'},switchedSess,201);
+const shiftsList=await req('GET','/register-sessions?storeId='+owner.storeId,undefined,switchedSess);
+assert.ok(shiftsList.data.data.length>=2);
+const richReport=await req('GET','/reports/summary?storeId='+owner.storeId,undefined,switchedSess);
+assert.ok(Array.isArray(richReport.data.data.byTender)&&richReport.data.data.byTender.length>=2);
+assert.ok(Array.isArray(richReport.data.data.byDay)&&richReport.data.data.byDay.length>=1);
+const cashierRep=await req('GET','/reports/cashiers?storeId='+owner.storeId,undefined,switchedSess);
+assert.ok(cashierRep.data.data.length>=1);
+const auditRows=await req('GET','/audit-log',undefined,switchedSess);
+assert.ok(auditRows.data.data.some(a=>a.action==='register.drawer_opened'));
+const boot=await req('GET','/pos/bootstrap?storeId='+owner.storeId,undefined,switchedSess);
+assert.ok(boot.data.data.products.length>=1);
+
+// COGS & Moving Weighted Average Cost end-to-end verification
+const costImport=await req('POST','/catalog/imports',{
+  dryRun:false,storeId:owner.storeId,
+  rows:[{name:'CSV Costed '+trace,sku:'CSVCO-'+trace,priceMinor:12000,costMinor:4500,initialStock:4}]
+},owner,201);
+const csvCostVarId=costImport.data.data.created[0].variantId;
+const invCsv=await req('GET','/inventory?storeId='+owner.storeId,undefined,owner);
+const csvBal=invCsv.data.data.find(r=>r.variantId===csvCostVarId);
+assert.equal(csvBal.avgCostMinor,4500);
+assert.equal(csvBal.totalCostMinor,18000);
+
+const cogsProd=await req('POST','/products',{
+  name:'COGS Coffee '+trace,sku:'COGS-'+trace,priceMinor:25000,costMinor:10000,taxRateBps:1800,taxMode:'exclusive',currency:'INR'
+},owner,201);
+const cogsVarId=cogsProd.data.data.variantId;
+const poLanded=await req('POST','/purchase-orders',{
+  storeId:owner.storeId,supplierId:supplier.data.data.id,
+  shippingCostMinor:10000,otherCostMinor:0,landedAllocation:'by_quantity',
+  items:[{variantId:cogsVarId,quantity:10,unitCostMinor:10000}]
+},owner,201);
+const poLandedId=poLanded.data.data.id,poLandedLineId=poLanded.data.data.items[0].id;
+const poLandedGet=await req('GET','/purchase-orders/'+poLandedId,undefined,owner);
+assert.equal(poLandedGet.data.data.items[0].landedUnitCostMinor,11000);
+
+const recKeyA=crypto.randomUUID();
+await req('POST','/purchase-orders/'+poLandedId+'/receive',{idempotencyKey:recKeyA,items:[{itemId:poLandedLineId,quantity:4}]},owner,201,recKeyA);
+const invPart=await req('GET','/inventory?storeId='+owner.storeId,undefined,owner);
+assert.equal(invPart.data.data.find(r=>r.variantId===cogsVarId).totalCostMinor,44000);
+const recKeyB=crypto.randomUUID();
+await req('POST','/purchase-orders/'+poLandedId+'/receive',{idempotencyKey:recKeyB,items:[{itemId:poLandedLineId,quantity:6}]},owner,201,recKeyB);
+
+const poBatch2=await req('POST','/purchase-orders',{
+  storeId:owner.storeId,supplierId:supplier.data.data.id,
+  items:[{variantId:cogsVarId,quantity:10,unitCostMinor:13000}]
+},owner,201);
+const recKeyC=crypto.randomUUID();
+await req('POST','/purchase-orders/'+poBatch2.data.data.id+'/receive',{idempotencyKey:recKeyC,items:[{itemId:poBatch2.data.data.items[0].id,quantity:10}]},owner,201,recKeyC);
+const invWac=await req('GET','/inventory?storeId='+owner.storeId,undefined,owner);
+const wacRow=invWac.data.data.find(r=>r.variantId===cogsVarId);
+assert.equal(wacRow.quantity,20);
+assert.equal(wacRow.avgCostMinor,12000);
+assert.equal(wacRow.totalCostMinor,240000);
+
+const cogsSaleKey=crypto.randomUUID();
+const cogsSale=await req('POST','/checkout',{
+  registerSessionId:linkedShift.data.data.id,idempotencyKey:cogsSaleKey,
+  lines:[{variantId:cogsVarId,quantity:5}],
+  tender:{method:'cash',amountMinor:147500}
+},owner,201,cogsSaleKey);
+const cogsSaleOrder=await req('GET','/orders/'+cogsSale.data.data.id,undefined,owner);
+const cogsOrderLineId=cogsSaleOrder.data.data.items[0].id;
+assert.equal(cogsSaleOrder.data.data.items[0].cogsTotalMinor,60000);
+
+const cogsRetKey=crypto.randomUUID();
+await req('POST','/orders/'+cogsSale.data.data.id+'/returns',{
+  idempotencyKey:cogsRetKey,registerSessionId:linkedShift.data.data.id,
+  reason:'Customer return restocked',method:'cash',
+  items:[{orderItemId:cogsOrderLineId,quantity:2,restock:true}]
+},owner,201,cogsRetKey);
+
+const dmgKey=crypto.randomUUID();
+await req('POST','/inventory/adjustments',{
+  storeId:owner.storeId,variantId:cogsVarId,delta:-2,reason:'damaged'
+},owner,201,dmgKey);
+
+const sumBeforeReval=await req('GET','/reports/summary?storeId='+owner.storeId,undefined,owner);
+assert.equal(sumBeforeReval.data.data.shrinkageMinor,24000);
+assert.equal(sumBeforeReval.data.data.grossCogsMinor,72500);
+assert.equal(sumBeforeReval.data.data.restockedCogsMinor,24000);
+assert.equal(sumBeforeReval.data.data.netCogsMinor,48500);
+assert.equal(sumBeforeReval.data.data.netRevenueExclTaxMinor,sumBeforeReval.data.data.netSalesMinor-sumBeforeReval.data.data.netTaxMinor);
+assert.equal(sumBeforeReval.data.data.grossProfitMinor,sumBeforeReval.data.data.netRevenueExclTaxMinor-sumBeforeReval.data.data.netCogsMinor);
+
+const prodRep=await req('GET','/reports/products?storeId='+owner.storeId,undefined,owner);
+const cogsProdRow=prodRep.data.data.find(r=>r.variantId===cogsVarId);
+assert.equal(cogsProdRow.cogsMinor,36000);
+
+await req('POST','/inventory/revalue',{
+  storeId:owner.storeId,variantId:cogsVarId,newUnitCostMinor:14000,reason:'Customs audit revaluation'
+},owner,201);
+const valRep=await req('GET','/reports/valuation?storeId='+owner.storeId,undefined,owner);
+const valRow=valRep.data.data.rows.find(r=>r.variantId===cogsVarId);
+assert.equal(valRow.onHand,15);
+assert.equal(valRow.avgCostMinor,14000);
+assert.equal(valRow.totalCostMinor,210000);
+assert.equal(valRow.retailValueMinor,375000);
+assert.equal(valRow.potentialProfitMinor,165000);
+assert.equal(valRow.marginBps,4400);
+
+const cashierCogsEmail='cogs-cashier-'+trace+'@storefront.test';
+const cashierCogsInvite=await req('POST','/team/invitations',{email:cashierCogsEmail,role:'cashier'},owner,201);
+const cogsCashier=authResult(await req('POST','/auth/invitations/accept',{
+  email:cashierCogsEmail,token:cashierCogsInvite.data.data.devInvitationToken,password:'cogs-cashier-password-12345'
+},undefined,201));
+await req('GET','/reports/valuation?storeId='+owner.storeId,undefined,cogsCashier,403);
+await req('POST','/inventory/revalue',{storeId:owner.storeId,variantId:cogsVarId,newUnitCostMinor:100,reason:'Blocked'},cogsCashier,403);
+const cashierInv=await req('GET','/inventory?storeId='+owner.storeId,undefined,cogsCashier);
+assert.equal(cashierInv.data.data.find(r=>r.variantId===cogsVarId).avgCostMinor,undefined);
+const cashierMov=await req('GET','/inventory/movements?storeId='+owner.storeId,undefined,cogsCashier);
+assert.equal(cashierMov.data.data[0].unitCostMinor,undefined);
+
+console.log('Storefront API smoke passed: session auth, CSRF, tenant boundaries, catalog, stock, concurrent checkout, order, return, cash reconciliation and COGS valuation.');
