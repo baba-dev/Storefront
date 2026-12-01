@@ -80,7 +80,7 @@ test('absolute stock set is not addition, additive requires explicit choice and 
  expect(after.data.find(x=>x.variantId===p.data.variantId)).toMatchObject({quantity:4,totalCostMinor:400});
 });
 
-test('untracked variants with positive opening stock cannot create stock or products',async({request})=>{
+test('tracking and stock mutations fail closed, including racing receipt and direct toggle',async({request})=>{
  const m=await registerMerchant(request,'Untracked Import Validation');
  const sku=unique('UNTRACKED-');
  const invalid:Item={name:'Untracked imported variant',variants:[{
@@ -96,10 +96,10 @@ test('untracked variants with positive opening stock cannot create stock or prod
  expect(commit.data.valid).toBe(false);
  const variants=await get<{data:Array<{sku:string}>}>(request,'/variants');
  expect(variants.data.find(v=>v.sku===sku)).toBeUndefined();
-});
 
-test('tracking toggle cannot discard stocked inventory; later receipts to untracked variants fail',async({request})=>{
- const m=await registerMerchant(request,'Tracking Integrity');
+ // Reuse this same isolated tenant for further tracking tests to avoid
+ // exhausting production-like signup rate limits in the Worker suite.
+ {
  const sku=unique('TRACK-');
  const product=await post<{data:{variantId:string}}>(request,'/products',{
   name:'Tracked Product',sku,currency:'INR',priceMinor:1100,costMinor:125,taxRateBps:0
@@ -134,10 +134,10 @@ test('tracking toggle cannot discard stocked inventory; later receipts to untrac
  const after=await get<{data:Array<{variantId:string;quantity:number;totalCostMinor:number}>}>(
   request,'/inventory?storeId='+m.storeId);
  expect(after.data.find(x=>x.variantId===variantId)).toMatchObject({quantity:0,totalCostMinor:0});
-});
-
-test('racing tracking disable and stock receipt cannot both succeed',async({request})=>{
- const m=await registerMerchant(request,'Tracking Race');
+ }
+ // SQLite must serialize the two writes: either disable tracking wins,
+ // or the physical stock receipt wins, never both.
+ {
  for(let n=0;n<4;n++){
   const sku=unique('RACE-');
   const product=await post<{data:{variantId:string}}>(request,'/products',{
@@ -172,6 +172,7 @@ test('racing tracking disable and stock receipt cannot both succeed',async({requ
    expect(balance).toMatchObject({quantity:2,totalCostMinor:280});
    expect((await toggle.json()).error.code).toBe('STOCK_TRACKING_IN_USE');
   }
+ }
  }
 });
 
