@@ -288,11 +288,12 @@ test('job receipt survives interrupted upload and blocks a changed or foreign pa
 
  const foreignClient=await createRequest.newContext({baseURL:'http://localhost:8787'});
  try{
-  await registerMerchant(foreignClient,'Foreign Catalog Import Tenant');
+  const outsider=await registerMerchant(foreignClient,'Foreign Catalog Import Tenant');
   const foreign=await foreignClient.get('/api/v1/catalog/import-jobs/'+job.data.id);
   expect(foreign.status()).toBe(404);
   const forgedDelivery=await foreignClient.post(newDeliveryURL,{
-   data:{deliveryReference:'INV-FOREIGN-999',confirmPhysicalReceipt:true}
+   data:{deliveryReference:'INV-FOREIGN-999',confirmPhysicalReceipt:true},
+   headers:{'x-csrf-token':outsider.csrfToken}
   });
   expect(forgedDelivery.status()).toBe(404);
  }finally{await foreignClient.dispose();}
