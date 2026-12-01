@@ -307,11 +307,21 @@ export const liveApi: Api = {
     if (!saved) throw new StorefrontApiError('IMPORT_EXPIRED',
       'Reupload the same file and settings to safely resume your prior import.', 409);
     const batchHashes=await Promise.all(saved.chunks.map(c=>hashImportedProducts(c.products)));
-    const job=await one<{id:string;appliedBatches:number;totalBatches:number;completedBatches:number[]}>(
+    type ImportJob = {id:string;appliedBatches:number;totalBatches:number;completedBatches:number[];deliveryReference?:string};
+    const canonicalJob=await one<ImportJob>(
       '/api/v1/catalog/import-jobs',{
        method:'POST',json:{storeId:saved.storeId,existingSkuMode:saved.existingSkuMode,
          stockMode:saved.stockMode,batchHashes}
       });
+    // The ordinary path always resumes the same receipt; ONLY an explicit
+    // reviewed supplier document may start another physical stock delivery.
+    if(opts?.newDeliveryReference && (saved.stockMode!=='add'||saved.existingSkuMode!=='update'))
+      throw new StorefrontApiError('DELIVERY_MODE_REQUIRED','New deliveries require Update matching SKUs and Add stock.',422);
+    const job=opts?.newDeliveryReference
+      ?await one<ImportJob>('/api/v1/catalog/import-jobs/'+encodeURIComponent(canonicalJob.id)+'/new-delivery',{
+        method:'POST',json:{deliveryReference:opts.newDeliveryReference,confirmPhysicalReceipt:true}
+       })
+      :canonicalJob;
     const alreadyApplied=new Set(job.completedBatches);
     const recovered=alreadyApplied.size;
     const categoriesSet=new Set<string>();
@@ -360,7 +370,7 @@ export const liveApi: Api = {
       opts?.onProgress?.(i + 1, total);
     }
     importCache.delete(importId);
-    return { created, updated, skipped, categoriesCreated:[...categoriesSet],jobId:job.id,recoveredBatches:recovered };
+    return { created, updated, skipped, categoriesCreated:[...categoriesSet],jobId:job.id,recoveredBatches:recovered,deliveryReference:job.deliveryReference };
   },
   listInventory: async (storeId) => (await allPages<ServerBalance>('/api/v1/inventory', { storeId })).map(normalizeInventory),
   updateStockThreshold: async (body) => { await one('/api/v1/inventory/threshold', { method: 'PATCH', json: body }); },
