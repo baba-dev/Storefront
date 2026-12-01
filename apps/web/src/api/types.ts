@@ -33,10 +33,11 @@ export type TeamOperator = { id: Id; email: string; name: string; role: Storefro
 export type Category = { id: Id; name: string };
 export type Variant = {
   id: Id; productId: Id; name: string; sku: string; barcode?: string | null;
-  priceMinor: Money; costMinor?: Money; currency: string; taxRateBps?: number; taxMode?: 'exclusive' | 'inclusive'; trackStock: boolean; allowBackorder?: boolean;
+  priceMinor: Money; costMinor?: Money; currency: string; unit?: string; taxCode?: string | null;
+  taxRateBps?: number; taxMode?: 'exclusive' | 'inclusive'; trackStock: boolean; allowBackorder?: boolean;
 };
 export type Product = {
-  id: Id; name: string; categoryId?: Id | null; description?: string; imageUrl?: string | null; active: boolean;
+  id: Id; name: string; categoryId?: Id | null; brand?: string | null; description?: string | null; imageUrl?: string | null; active: boolean;
   variants: Variant[];
 };
 export type InventoryItem = {
@@ -142,9 +143,63 @@ export type WooStatus = {
   fieldOwnership?: { price?: 'storefront' | 'woocommerce'; stock?: 'storefront' | 'woocommerce'; catalog?: 'storefront' | 'woocommerce' };
 };
 export type WooEvent = { id: Id; type: string; status: 'ok' | 'retrying' | 'failed'; at: string; message?: string | null; attempts?: number };
+export type ExistingSkuMode = 'ignore' | 'update';
+export type ImportStockMode = 'preserve' | 'add' | 'set';
+export type ImportJobSummary = {id:string;storeId:string|null;existingSkuMode:string;stockMode:ImportStockMode;totalBatches:number;appliedBatches:number;createdAt:number;updatedAt:number;completedAt:number|null};
+
+export type ImportFormat = 'woocommerce' | 'storefront' | 'custom';
+
+export type ImportFieldKey =
+  | 'name' | 'group' | 'variant' | 'sku' | 'barcode' | 'category' | 'brand'
+  | 'price' | 'cost' | 'unit' | 'taxCode' | 'taxRate' | 'taxMode'
+  | 'trackStock' | 'initialStock' | 'lowStockThreshold' | 'description' | 'status';
+
+export type ImportRequest = {
+  csvText?: string;
+  matrix?: string[][];
+  storeId?: Id;
+  existingSkuMode?: ExistingSkuMode;
+  stockMode?: ImportStockMode;
+  mapping?: Record<ImportFieldKey, number>;
+  forceStandard?: boolean;
+  fileName?: string;
+};
+
 export type ImportPreview = {
-  importId: Id; rows: { row: number; name: string; sku?: string; status: 'valid' | 'warning' | 'error'; messages: string[] }[];
-  validCount: number; errorCount: number;
+  importId: Id;
+  format?: ImportFormat;
+  headers?: string[];
+  mapping?: Record<ImportFieldKey, number>;
+  rows: {
+    row: number;
+    name: string;
+    variantName?: string;
+    sku?: string;
+    category?: string;
+    priceMinor?: Money;
+    costMinor?: Money;
+    initialStock?: number;
+    status: 'valid' | 'warning' | 'skipped' | 'error';
+    messages: string[];
+  }[];
+  validCount: number;
+  skippedCount?: number;
+  warningCount?: number;
+  errorCount: number;
+  needsStore?: boolean;
+  existingSkuMode?: ExistingSkuMode;
+  stockMode?: ImportStockMode;
+  stockChanges?: Array<{sku:string;before:number;after:number;delta:number;mode:string}>;
+  resumedBatches?: number;
+};
+
+export type ImportCommitResult = {
+  created: number;
+  updated?: number;
+  skipped?: number;
+  categoriesCreated?: string[];
+  recoveredBatches?: number;
+  jobId?: string;
 };
 
 export type Transfer = { id: Id; fromStoreId: Id; toStoreId: Id; status: 'in_transit' | 'received'; lines: { variantId: Id; quantity: number }[]; createdAt: string; receivedAt?: string | null };
@@ -196,13 +251,17 @@ export interface Api {
   posBootstrap(storeId?: Id): Promise<RegisterBootstrap>;
   listAllProducts(params?: { search?: string; categoryId?: string }): Promise<Product[]>;
   getProduct(id: Id): Promise<Product>;
-  createProduct(body: { name: string; categoryId?: Id | null; description?: string; variants: Omit<Variant, 'id' | 'productId'>[] }): Promise<Product>;
-  updateProduct(id: Id, body: Partial<Pick<Product, 'name' | 'categoryId' | 'description' | 'active'>>): Promise<Product>;
+  createProduct(body: {
+    name: string; categoryId?: Id | null; brand?: string | null; description?: string | null;
+    variants: (Omit<Variant, 'id' | 'productId'> & { initialStock?: number; lowStockThreshold?: number })[];
+  }): Promise<Product>;
+  updateProduct(id: Id, body: Partial<Pick<Product, 'name' | 'categoryId' | 'brand' | 'description' | 'active'>>): Promise<Product>;
   createVariant(body: { productId: Id } & Omit<Variant, 'id' | 'productId'>): Promise<Variant>;
-  updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'costMinor' | 'taxRateBps' | 'taxMode' | 'trackStock'>>): Promise<Variant>;
+  updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'costMinor' | 'unit' | 'taxCode' | 'taxRateBps' | 'taxMode' | 'trackStock'>>): Promise<Variant>;
   findVariantByCode(code: string): Promise<Variant | null>;
-  previewImport(csv: string): Promise<ImportPreview>;
-  commitImport(importId: Id): Promise<{ created: number }>;
+  previewImport(input: string | ImportRequest): Promise<ImportPreview>;
+  listImportJobs(): Promise<ImportJobSummary[]>;
+  commitImport(importId: Id, opts?: { onProgress?: (done: number, total: number) => void }): Promise<ImportCommitResult>;
   listInventory(storeId: Id): Promise<InventoryItem[]>;
   updateStockThreshold(body: { storeId: Id; variantId: Id; lowStockThreshold: number }): Promise<void>;
   listMovements(storeId: Id, variantId?: Id): Promise<InventoryMovement[]>;

@@ -373,4 +373,77 @@ assert.equal(cashierInv.data.data.find(r=>r.variantId===cogsVarId).avgCostMinor,
 const cashierMov=await req('GET','/inventory/movements?storeId='+owner.storeId,undefined,cogsCashier);
 assert.equal(cashierMov.data.data[0].unitCostMinor,undefined);
 
-console.log('Storefront API smoke passed: session auth, CSRF, tenant boundaries, catalog, stock, concurrent checkout, order, return, cash reconciliation and COGS valuation.');
+// Multi-variant Excel/WooCommerce import, auto-category, ignore vs update SKU modes & stock increment idempotency
+const multiBatch={
+  dryRun:false,storeId:owner.storeId,existingSkuMode:'strict',
+  products:[{
+    name:'House Espresso '+trace,
+    category:'Coffee Beans '+trace,
+    brand:'Storefront Roasters',
+    description:'Rich dark roast',
+    variants:[
+      {variantName:'250g',sku:'ESP-250-'+trace,unit:'bag',taxCode:'0901',priceMinor:25000,costMinor:12000,taxRateBps:500,taxMode:'exclusive',initialStock:10,lowStockThreshold:7},
+      {variantName:'1kg',sku:'ESP-1KG-'+trace,unit:'bag',taxCode:'0901',priceMinor:85000,costMinor:42000,taxRateBps:500,taxMode:'exclusive',initialStock:4,lowStockThreshold:2}
+    ]
+  }]
+};
+const multiApplied=await req('POST','/catalog/imports',multiBatch,owner,201);
+assert.equal(multiApplied.data.data.created.length,2);
+assert.equal(new Set(multiApplied.data.data.created.map(x=>x.productId)).size,1);
+assert.equal(multiApplied.data.data.categoriesCreated[0],'Coffee Beans '+trace);
+const multiProdId=multiApplied.data.data.created[0].productId;
+const multiProdGet=await req('GET','/products/'+multiProdId,undefined,owner);
+assert.equal(multiProdGet.data.data.brand,'Storefront Roasters');
+assert.equal(multiProdGet.data.data.description,'Rich dark roast');
+assert.equal(multiProdGet.data.data.variants.length,2);
+assert.equal(multiProdGet.data.data.variants[0].unit,'bag');
+assert.equal(multiProdGet.data.data.variants[0].taxCode,'0901');
+const multiVarId=multiProdGet.data.data.variants[0].id;
+const multiInv1=await req('GET','/inventory?storeId='+owner.storeId,undefined,owner);
+const multiBal1=multiInv1.data.data.find(r=>r.variantId===multiVarId);
+assert.equal(multiBal1.quantity,10);
+assert.equal(multiBal1.lowStockThreshold,7);
+assert.equal(multiBal1.avgCostMinor,12000);
+
+// existingSkuMode: 'ignore' skips matched SKU and creates only net-new items
+const ignorePayload={
+  dryRun:false,storeId:owner.storeId,existingSkuMode:'ignore',
+  products:[
+    {name:'Ignored Espresso',variants:[{sku:'ESP-250-'+trace,priceMinor:99900,initialStock:50}]},
+    {name:'Cold Brew '+trace,category:'Coffee Beans '+trace,variants:[{sku:'CB-1-'+trace,priceMinor:18000,initialStock:6}]}
+  ]
+};
+const ignoreDry=await req('POST','/catalog/imports',{...ignorePayload,dryRun:true},owner,200);
+assert.equal(ignoreDry.data.data.valid,true);
+assert.equal(ignoreDry.data.data.skipped.length,1);
+const ignoreApplied=await req('POST','/catalog/imports',ignorePayload,owner,201);
+assert.equal(ignoreApplied.data.data.created.length,1);
+assert.equal(ignoreApplied.data.data.skipped.length,1);
+
+// existingSkuMode: 'update' updates price/details, increments stock cleanly via Moving WAC, and enforces idempotencyKey
+const updKey=crypto.randomUUID();
+const updatePayload={
+  dryRun:false,storeId:owner.storeId,existingSkuMode:'update',stockMode:'add',idempotencyKey:updKey,
+  products:[{
+    name:'House Espresso Updated '+trace,brand:'Roasters Reserve',
+    variants:[{
+      variantName:'250g Pack',sku:'ESP-250-'+trace,unit:'pack',taxCode:'090121',
+      priceMinor:28000,costMinor:15000,taxRateBps:500,taxMode:'exclusive',initialStock:10,lowStockThreshold:12
+    }]
+  }]
+};
+const updApplied=await req('POST','/catalog/imports',updatePayload,owner,201,updKey);
+assert.equal(updApplied.data.data.updated.length,1);
+const updReplay=await req('POST','/catalog/imports',updatePayload,owner,200,updKey);
+assert.equal(updReplay.data.data.updated.length,1);
+const multiProdAfter=await req('GET','/products/'+multiProdId,undefined,owner);
+assert.equal(multiProdAfter.data.data.brand,'Roasters Reserve');
+assert.equal(multiProdAfter.data.data.variants.find(v=>v.id===multiVarId).priceMinor,28000);
+assert.equal(multiProdAfter.data.data.variants.find(v=>v.id===multiVarId).unit,'pack');
+const multiInv2=await req('GET','/inventory?storeId='+owner.storeId,undefined,owner);
+const multiBal2=multiInv2.data.data.find(r=>r.variantId===multiVarId);
+assert.equal(multiBal2.quantity,20);
+assert.equal(multiBal2.lowStockThreshold,12);
+assert.equal(multiBal2.avgCostMinor,13500);
+
+console.log('Storefront API smoke passed: session auth, CSRF, tenant boundaries, catalog, stock, concurrent checkout, order, return, cash reconciliation, COGS valuation and Excel/WooCommerce catalog import.');

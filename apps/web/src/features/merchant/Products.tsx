@@ -2,19 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImagePlus, Plus, Printer, Search, Trash2, Upload } from 'lucide-react';
 import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, SearchInput, Select, StatusBadge, Switch, Textarea, useToast } from '@storefront/ui';
-import type { Category, ImportPreview, Product, Variant } from '../../api';
+import type { Category, Product } from '../../api';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
 import { ProductArtwork } from '../../components/ProductArtwork';
 import { PageHead } from '../../components/PageHead';
 import { QueryBoundary } from '../../components/QueryBoundary';
+import { CatalogImportBody, useCatalogImport } from './CatalogImport';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
 import { calculateMarginBps } from '@storefront/domain';
 import { formatMoney, minorDigits, parseMajor } from '../../lib/money';
 
-type VariantDraft = { id?: string; name: string; sku: string; barcode: string; price: string; cost: string; taxPct: string; taxMode: 'exclusive' | 'inclusive'; trackStock: boolean };
-const emptyVariant = (): VariantDraft => ({ name: 'Default', sku: '', barcode: '', price: '', cost: '', taxPct: '', taxMode: 'exclusive', trackStock: true });
+type VariantDraft = { id?: string; name: string; sku: string; barcode: string; unit: string; taxCode: string; price: string; cost: string; taxPct: string; taxMode: 'exclusive' | 'inclusive'; trackStock: boolean };
+const emptyVariant = (): VariantDraft => ({ name: 'Default', sku: '', barcode: '', unit: 'pcs', taxCode: '', price: '', cost: '', taxPct: '', taxMode: 'exclusive', trackStock: true });
 
 function ProductSheet({ product, categories, open, onClose }: { product: Product | null; categories: Category[]; open: boolean; onClose: () => void }) {
   const { api, me, can } = useSession();
@@ -24,9 +25,10 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
   const digits = minorDigits(currency, locale);
   const [name, setName] = useState(product?.name ?? '');
   const [categoryId, setCategoryId] = useState(product?.categoryId ?? '');
+  const [brand, setBrand] = useState(product?.brand ?? '');
   const [description, setDescription] = useState(product?.description ?? '');
   const [active, setActive] = useState(product?.active ?? true);
-  const [variants, setVariants] = useState<VariantDraft[]>(product?.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode ?? '', price: (v.priceMinor / 10 ** digits).toFixed(digits), cost: v.costMinor ? (v.costMinor / 10 ** digits).toFixed(digits) : '', taxPct: v.taxRateBps !== undefined ? String(v.taxRateBps / 100) : '', taxMode: v.taxMode ?? 'exclusive', trackStock: v.trackStock })) ?? [emptyVariant()]);
+  const [variants, setVariants] = useState<VariantDraft[]>(product?.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode ?? '', unit: v.unit ?? 'pcs', taxCode: v.taxCode ?? '', price: (v.priceMinor / 10 ** digits).toFixed(digits), cost: v.costMinor ? (v.costMinor / 10 ** digits).toFixed(digits) : '', taxPct: v.taxRateBps !== undefined ? String(v.taxRateBps / 100) : '', taxMode: v.taxMode ?? 'exclusive', trackStock: v.trackStock })) ?? [emptyVariant()]);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
   const readOnly = !can('catalog:write');
@@ -67,13 +69,13 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
     try {
       if (!product) {
         if(!canPrice) throw new Error('Only owners or managers can create priced products.');
-        const created = await api.createProduct({ name: name.trim(), categoryId: categoryId || null, description: description.trim() || undefined,
-          variants: variants.map((v, i) => ({ name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, currency, taxRateBps: parsed[i]!.tax ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode: v.taxMode, trackStock: v.trackStock })) });
+        const created = await api.createProduct({ name: name.trim(), categoryId: categoryId || null, brand: brand.trim() || null, description: description.trim() || null,
+          variants: variants.map((v, i) => ({ name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, unit: v.unit.trim() || 'pcs', taxCode: v.taxCode.trim() || null, priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, currency, taxRateBps: parsed[i]!.tax ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode: v.taxMode, trackStock: v.trackStock })) });
         createdId = created.id;
       } else {
-        await api.updateProduct(product.id, { name: name.trim(), categoryId: categoryId || null, description: description.trim(), active });
+        await api.updateProduct(product.id, { name: name.trim(), categoryId: categoryId || null, brand: brand.trim() || null, description: description.trim() || null, active });
         for (const [i, v] of variants.entries()) {
-          const body = { name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, trackStock: v.trackStock,
+          const body = { name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, unit: v.unit.trim() || 'pcs', taxCode: v.taxCode.trim() || null, trackStock: v.trackStock,
             ...(canPrice ? { priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, taxRateBps: parsed[i]!.tax, taxMode: v.taxMode } : {}) };
           if (v.id) await api.updateVariant(v.id, body);
           else {
@@ -100,7 +102,10 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
         {readOnly ? <Banner tone="info">Your role can view the catalog but not change it.</Banner> : null}
         {error ? <Banner tone="danger" title={error.title}>{error.message}{Object.values(error.fieldErrors).length ? ` ${Object.values(error.fieldErrors).join(' ')}` : ''}</Banner> : null}
         <Field label="Name" required><Input value={name} disabled={readOnly} onChange={(e) => setName(e.target.value)} data-autofocus /></Field>
-        <Field label="Category"><Select value={categoryId} disabled={readOnly} onChange={(e) => setCategoryId(e.target.value)}><option value="">Uncategorised</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+        <div className="sf-form-grid">
+          <Field label="Category"><Select value={categoryId} disabled={readOnly} onChange={(e) => setCategoryId(e.target.value)}><option value="">Uncategorised</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+          <Field label="Brand"><Input value={brand} disabled={readOnly} placeholder="Optional brand" onChange={(e) => setBrand(e.target.value)} /></Field>
+        </div>
         <Field label="Description"><Textarea value={description} disabled={readOnly} onChange={(e) => setDescription(e.target.value)} style={{ minHeight: 72 }} /></Field>
         <div className="stack" style={{ gap: 8 }}>
           <span className="sf-label">Photo</span>
@@ -133,6 +138,8 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
               <Field label="Variant name" required><Input value={v.name} disabled={readOnly} onChange={(e) => upd(i, { name: e.target.value })} /></Field>
               <Field label="SKU" required><Input value={v.sku} disabled={readOnly} onChange={(e) => upd(i, { sku: e.target.value })} /></Field>
               <Field label="Barcode"><Input value={v.barcode} inputMode="numeric" disabled={readOnly} onChange={(e) => upd(i, { barcode: e.target.value })} /></Field>
+              <Field label="Unit"><Input value={v.unit} disabled={readOnly} placeholder="pcs, kg, ltr…" onChange={(e) => upd(i, { unit: e.target.value })} /></Field>
+              <Field label="Tax code (HSN/SAC)"><Input value={v.taxCode} disabled={readOnly} placeholder="Optional" onChange={(e) => upd(i, { taxCode: e.target.value })} /></Field>
               <Field label={`Price (${currency})`} required error={v.price && parsed[i]!.price === null ? `Use up to ${digits} decimals, e.g. ${formatMoney(123456, currency, locale)}` : undefined}><Input inputMode="decimal" value={v.price} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { price: e.target.value })} /></Field>
               {canPrice ? <Field label={`Cost (${currency})`} error={v.cost && parsed[i]!.cost === null ? 'Invalid cost' : undefined}><Input inputMode="decimal" value={v.cost} disabled={readOnly} onChange={(e) => upd(i, { cost: e.target.value })} /></Field> : null}
               <Field label="Tax rate (%)" hint="Applied to this variant"><Input inputMode="decimal" value={v.taxPct} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { taxPct: e.target.value })} /></Field>
@@ -158,36 +165,58 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
   );
 }
 
-function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { api } = useSession();
+function ImportDialog({ categories, open, onClose }: { categories: Category[]; open: boolean; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [csv, setCsv] = useState('');
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [error, setError] = useState<FriendlyError | null>(null);
-  const [busy, setBusy] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(describeError(e)); } finally { setBusy(false); } };
+  const imp = useCatalogImport({ categories: categories.map((c) => c.name) });
+
+  const handleCommit = async () => {
+    const r = await imp.runCommit();
+    if (!r) return;
+    const parts = [
+      r.created > 0 ? `${r.created} created` : null,
+      (r.updated ?? 0) > 0 ? `${r.updated} updated` : null,
+      (r.skipped ?? 0) > 0 ? `${r.skipped} skipped` : null,
+    ].filter(Boolean);
+    toast.show(parts.length ? `Catalog imported (${parts.join(', ')})` : 'Import finished');
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ['products'] }),
+      qc.invalidateQueries({ queryKey: ['categories'] }),
+      qc.invalidateQueries({ queryKey: ['inventory'] }),
+      qc.invalidateQueries({ queryKey: ['catalog'] }),
+    ]);
+    imp.clearSource();
+    onClose();
+  };
+
   return (
-    <Dialog wide open={open} onClose={onClose} title="Import products from CSV" description="Columns: name, sku, price, optional cost, barcode, tax rate, stock. Nothing is created until you review and confirm." dismissible={!busy}
-      footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Close</Button>
-        {!preview ? <Button loading={busy} disabled={!csv.trim()} onClick={() => void run(async () => setPreview(await api.previewImport(csv)))}>Preview</Button>
-          : <Button loading={busy} disabled={preview.validCount === 0} onClick={() => void run(async () => { const r = await api.commitImport(preview.importId); toast.show(`${r.created} product${r.created === 1 ? '' : 's'} imported`); await qc.invalidateQueries({ queryKey: ['products'] }); await qc.invalidateQueries({ queryKey: ['catalog'] }); onClose(); setPreview(null); setCsv(''); })}>Import {preview.validCount} valid rows</Button>}</>}>
-      <div className="stack">
-        {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
-        <input ref={fileRef} type="file" accept=".csv,text/csv" className="sf-sr-only" aria-label="Choose CSV file" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { if (f.size > 2_000_000) { setError(describeError(new Error('big'))); return; } setCsv(await f.text()); setPreview(null); } }} />
-        <div className="row"><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => fileRef.current?.click()}>Choose CSV file</Button><span className="muted">or paste below</span></div>
-        <Field label="CSV data"><Textarea value={csv} onChange={(e) => { setCsv(e.target.value); setPreview(null); }} style={{ minHeight: 120, fontFamily: 'ui-monospace, monospace' }} /></Field>
-        {preview ? (
-          <div className="stack" style={{ gap: 8 }}>
-            <Banner tone={preview.errorCount ? 'warn' : 'success'} title={`${preview.validCount} valid · ${preview.errorCount} with problems`}>Rows with problems will be skipped.</Banner>
-            <DataGrid caption="Import preview" rows={preview.rows} rowKey={(r) => String(r.row)} columns={[
-              { key: 'r', header: 'Row', render: (r) => r.row }, { key: 'n', header: 'Name', render: (r) => r.name || '—' }, { key: 's', header: 'SKU', render: (r) => r.sku || '—' },
-              { key: 'st', header: 'Result', render: (r) => r.status === 'error' ? <span className="sf-error-text">{r.messages.join(', ')}</span> : <StatusBadge tone={r.status === 'warning' ? 'warn' : 'success'}>{r.status === 'warning' ? r.messages.join(', ') : 'Ready'}</StatusBadge> },
-            ]} />
-          </div>
-        ) : null}
-      </div>
+    <Dialog
+      wide
+      open={open}
+      onClose={onClose}
+      title="Import products from Excel or CSV"
+      description="Download our Excel template, upload a WooCommerce Product CSV export, or paste rows below. Nothing is modified until you review and confirm."
+      dismissible={!imp.busy}
+      footer={(
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={imp.busy}>Close</Button>
+          {!imp.preview ? (
+            <Button loading={imp.busy} disabled={!imp.hasSource} onClick={() => void imp.runPreview()}>
+              Preview
+            </Button>
+          ) : (
+            <Button
+              loading={imp.busy}
+              disabled={!imp.readyToCommit}
+              onClick={() => void handleCommit()}
+            >
+              Import {imp.preview.validCount} valid rows
+            </Button>
+          )}
+        </>
+      )}
+    >
+      <CatalogImportBody state={imp} />
     </Dialog>
   );
 }
@@ -233,7 +262,7 @@ export function Products() {
       <PageHead title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={
         <div className="row">
           <Button variant="secondary" icon={<Printer size={18} aria-hidden />} disabled={rows.length === 0} onClick={() => setLabelsOpen(true)}>Print labels</Button>
-          {can('catalog:price') ? <><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => setImporting(true)}>Import CSV</Button><Button icon={<Plus size={18} aria-hidden />} onClick={() => setEditing('new')}>New product</Button></> : null}
+          {can('catalog:price') ? <><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => setImporting(true)}>Import Excel / CSV</Button><Button icon={<Plus size={18} aria-hidden />} onClick={() => setEditing('new')}>New product</Button></> : null}
         </div>
       } />
       <Panel flush>
@@ -254,7 +283,7 @@ export function Products() {
         ) : null}
         <QueryBoundary query={products} rows={6} label="Loading products">{() => (
           <DataGrid<Product> caption="Products" rows={rows} rowKey={(p) => p.id} onRowActivate={(p) => setEditing(p)}
-            emptyTitle={q || cat ? 'No matching products' : 'No products yet'} emptyBody={canWrite ? 'Create a product or import a CSV to get started.' : 'Ask a manager to add products.'}
+            emptyTitle={q || cat ? 'No matching products' : 'No products yet'} emptyBody={canWrite ? 'Create a product or import an Excel/CSV file to get started.' : 'Ask a manager to add products.'}
             footer={<span>{rows.length} product{rows.length === 1 ? '' : 's'}</span>}
             columns={[
               ...(canWrite ? [{ key: 'sel', header: 'Select', render: (p: Product) => <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><Checkbox aria-label={`Select ${p.name}`} label={<span className="sf-sr-only">Select {p.name}</span>} checked={selected.has(p.id)} onChange={() => toggle(p.id)} /></span> }] : []),
@@ -266,7 +295,7 @@ export function Products() {
         )}</QueryBoundary>
       </Panel>
       {editing ? <ProductSheet key={editing === 'new' ? 'new' : editing.id} product={editing === 'new' ? null : editing} categories={categories.data ?? []} open onClose={() => setEditing(null)} /> : null}
-      <ImportDialog open={importing} onClose={() => setImporting(false)} />
+      <ImportDialog categories={categories.data ?? []} open={importing} onClose={() => setImporting(false)} />
       <Dialog open={newCat !== null} onClose={() => setNewCat(null)} title="New category" footer={<><Button variant="secondary" onClick={() => setNewCat(null)}>Cancel</Button><Button disabled={!newCat?.trim()} onClick={async () => { try { await api.createCategory(newCat!.trim()); await qc.invalidateQueries({ queryKey: ['categories'] }); setNewCat(null); } catch (e) { toast.show(describeError(e).message, 'danger'); } }}>Create</Button></>}>
         <Field label="Category name"><Input value={newCat ?? ''} onChange={(e) => setNewCat(e.target.value)} data-autofocus /></Field>
       </Dialog>

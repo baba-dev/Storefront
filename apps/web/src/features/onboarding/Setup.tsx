@@ -2,12 +2,11 @@ import { useMemo, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
-import { Banner, Button, Field, Input, Panel, Select, Textarea } from '@storefront/ui';
+import { Banner, Button, Field, Input, Panel, Select } from '@storefront/ui';
 import { useSession } from '../../state/session';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { formatMoney, minorDigits, parseMajor } from '../../lib/money';
-import { newId } from '../../lib/format';
-import type { ImportPreview } from '../../api';
+import { CatalogImportBody, useCatalogImport } from '../merchant/CatalogImport';
 import { Brand } from '../auth/Auth';
 
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'AUD', 'CAD', 'JPY'];
@@ -31,14 +30,13 @@ export function Setup() {
   
   const [storeF, setStoreF] = useState({ name: '' });
   const [regName, setRegName] = useState('Front counter');
-  const [csv, setCsv] = useState('');
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [opening, setOpening] = useState('0');
   const [createdStoreId, setCreatedStoreId] = useState<string | null>(null);
   const [createdRegisterId, setCreatedRegisterId] = useState<string | null>(null);
 
   const storeId = createdStoreId ?? stores.data?.[0]?.id ?? null;
   const registerId = createdRegisterId ?? registers.data?.find((r) => r.storeId === storeId)?.id ?? null;
+  const imp = useCatalogImport({ defaultStoreId: storeId });
   const locale = LOCALES[biz.currency] ?? 'en';
   const done = useMemo(() => new Set<number>([...(storeId ? [2] : []), ...(registerId ? [3] : [])]), [storeId, registerId]);
 
@@ -100,20 +98,33 @@ export function Setup() {
         {step === 4 && (
           <div className="stack">
             <h2>Import your first products</h2>
-            <p className="muted">Paste CSV with columns <code>name, sku, barcode, price</code>. You'll review every row before anything is created. Or skip and add products by hand later.</p>
-            <Field label="CSV data"><Textarea value={csv} onChange={(e) => { setCsv(e.target.value); setPreview(null); }} placeholder={SAMPLE_CSV} style={{ fontFamily: 'ui-monospace, monospace', minHeight: 140 }} /></Field>
-            {preview ? (
-              <div className="stack" style={{ gap: 8 }}>
-                <Banner tone={preview.errorCount ? 'warn' : 'success'} title={`${preview.validCount} ready, ${preview.errorCount} with problems.`}>No products are imported until all rows pass validation.</Banner>
-                <ul className="list">{preview.rows.slice(0, 20).map((r) => <li key={r.row}><span>Row {r.row}: {r.name || '(no name)'}</span><span className={r.status === 'error' ? 'sf-error-text' : 'muted'}>{r.status === 'error' ? r.messages.join(', ') : 'OK'}</span></li>)}</ul>
-              </div>
-            ) : null}
+            <p className="muted">Download our Excel template, upload a WooCommerce Product CSV export, or paste CSV rows below. Nothing is created until you review and confirm.</p>
+            <CatalogImportBody compact state={imp} sampleCsv={SAMPLE_CSV} />
             <div className="row">
-              <Button variant="secondary" onClick={() => setStep(3)}>Back</Button>
-              <Button variant="secondary" onClick={() => setCsv(SAMPLE_CSV)}>Use example</Button>
-              {!preview ? <Button loading={busy} disabled={!csv.trim()} onClick={() => void run(async () => setPreview(await api.previewImport(csv)))}>Preview import</Button>
-                : <Button loading={busy} disabled={preview.validCount === 0 || preview.errorCount > 0} onClick={() => void run(async () => { await api.commitImport(preview.importId); await qc.invalidateQueries({ queryKey: ['products'] }); }, 5)}>Import {preview.validCount} products</Button>}
-              <Button variant="ghost" onClick={() => setStep(5)}>Skip</Button>
+              <Button variant="secondary" disabled={imp.busy} onClick={() => setStep(3)}>Back</Button>
+              {!imp.preview ? (
+                <Button loading={imp.busy} disabled={!imp.hasSource} onClick={() => void imp.runPreview()}>
+                  Preview import
+                </Button>
+              ) : (
+                <Button
+                  loading={imp.busy}
+                  disabled={!imp.readyToCommit}
+                  onClick={() => void (async () => {
+                    const r = await imp.runCommit();
+                    if (!r) return;
+                    await Promise.all([
+                      qc.invalidateQueries({ queryKey: ['products'] }),
+                      qc.invalidateQueries({ queryKey: ['categories'] }),
+                      qc.invalidateQueries({ queryKey: ['inventory'] }),
+                    ]);
+                    setStep(5);
+                  })()}
+                >
+                  Import {imp.preview.validCount} products
+                </Button>
+              )}
+              <Button variant="ghost" disabled={imp.busy} onClick={() => setStep(5)}>Skip</Button>
             </div>
           </div>
         )}

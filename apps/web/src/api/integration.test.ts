@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
-import {parseCatalogCsv} from './catalog-import';
+import {chunkCatalogProducts,parseCatalogCsv,parseCsvCells,parseSpreadsheetMatrix,suggestColumnMapping} from './catalog-import';
+import {EXCEL_TEMPLATE_HEADERS,buildTemplateSheets} from './excel-template';
 import {normalizeMe,normalizeProduct,normalizeOrder,normalizeReceipt,normalizeSummary,normalizeWoo} from './compat';
 
 describe('CSV to Worker catalog rows',()=>{
@@ -52,5 +53,108 @@ describe('Backend v1 normalization',()=>{
  });
  it('treats no WooCommerce connection as disconnected',()=>{
   expect(normalizeWoo(null).connected).toBe(false);
+ });
+});
+
+describe('Excel template, WooCommerce CSV & custom spreadsheet import',()=>{
+ it('parses WooCommerce simple, variable + variation exports with HTML strip and sale price',()=>{
+  const wooCsv=[
+   'ID,Type,SKU,Name,Published,Short description,Tax status,Manage stock?,Stock,Low stock amount,Sale price,Regular price,Categories,Brands,Parent,Attribute 1 values,Attribute 2 values,Meta: _wc_cog_cost,Meta: _hsn_code',
+   '100,variable,TEE-PARENT,Classic Cotton Tee,1,<p>Soft <b>cotton</b> shirt</p>,taxable,0,,,,599,"Apparel, Apparel > Tops",StorefrontWear,,,,,6109',
+   '101,variation,TEE-S-BLK,,1,,taxable,1,12,3,499,599,,,id:100,Small,Black,250,6109',
+   '102,variation,TEE-M-WHT,,1,,taxable,1,8,2,,599,,,TEE-PARENT,Medium,White,260,',
+   '103,simple,MUG-WOO,Ceramic Mug,0,Plain white mug,none,1,5,2,,299,Home > Kitchen,CraftCo,,,,,',
+   '104,external,EXT-1,Partner Item,1,,taxable,0,,,,999,Home,,,,,,',
+  ].join('\n');
+  const res=parseSpreadsheetMatrix(parseCsvCells(wooCsv),{currency:'INR',defaultTaxRateBps:1800,taxInclusive:true});
+  expect(res.format).toBe('woocommerce');
+  expect(res.errorCount).toBe(0);
+  expect(res.warningCount).toBe(1); // skipped external item
+  expect(res.products).toHaveLength(2);
+
+  const tee=res.products[0]!;
+  expect(tee.name).toBe('Classic Cotton Tee');
+  expect(tee.category).toBe('Apparel');
+  expect(tee.brand).toBe('StorefrontWear');
+  expect(tee.description).toBe('Soft cotton shirt');
+  expect(tee.variants).toHaveLength(2);
+  expect(tee.variants[0]).toMatchObject({
+   variantName:'Small / Black',sku:'TEE-S-BLK',priceMinor:49900,costMinor:25000,taxRateBps:1800,initialStock:12,lowStockThreshold:3,taxCode:'6109',
+  });
+  expect(tee.variants[0]?.taxMode).toBeUndefined(); // preserve existing SKU tax mode when Woo export omits it
+  expect(tee.variants[1]).toMatchObject({
+   variantName:'Medium / White',sku:'TEE-M-WHT',priceMinor:59900,costMinor:26000,initialStock:8,lowStockThreshold:2,taxCode:'6109',
+  });
+
+  const mug=res.products[1]!;
+  expect(mug.status).toBe('archived'); // Published=0
+  expect(mug.variants[0]?.taxRateBps).toBe(0); // Tax status=none
+ });
+
+ it('groups variants, flags below-cost warning without error, and applies custom column maps',()=>{
+  const matrix=[
+   ['Item Title','Option','Code','Cost','Sell','GST %','On Hand','UOM','HSN','Product Group'],
+   ['Hoodie','M','HD-M','800','750','12','4','pcs','6110','HOODIE-ONE'],
+   ['Hoodie','L','HD-L','400','999','12','6','pcs','6110','HOODIE-ONE'],
+  ];
+  const suggested=suggestColumnMapping(matrix[0]!);
+  const res=parseSpreadsheetMatrix(matrix,{
+   currency:'INR',
+   mapping:{...suggested,name:0,variant:1,sku:2,cost:3,price:4,taxRate:5,initialStock:6,unit:7,taxCode:8,group:9},
+  });
+  expect(res.errorCount).toBe(0);
+  expect(res.warningCount).toBe(1);
+  expect(res.rowPreviews[0]?.warnings[0]).toMatch(/below cost/i);
+  expect(res.products).toHaveLength(1);
+  expect(res.products[0]?.variants).toHaveLength(2);
+  expect(res.products[0]?.variants[0]?.taxRateBps).toBe(1200);
+ });
+
+ it('rejects invalid WooCommerce stock instead of rounding negative or decimal quantities',()=>{
+  const matrix=[['Type','ID','Name','SKU','Regular price','Manage stock?','Stock'],
+    ['simple','10','Bad Stock','ST-NEG','15','yes','-7'],
+    ['simple','11','Fraction Stock','ST-FRAC','15','yes','3.5']];
+  const res=parseSpreadsheetMatrix(matrix,{currency:'INR'});
+  expect(res.errorCount).toBe(2);
+  expect(res.products).toHaveLength(0);
+  expect(res.rowPreviews.every(r=>r.error?.includes('stock'))).toBe(true);
+ });
+ it('keeps same-name products separate without an explicit stable group key',()=>{
+  const res=parseSpreadsheetMatrix([
+   ['Name','SKU','Price','Cost','Stock'],
+   ['Generic Item','G-A','0.29','','0'],
+   ['Generic Item','G-B','0.57','','0'],
+  ],{currency:'INR'});
+  expect(res.products).toHaveLength(2);
+  expect(res.products[0]?.variants[0]).toMatchObject({priceMinor:29,stockProvided:true});
+  expect(res.products[0]?.variants[0]?.costMinor).toBeUndefined();
+  expect(res.products[0]?.variants[0]?.taxRateBps).toBeUndefined();
+  expect(()=>parseSpreadsheetMatrix([
+   ['Name','SKU','Price'],['Bad','BAD','0.299']
+  ],{currency:'INR'})).not.toThrow(); // row-localized error rather than crash
+  const invalid=parseSpreadsheetMatrix([['Name','SKU','Price'],['Bad','BAD','0.299']],{currency:'INR'});
+  expect(invalid.errorCount).toBe(1);
+ });
+ it('renders JPY template values at correct major currency units',()=>{
+  const jp=buildTemplateSheets({currency:'JPY',categories:[],defaultTaxRateBps:0,taxInclusive:false});
+  expect((jp[0]?.data[1] as Array<{value?:unknown}>)[6]?.value).toBe(450);
+  expect((jp[0]?.data[2] as Array<{value?:unknown}>)[6]?.value).toBe(799);
+ });
+
+ it('builds a two-sheet Excel starter template matching parser column aliases and chunks large catalogs',()=>{
+  const sheets=buildTemplateSheets({currency:'INR',categories:['Beverages','Apparel'],defaultTaxRateBps:1800,taxInclusive:false});
+  expect(sheets).toHaveLength(2);
+  expect(sheets[0]?.sheet).toBe('Products');
+  expect(sheets[1]?.sheet).toBe('Guide & Categories');
+  const map=suggestColumnMapping([...EXCEL_TEMPLATE_HEADERS]);
+  expect(map.name).toBeGreaterThanOrEqual(0);
+  expect(map.sku).toBeGreaterThanOrEqual(0);
+  expect(map.price).toBeGreaterThanOrEqual(0);
+  expect(map.unit).toBeGreaterThanOrEqual(0);
+  expect(map.taxCode).toBeGreaterThanOrEqual(0);
+
+  const many=Array.from({length:65},(_,i)=>({name:`Prod ${i}`,variants:[{sku:`SKU-${i}`,priceMinor:1000}]}));
+  const chunks=chunkCatalogProducts(many,50,150);
+  expect(chunks.map((c)=>c.length)).toEqual([50,15]);
  });
 });
