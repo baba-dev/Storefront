@@ -14,32 +14,34 @@
     "e2e:real": "playwright test -c playwright.real.config.ts"
   },
   "dependencies": {
+    "@storefront/contracts": "workspace:*",
+    "@storefront/domain": "workspace:*",
+    "@storefront/ui": "workspace:*",
+    "@tanstack/react-query": "^5.90.0",
+    "dexie": "^4.2.0",
+    "lucide-react": "^0.468.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "lucide-react": "^0.468.0",
-    "@storefront/domain": "workspace:*",
-    "@storefront/contracts": "workspace:*",
-    "@tanstack/react-query": "^5.90.0",
-    "zustand": "^5.0.8",
-    "dexie": "^4.2.0",
-    "@storefront/ui": "workspace:*",
-    "react-router": "^7.9.0"
+    "react-router": "^7.9.0",
+    "read-excel-file": "^9.3.20",
+    "write-excel-file": "^4.1.1",
+    "zustand": "^5.0.8"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@playwright/test": "^1.56.0",
+    "@tailwindcss/vite": "^4.1.12",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.1",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.4",
-    "@tailwindcss/vite": "^4.1.12",
-    "tailwindcss": "^4.1.12",
-    "vite": "^7.1.0",
-    "typescript": "^5.9.3",
-    "vitest": "^3.2.4",
-    "jsdom": "^26.1.0",
-    "@testing-library/react": "^16.3.0",
-    "@testing-library/user-event": "^14.6.1",
-    "@testing-library/jest-dom": "^6.6.3",
-    "@playwright/test": "^1.56.0",
     "fake-indexeddb": "^6.2.2",
-    "@axe-core/playwright": "^4.10.2"
+    "jsdom": "^26.1.0",
+    "tailwindcss": "^4.1.12",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.0",
+    "vitest": "^3.2.4"
   }
 }

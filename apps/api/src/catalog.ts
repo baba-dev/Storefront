@@ -12,6 +12,7 @@ const categoryInput=z.object({name:z.string().trim().min(1).max(100)});
 const variantInput=z.object({
  productId:id, name:z.string().trim().min(1).max(180),
  sku:z.string().trim().max(80).nullish(),barcode:z.string().trim().max(80).nullish(),
+ unit:z.string().trim().min(1).max(24).default('pcs'),taxCode:z.string().trim().max(32).nullish(),
  priceMinor:z.number().int().nonnegative().safe(),costMinor:z.number().int().nonnegative().safe().default(0),taxRateBps:z.number().int().min(0).max(10000).default(0),
  taxMode:z.enum(['exclusive','inclusive']).default('exclusive'),trackStock:z.boolean().default(true)
 });
@@ -19,11 +20,20 @@ const variantInput=z.object({
 // rename silently resets tax/stock settings and trips price-only authorization.
 const variantPatch=variantInput.omit({productId:true}).partial().extend({
  costMinor:z.number().int().nonnegative().safe().optional(),
+ unit:z.string().trim().min(1).max(24).optional(),
+ taxCode:z.string().trim().max(32).nullish(),
  taxRateBps:z.number().int().min(0).max(10000).optional(),
  taxMode:z.enum(['exclusive','inclusive']).optional(),
  trackStock:z.boolean().optional()
 });
-const productPatch=z.object({name:z.string().trim().min(1).max(180).optional(),status:z.enum(['active','archived']).optional(),categoryId:id.nullish(),imageAssetId:id.nullish()});
+const productPatch=z.object({
+ name:z.string().trim().min(1).max(180).optional(),
+ description:z.string().trim().max(1000).nullish(),
+ brand:z.string().trim().max(120).nullish(),
+ status:z.enum(['active','archived']).optional(),
+ categoryId:id.nullish(),
+ imageAssetId:id.nullish()
+});
 async function belongsToStore(c:ApiContext,storeId:string):Promise<void>{
  const p=principal(c);
  const row=await c.env.DB.prepare('SELECT 1 AS ok FROM stores WHERE id=? AND organization_id=?').bind(storeId,p.organizationId).first();
@@ -47,20 +57,24 @@ catalog.get('/products',async c=>{
  const p=requirePermission(c,'catalog:read');const search=(c.req.query('search')??'').slice(0,120).trim();
  const categoryId=c.req.query('categoryId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
  const pattern='%'+search.replaceAll('%','\\%').replaceAll('_','\\_')+'%';
- const rows=await c.env.DB.prepare(`SELECT p.id,p.name,p.status,p.category_id AS categoryId,p.image_asset_id AS imageAssetId,p.created_at AS createdAt,
- v.id AS variantId,v.name AS variantName,v.sku,v.barcode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,
+ const rows=await c.env.DB.prepare(`SELECT p.id,p.name,p.description,p.brand,p.status,p.category_id AS categoryId,p.image_asset_id AS imageAssetId,p.created_at AS createdAt,
+ v.id AS variantId,v.name AS variantName,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,
  (SELECT COALESCE(SUM(sb.quantity),0) FROM stock_balances sb WHERE sb.organization_id=p.organization_id AND sb.variant_id=v.id) AS stock
  FROM products p LEFT JOIN variants v ON v.id=(
   SELECT vv.id FROM variants vv WHERE vv.product_id=p.id AND vv.organization_id=p.organization_id ORDER BY vv.id LIMIT 1
  ) WHERE p.organization_id=? AND p.id>? AND (?='' OR p.category_id=?)
- AND (?='' OR p.name LIKE ? ESCAPE '\\' OR v.sku LIKE ? ESCAPE '\\')
- ORDER BY p.id LIMIT ?`).bind(p.organizationId,cursor,categoryId,categoryId,search,pattern,pattern,limit+1).all();
+ AND (?='' OR p.name LIKE ? ESCAPE '\\' OR COALESCE(p.brand,'') LIKE ? ESCAPE '\\' OR v.sku LIKE ? ESCAPE '\\')
+ ORDER BY p.id LIMIT ?`).bind(p.organizationId,cursor,categoryId,categoryId,search,pattern,pattern,pattern,limit+1).all();
  const results=rows.results as Record<string,unknown>[];
  const sliced=p.role==='cashier'?results.slice(0,limit).map(({costMinor,...rest})=>rest):results.slice(0,limit);
  return c.json({data:sliced,page:{cursor:results.length>limit?String(results[limit-1]?.id):null}});
 });
 catalog.post('/products',async c=>{
- const p=requirePermission(c,'catalog:price'),body=parseBody(await jsonBody(c),productInputSchema.extend({categoryId:id.nullish(),variantName:z.string().max(180).optional(),barcode:z.string().max(80).optional()}));
+ const p=requirePermission(c,'catalog:price'),body=parseBody(await jsonBody(c),productInputSchema.extend({
+  categoryId:id.nullish(),variantName:z.string().max(180).optional(),barcode:z.string().max(80).optional(),
+  description:z.string().trim().max(1000).nullish(),brand:z.string().trim().max(120).nullish(),
+  unit:z.string().trim().min(1).max(24).default('pcs'),taxCode:z.string().trim().max(32).nullish()
+ }));
  const org=await c.env.DB.prepare('SELECT currency FROM organizations WHERE id=?').bind(p.organizationId).first<{currency:string}>();
  if(body.currency!==org?.currency)fail('CURRENCY_MISMATCH','Product currency must match organization currency.',422);
  if(body.categoryId){
@@ -73,24 +87,24 @@ catalog.post('/products',async c=>{
  const productId=apiId(),variantId=apiId(),ts=now();
  try{
  await c.env.DB.batch([
-  c.env.DB.prepare('INSERT INTO products(id,organization_id,category_id,name,status,created_at) VALUES(?,?,?,?,?,?)')
-  .bind(productId,p.organizationId,body.categoryId??null,body.name,'active',ts),
-  c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-  .bind(variantId,p.organizationId,productId,body.sku??null,body.barcode??null,body.variantName??body.name,body.priceMinor,body.costMinor??0,body.currency,1,body.taxable?body.taxRateBps:0,body.taxMode),
+  c.env.DB.prepare('INSERT INTO products(id,organization_id,category_id,name,description,brand,status,created_at) VALUES(?,?,?,?,?,?,?,?)')
+  .bind(productId,p.organizationId,body.categoryId??null,body.name,body.description??null,body.brand??null,'active',ts),
+  c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,unit,tax_code,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+  .bind(variantId,p.organizationId,productId,body.sku??null,body.barcode??null,body.variantName??body.name,body.unit,body.taxCode??null,body.priceMinor,body.costMinor??0,body.currency,1,body.taxable?body.taxRateBps:0,body.taxMode),
   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)').bind(apiId(),p.organizationId,p.userId,'product.created',productId,ts)
  ]);
  }catch(err){sqlError(err);}
  return c.json(asData({id:productId,variantId,name:body.name,sku:body.sku,priceMinor:body.priceMinor,currency:body.currency}),201);
 });
 catalog.get('/products/:id',async c=>{
- const p=requirePermission(c,'catalog:read');const item=await c.env.DB.prepare('SELECT id,name,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
+ const p=requirePermission(c,'catalog:read');const item=await c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
  if(!item)fail('NOT_FOUND','Product not found.',404);
- const variants=await c.env.DB.prepare('SELECT id,name,sku,barcode,price_minor AS priceMinor,cost_minor AS costMinor,tax_rate_bps AS taxRateBps,tax_mode AS taxMode,currency,track_stock AS trackStock FROM variants WHERE product_id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).all();
+ const variants=await c.env.DB.prepare('SELECT id,name,sku,barcode,unit,tax_code AS taxCode,price_minor AS priceMinor,cost_minor AS costMinor,tax_rate_bps AS taxRateBps,tax_mode AS taxMode,currency,track_stock AS trackStock FROM variants WHERE product_id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).all();
  return c.json(asData({...item,variants:p.role==='cashier'?variants.results.map(({costMinor,...row})=>row):variants.results}));
 });
 catalog.patch('/products/:id',async c=>{
  const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),productPatch);
- const row=await c.env.DB.prepare('SELECT id,name,status,category_id AS categoryId,image_asset_id AS imageAssetId FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<{id:string;name:string;status:string;categoryId:string|null;imageAssetId:string|null}>();
+ const row=await c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<{id:string;name:string;description:string|null;brand:string|null;status:string;categoryId:string|null;imageAssetId:string|null}>();
  if(!row)fail('NOT_FOUND','Product not found.',404);
  if(body.categoryId){
   const cat=await c.env.DB.prepare('SELECT 1 FROM categories WHERE id=? AND organization_id=?').bind(body.categoryId,p.organizationId).first();
@@ -100,16 +114,20 @@ catalog.patch('/products/:id',async c=>{
   const asset=await c.env.DB.prepare('SELECT 1 FROM media_assets WHERE id=? AND organization_id=?').bind(body.imageAssetId,p.organizationId).first();
   if(!asset)fail('NOT_FOUND','Media asset not found.',404);
  }
- const next={name:body.name??row.name,status:body.status??row.status,
+ const next={name:body.name??row.name,
+  description:body.description===undefined?row.description:(body.description??null),
+  brand:body.brand===undefined?row.brand:(body.brand??null),
+  status:body.status??row.status,
   categoryId:body.categoryId===undefined?row.categoryId:body.categoryId,
   imageAssetId:body.imageAssetId===undefined?row.imageAssetId:body.imageAssetId};
- await c.env.DB.prepare('UPDATE products SET name=?,status=?,category_id=?,image_asset_id=? WHERE id=? AND organization_id=?').bind(next.name,next.status,next.categoryId,next.imageAssetId,row.id,p.organizationId).run();
+ await c.env.DB.prepare('UPDATE products SET name=?,description=?,brand=?,status=?,category_id=?,image_asset_id=? WHERE id=? AND organization_id=?')
+  .bind(next.name,next.description,next.brand,next.status,next.categoryId,next.imageAssetId,row.id,p.organizationId).run();
  return c.json(asData({id:row.id,...next}));
 });
 catalog.get('/variants',async c=>{
  const p=requirePermission(c,'catalog:read'),search=(c.req.query('sku')??c.req.query('barcode')??'').slice(0,80);
  const productId=c.req.query('productId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
- const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock
+ const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock
  FROM variants v WHERE v.organization_id=? AND (?='' OR v.product_id=?)
  AND (?='' OR v.sku=? OR v.barcode=?) AND v.id>? ORDER BY v.id LIMIT ?`)
  .bind(p.organizationId,productId,productId,search,search,search,cursor,limit+1).all();
@@ -121,8 +139,8 @@ catalog.post('/variants',async c=>{
  await belongsToProduct(c,body.productId);
  const org=await c.env.DB.prepare('SELECT currency FROM organizations WHERE id=?').bind(p.organizationId).first<{currency:string}>();
  const variantId=apiId();
- try{await c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
- .bind(variantId,p.organizationId,body.productId,body.sku??null,body.barcode??null,body.name,body.priceMinor,body.costMinor,org?.currency??'INR',body.trackStock?1:0,body.taxRateBps,body.taxMode).run();}catch(err){sqlError(err);}
+ try{await c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,unit,tax_code,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+ .bind(variantId,p.organizationId,body.productId,body.sku??null,body.barcode??null,body.name,body.unit,body.taxCode??null,body.priceMinor,body.costMinor,org?.currency??'INR',body.trackStock?1:0,body.taxRateBps,body.taxMode).run();}catch(err){sqlError(err);}
  return c.json(asData({id:variantId,...body,currency:org?.currency}),201);
 });
 catalog.patch('/variants/:id',async c=>{
@@ -131,8 +149,8 @@ catalog.patch('/variants/:id',async c=>{
   requirePermission(c,'catalog:price');
  const row=await c.env.DB.prepare('SELECT * FROM variants WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<Record<string,unknown>>();
  if(!row)fail('NOT_FOUND','Variant not found.',404);
- try{await c.env.DB.prepare('UPDATE variants SET name=?,sku=?,barcode=?,price_minor=?,cost_minor=?,track_stock=?,tax_rate_bps=?,tax_mode=? WHERE id=? AND organization_id=?')
- .bind(body.name??row.name,body.sku===undefined?row.sku:body.sku,body.barcode===undefined?row.barcode:body.barcode,body.priceMinor??row.price_minor,body.costMinor??row.cost_minor,body.trackStock===undefined?row.track_stock:(body.trackStock?1:0),body.taxRateBps??row.tax_rate_bps,body.taxMode??row.tax_mode,c.req.param('id'),p.organizationId).run();}catch(err){sqlError(err);}
+ try{await c.env.DB.prepare('UPDATE variants SET name=?,sku=?,barcode=?,unit=?,tax_code=?,price_minor=?,cost_minor=?,track_stock=?,tax_rate_bps=?,tax_mode=? WHERE id=? AND organization_id=?')
+ .bind(body.name??row.name,body.sku===undefined?row.sku:body.sku,body.barcode===undefined?row.barcode:body.barcode,body.unit??row.unit??'pcs',body.taxCode===undefined?row.tax_code:(body.taxCode??null),body.priceMinor??row.price_minor,body.costMinor??row.cost_minor,body.trackStock===undefined?row.track_stock:(body.trackStock?1:0),body.taxRateBps??row.tax_rate_bps,body.taxMode??row.tax_mode,c.req.param('id'),p.organizationId).run();}catch(err){sqlError(err);}
  return c.json(asData({id:c.req.param('id'),updated:true}));
 });
 catalog.get('/pos/bootstrap',async c=>{
@@ -140,8 +158,8 @@ catalog.get('/pos/bootstrap',async c=>{
  if(storeId)await belongsToStore(c,storeId);
  const [cats,prods,vars,stockRows]=await Promise.all([
   c.env.DB.prepare('SELECT id,name FROM categories WHERE organization_id=? ORDER BY name').bind(p.organizationId).all(),
-  c.env.DB.prepare('SELECT id,name,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE organization_id=? ORDER BY name').bind(p.organizationId).all<Record<string,unknown>>(),
-  c.env.DB.prepare('SELECT id,product_id AS productId,name,sku,barcode,price_minor AS priceMinor,cost_minor AS costMinor,tax_rate_bps AS taxRateBps,tax_mode AS taxMode,currency,track_stock AS trackStock FROM variants WHERE organization_id=? ORDER BY id').bind(p.organizationId).all<Record<string,unknown>>(),
+  c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE organization_id=? ORDER BY name').bind(p.organizationId).all<Record<string,unknown>>(),
+  c.env.DB.prepare('SELECT id,product_id AS productId,name,sku,barcode,unit,tax_code AS taxCode,price_minor AS priceMinor,cost_minor AS costMinor,tax_rate_bps AS taxRateBps,tax_mode AS taxMode,currency,track_stock AS trackStock FROM variants WHERE organization_id=? ORDER BY id').bind(p.organizationId).all<Record<string,unknown>>(),
   storeId?c.env.DB.prepare('SELECT store_id AS storeId,variant_id AS variantId,quantity,version,low_stock_threshold AS lowStockThreshold FROM stock_balances WHERE organization_id=? AND store_id=?').bind(p.organizationId,storeId).all():Promise.resolve({results:[]})
  ]);
  const byProd=new Map<string,Record<string,unknown>[]>();
@@ -386,62 +404,249 @@ catalog.post('/inventory/transfers/:id/receive',async c=>{
 });
 
 /**
- * Chunked import endpoint. The frontend parses CSV/Excel into strongly typed rows,
- * previews validation, then submits batches of at most 50 rows.
- * A batch either commits entirely or rolls back.
+ * Chunked import endpoint. The frontend parses CSV/Excel/WooCommerce sheets into typed batches
+ * (<= 50 products / <= 150 variants per request), previews validation, then commits atomically.
  */
 catalog.post('/catalog/imports',async c=>{
  const p=requirePermission(c,'catalog:price');
- const schema=z.object({dryRun:z.boolean().default(true),storeId:id.optional(),
-  rows:z.array(z.object({
-   name:z.string().trim().min(1).max(180),
-   sku:z.string().trim().min(1).max(80),
-   barcode:z.string().max(80).optional(),
-   priceMinor:z.number().int().nonnegative().safe(),
-   costMinor:z.number().int().nonnegative().safe().default(0),
-   taxRateBps:z.number().int().min(0).max(10000).default(0),taxMode:z.enum(['exclusive','inclusive']).default('exclusive'),
-   initialStock:z.number().int().min(0).max(1000000).default(0)
-  })).min(1).max(50)
+ const importVariantSchema=z.object({
+  variantName:z.string().trim().min(1).max(180).optional(),
+  sku:z.string().trim().min(1).max(80),
+  barcode:z.string().trim().max(80).nullish(),
+  unit:z.string().trim().min(1).max(24).default('pcs'),
+  taxCode:z.string().trim().max(32).nullish(),
+  priceMinor:z.number().int().nonnegative().safe(),
+  costMinor:z.number().int().nonnegative().safe().default(0),
+  taxRateBps:z.number().int().min(0).max(10000).optional(),
+  taxMode:z.enum(['exclusive','inclusive']).optional(),
+  trackStock:z.boolean().default(true),
+  initialStock:z.number().int().min(0).max(1000000).default(0),
+  lowStockThreshold:z.number().int().min(0).max(1000000).optional()
  });
+ const flatRowSchema=importVariantSchema.extend({
+  name:z.string().trim().min(1).max(180),
+  category:z.string().trim().max(100).optional(),
+  brand:z.string().trim().max(120).optional(),
+  description:z.string().trim().max(1000).optional(),
+  status:z.enum(['active','archived']).default('active')
+ });
+ const structuredProductSchema=z.object({
+  name:z.string().trim().min(1).max(180),
+  category:z.string().trim().max(100).optional(),
+  brand:z.string().trim().max(120).optional(),
+  description:z.string().trim().max(1000).optional(),
+  status:z.enum(['active','archived']).default('active'),
+  variants:z.array(importVariantSchema).min(1).max(25)
+ });
+ const schema=z.object({
+  dryRun:z.boolean().default(true),
+  storeId:id.optional(),
+  existingSkuMode:z.enum(['strict','ignore','update']).default('strict'),
+  idempotencyKey:id.optional(),
+  rows:z.array(flatRowSchema).min(1).max(50).optional(),
+  products:z.array(structuredProductSchema).min(1).max(50).optional()
+ }).refine(v=>(v.rows!==undefined)!==(v.products!==undefined),{message:'Provide either rows or products.'});
  const body=parseBody(await jsonBody(c),schema);
+ if(body.idempotencyKey&&c.req.header('Idempotency-Key')!==body.idempotencyKey)
+  fail('IDEMPOTENCY_REQUIRED','Idempotency-Key header must match body.',422);
  if(body.storeId)await belongsToStore(c,body.storeId);
- if(body.rows.some(row=>row.initialStock>0)&&!body.storeId)fail('STORE_REQUIRED','Store is required when importing opening stock.',422);
- const org=await c.env.DB.prepare('SELECT currency FROM organizations WHERE id=?').bind(p.organizationId).first<{currency:string}>();
- const quota=await c.env.DB.prepare('SELECT max_products AS maxProducts FROM plan_entitlements WHERE organization_id=?').bind(p.organizationId).first<{maxProducts:number}>();
- const count=await c.env.DB.prepare('SELECT COUNT(*) AS used FROM products WHERE organization_id=?').bind(p.organizationId).first<{used:number}>();
- if((count?.used??0)+body.rows.length>(quota?.maxProducts??500))fail('PLAN_LIMIT','Import exceeds the product limit on this plan.',403);
- const repeated=new Set<string>();
- const errors:{index:number;code:string;message:string}[]=[];
- for(const [i,row] of body.rows.entries()){
-  const key=row.sku.toLowerCase();
-  if(repeated.has(key))errors.push({index:i,code:'DUPLICATE_SKU',message:'Repeated SKU within the import batch.'});
-  repeated.add(key);
- }
- const skuList=body.rows.map(row=>row.sku),placeholders=skuList.map(()=>'?').join(',');
- const existing=await c.env.DB.prepare(`SELECT sku FROM variants WHERE organization_id=? AND sku IN (${placeholders})`).bind(p.organizationId,...skuList).all();
- const duplicateSkus=new Set(existing.results.map(row=>String(row.sku).toLowerCase()));
- body.rows.forEach((row,index)=>{if(duplicateSkus.has(row.sku.toLowerCase()))errors.push({index,code:'EXISTING_SKU',message:'SKU already exists.'});});
- if(body.dryRun || errors.length)return c.json(asData({dryRun:body.dryRun,valid:errors.length===0,count:body.rows.length,errors}));
- const ts=now(),stmts:D1PreparedStatement[]=[];
- const created:{productId:string;variantId:string;sku:string}[]=[];
- for(const row of body.rows){
-  const productId=apiId(),variantId=apiId();
-  created.push({productId,variantId,sku:row.sku});
-  stmts.push(c.env.DB.prepare('INSERT INTO products(id,organization_id,name,status,created_at) VALUES(?,?,?,?,?)')
-   .bind(productId,p.organizationId,row.name,'active',ts));
-  stmts.push(c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-   .bind(variantId,p.organizationId,productId,row.sku,row.barcode??null,row.name,row.priceMinor,row.costMinor,org?.currency??'INR',1,row.taxRateBps,row.taxMode));
-  if(row.initialStock>0&&body.storeId){
-   const initCostBig=BigInt(row.initialStock)*BigInt(row.costMinor);
-   if(initCostBig>BigInt(Number.MAX_SAFE_INTEGER))fail('MONEY_OVERFLOW','Opening stock cost exceeds safe integer limit.',422);
-   stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
-    .bind(apiId(),p.organizationId,body.storeId,variantId,row.initialStock,'import_opening',row.costMinor,Number(initCostBig),ts));
+
+ const productsInput=body.products??body.rows!.map(r=>({
+  name:r.name,category:r.category,brand:r.brand,description:r.description,status:r.status,
+  variants:[{
+   variantName:r.variantName??r.name,sku:r.sku,barcode:r.barcode,unit:r.unit,taxCode:r.taxCode,
+   priceMinor:r.priceMinor,costMinor:r.costMinor,taxRateBps:r.taxRateBps,taxMode:r.taxMode,
+   trackStock:r.trackStock,initialStock:r.initialStock,lowStockThreshold:r.lowStockThreshold
+  }]
+ }));
+ const allVariantCount=productsInput.reduce((s,pr)=>s+pr.variants.length,0);
+ if(allVariantCount>150)fail('VALIDATION_ERROR','Import batch cannot exceed 150 variants per request.',422);
+
+ const hash=body.idempotencyKey&&!body.dryRun?await sha256(JSON.stringify({storeId:body.storeId,existingSkuMode:body.existingSkuMode,products:productsInput})):null;
+ if(body.idempotencyKey&&!body.dryRun){
+  const prior=await c.env.DB.prepare('SELECT request_hash AS hash,response FROM idempotency_keys WHERE organization_id=? AND key=?')
+   .bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
+  if(prior){
+   if(prior.hash!==hash)fail('DUPLICATE_IDEMPOTENCY_CONFLICT','Import idempotency key was used for a different request.',409);
+   return c.json(JSON.parse(prior.response));
   }
  }
+
+ const [org,quota,count,catRows]=await Promise.all([
+  c.env.DB.prepare('SELECT currency,default_tax_rate_bps AS defaultTaxRateBps,tax_inclusive AS taxInclusive FROM organizations WHERE id=?')
+   .bind(p.organizationId).first<{currency:string;defaultTaxRateBps:number;taxInclusive:number}>(),
+  c.env.DB.prepare('SELECT max_products AS maxProducts FROM plan_entitlements WHERE organization_id=?')
+   .bind(p.organizationId).first<{maxProducts:number}>(),
+  c.env.DB.prepare('SELECT COUNT(*) AS used FROM products WHERE organization_id=?')
+   .bind(p.organizationId).first<{used:number}>(),
+  c.env.DB.prepare('SELECT id,name FROM categories WHERE organization_id=?').bind(p.organizationId).all<{id:string;name:string}>()
+ ]);
+
+ const repeated=new Set<string>();
+ const errors:{index:number;code:string;message:string}[]=[];
+ const flatCheck:{index:number;sku:string;skuLower:string}[]=[];
+ let flatIdx=0;
+ for(const prod of productsInput){
+  for(const v of prod.variants){
+   const skuLower=v.sku.toLowerCase();
+   if(repeated.has(skuLower))errors.push({index:flatIdx,code:'DUPLICATE_SKU',message:`Repeated SKU within import batch (${v.sku}).`});
+   repeated.add(skuLower);
+   flatCheck.push({index:flatIdx,sku:v.sku,skuLower});
+   flatIdx+=1;
+  }
+ }
+ const uniqueLowerSkus=[...new Set(flatCheck.map(x=>x.skuLower))];
+ const marks=uniqueLowerSkus.map(()=>'?').join(',');
+ const existingRows=uniqueLowerSkus.length
+  ?await c.env.DB.prepare(`SELECT id,sku,product_id AS productId FROM variants WHERE organization_id=? AND lower(sku) IN (${marks})`)
+    .bind(p.organizationId,...uniqueLowerSkus).all<{id:string;sku:string;productId:string}>()
+  :{results:[]};
+ const existingBySkuLower=new Map(existingRows.results.map(r=>[String(r.sku).toLowerCase(),r]));
+
+ const skipped:{index:number;sku:string;reason:string}[]=[];
+ let needsStore=false,newProductsCount=0,iCursor=0;
+ const plan=productsInput.map(prod=>{
+  const prodStart=iCursor;
+  const variantPlans=prod.variants.map(v=>{
+   const idx=iCursor++;
+   const match=existingBySkuLower.get(v.sku.toLowerCase());
+   if(match){
+    if(body.existingSkuMode==='strict'){
+     errors.push({index:idx,code:'EXISTING_SKU',message:`SKU already exists (${v.sku}).`});
+     return {idx,v,action:'error' as const,match};
+    }
+    if(body.existingSkuMode==='ignore'){
+     skipped.push({index:idx,sku:v.sku,reason:'EXISTING_SKU'});
+     return {idx,v,action:'skip' as const,match};
+    }
+    if(v.initialStock>0||v.lowStockThreshold!==undefined)needsStore=true;
+    return {idx,v,action:'update' as const,match};
+   }
+   if(v.initialStock>0||v.lowStockThreshold!==undefined)needsStore=true;
+   return {idx,v,action:'create' as const,match:undefined};
+  });
+  const hasNew=variantPlans.some(vp=>vp.action==='create');
+  const existingParentId=variantPlans.find(vp=>vp.match)?.match?.productId;
+  if(hasNew&&!existingParentId)newProductsCount+=1;
+  return {prodStart,prod,variantPlans,existingParentId};
+ });
+
+ if(needsStore&&!body.storeId)fail('STORE_REQUIRED','Store is required when setting opening stock or low-stock thresholds.',422);
+ if((count?.used??0)+newProductsCount>(quota?.maxProducts??500))
+  fail('PLAN_LIMIT','Import exceeds the product limit on this plan.',403);
+
+ const catMap=new Map(catRows.results.map(r=>[r.name.trim().toLowerCase(),r.id]));
+ const categoriesCreated:{id:string;name:string}[]=[];
+ const resolveCategory=(name?:string):string|null=>{
+  const clean=(name??'').trim();
+  if(!clean)return null;
+  const k=clean.toLowerCase();
+  const hit=catMap.get(k);
+  if(hit)return hit;
+  const newId=apiId();
+  catMap.set(k,newId);
+  categoriesCreated.push({id:newId,name:clean});
+  return newId;
+ };
+ for(const pItem of plan){
+  if(pItem.variantPlans.some(vp=>vp.action==='create'||vp.action==='update'))resolveCategory(pItem.prod.category);
+ }
+
+ if(body.dryRun||errors.length>0){
+  return c.json(asData({
+   dryRun:body.dryRun,valid:errors.length===0,count:flatCheck.length,
+   skipped,categoriesCreated:categoriesCreated.map(x=>x.name),errors
+  }));
+ }
+
+ const ts=now(),stmts:D1PreparedStatement[]=[];
+ const defaultTaxBps=Number(org?.defaultTaxRateBps??0),defaultTaxMode=org?.taxInclusive?'inclusive':'exclusive';
+ const currency=org?.currency??'INR';
+ const batchRef=body.idempotencyKey??apiId();
+
+ for(const cat of categoriesCreated){
+  stmts.push(c.env.DB.prepare('INSERT INTO categories(id,organization_id,name) VALUES(?,?,?)').bind(cat.id,p.organizationId,cat.name));
+ }
+
+ const created:{productId:string;variantId:string;sku:string}[]=[];
+ const updated:{productId:string;variantId:string;sku:string;stockDelta:number}[]=[];
+ const updatedProducts=new Set<string>();
+
+ for(const item of plan){
+  const {prod,variantPlans,existingParentId}=item;
+  const activeVariants=variantPlans.filter(vp=>vp.action==='create'||vp.action==='update');
+  if(activeVariants.length===0)continue;
+  const categoryId=resolveCategory(prod.category);
+  const productId=existingParentId??apiId();
+
+  if(!existingParentId){
+   stmts.push(c.env.DB.prepare('INSERT INTO products(id,organization_id,category_id,name,description,brand,status,created_at) VALUES(?,?,?,?,?,?,?,?)')
+    .bind(productId,p.organizationId,categoryId,prod.name,prod.description??null,prod.brand??null,prod.status,ts));
+  }else if(body.existingSkuMode==='update'&&!updatedProducts.has(productId)){
+   updatedProducts.add(productId);
+   stmts.push(c.env.DB.prepare(`UPDATE products SET name=?,
+    description=COALESCE(?,description),brand=COALESCE(?,brand),category_id=COALESCE(?,category_id),status=?
+    WHERE id=? AND organization_id=?`)
+    .bind(prod.name,prod.description??null,prod.brand??null,categoryId,prod.status,productId,p.organizationId));
+  }
+
+  for(const vp of activeVariants){
+   const v=vp.v;
+   const taxRateBps=v.taxRateBps??defaultTaxBps;
+   const taxMode=v.taxMode??defaultTaxMode;
+   if(vp.action==='create'){
+    const variantId=apiId();
+    created.push({productId,variantId,sku:v.sku});
+    stmts.push(c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,unit,tax_code,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+     .bind(variantId,p.organizationId,productId,v.sku,v.barcode??null,v.variantName??prod.name,v.unit,v.taxCode??null,v.priceMinor,v.costMinor,currency,v.trackStock?1:0,taxRateBps,taxMode));
+    if(body.storeId&&v.initialStock>0){
+     const initCostBig=BigInt(v.initialStock)*BigInt(v.costMinor);
+     if(initCostBig>BigInt(Number.MAX_SAFE_INTEGER))fail('MONEY_OVERFLOW','Opening stock cost exceeds safe integer limit.',422);
+     stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .bind(apiId(),p.organizationId,body.storeId,variantId,v.initialStock,'import_opening',batchRef,v.costMinor,Number(initCostBig),ts));
+    }
+    if(body.storeId&&v.lowStockThreshold!==undefined){
+     stmts.push(c.env.DB.prepare(`INSERT INTO stock_balances(organization_id,store_id,variant_id,quantity,version,low_stock_threshold)
+      VALUES(?,?,?,0,0,?) ON CONFLICT(organization_id,store_id,variant_id) DO UPDATE SET low_stock_threshold=excluded.low_stock_threshold`)
+      .bind(p.organizationId,body.storeId,variantId,v.lowStockThreshold));
+    }
+   }else{
+    const match=vp.match!;
+    updated.push({productId,variantId:match.id,sku:v.sku,stockDelta:v.initialStock});
+    stmts.push(c.env.DB.prepare(`UPDATE variants SET name=?,barcode=COALESCE(?,barcode),unit=?,tax_code=COALESCE(?,tax_code),
+     price_minor=?,cost_minor=?,track_stock=?,tax_rate_bps=?,tax_mode=? WHERE id=? AND organization_id=?`)
+     .bind(v.variantName??prod.name,v.barcode??null,v.unit,v.taxCode??null,v.priceMinor,v.costMinor,v.trackStock?1:0,taxRateBps,taxMode,match.id,p.organizationId));
+    if(body.storeId&&v.initialStock>0){
+     const addCostBig=BigInt(v.initialStock)*BigInt(v.costMinor);
+     if(addCostBig>BigInt(Number.MAX_SAFE_INTEGER))fail('MONEY_OVERFLOW','Restock cost exceeds safe integer limit.',422);
+     stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .bind(apiId(),p.organizationId,body.storeId,match.id,v.initialStock,'import_restock',batchRef,v.costMinor,Number(addCostBig),ts));
+    }
+    if(body.storeId&&v.lowStockThreshold!==undefined){
+     stmts.push(c.env.DB.prepare(`INSERT INTO stock_balances(organization_id,store_id,variant_id,quantity,version,low_stock_threshold)
+      VALUES(?,?,?,0,0,?) ON CONFLICT(organization_id,store_id,variant_id) DO UPDATE SET low_stock_threshold=excluded.low_stock_threshold`)
+      .bind(p.organizationId,body.storeId,match.id,v.lowStockThreshold));
+    }
+   }
+  }
+ }
+
  stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,detail_json,created_at) VALUES(?,?,?,?,?,?)')
-  .bind(apiId(),p.organizationId,p.userId,'catalog.imported',JSON.stringify({count:created.length}),ts));
- try{await c.env.DB.batch(stmts);}catch(err){sqlError(err);}
- return c.json(asData({dryRun:false,valid:true,created,errors:[]}),201);
+  .bind(apiId(),p.organizationId,p.userId,'catalog.imported',JSON.stringify({created:created.length,updated:updated.length,skipped:skipped.length,categoriesCreated:categoriesCreated.length,mode:body.existingSkuMode}),ts));
+ const response=asData({dryRun:false,valid:true,created,updated,skipped,categoriesCreated:categoriesCreated.map(x=>x.name),errors:[]});
+ if(body.idempotencyKey&&hash){
+  stmts.push(c.env.DB.prepare('INSERT INTO idempotency_keys(organization_id,key,request_hash,response,created_at) VALUES(?,?,?,?,?)')
+   .bind(p.organizationId,body.idempotencyKey,hash,JSON.stringify(response),ts));
+ }
+ try{await c.env.DB.batch(stmts);}catch(err){
+  if(body.idempotencyKey&&hash){
+   const again=await c.env.DB.prepare('SELECT request_hash AS hash,response FROM idempotency_keys WHERE organization_id=? AND key=?')
+    .bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
+   if(again){if(again.hash===hash)return c.json(JSON.parse(again.response));fail('DUPLICATE_IDEMPOTENCY_CONFLICT','Import idempotency key conflict.',409);}
+  }
+  sqlError(err);
+ }
+ return c.json(response,201);
 });
 
 export default catalog;
