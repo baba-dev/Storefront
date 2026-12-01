@@ -417,6 +417,8 @@ catalog.post('/catalog/import-jobs',async c=>{
   stockMode:stockModes.default('preserve'),
   batchHashes:z.array(batchDigest).min(1).max(200)
  }));
+ if(new Set(body.batchHashes).size!==body.batchHashes.length)
+  fail('DUPLICATE_IMPORT_BATCH','Each import manifest batch must be unique.',422);
  if(body.storeId)await belongsToStore(c,body.storeId);
  if(body.stockMode!=='preserve'&&!body.storeId)
   fail('STORE_REQUIRED','Select a store for stock changes.',422);

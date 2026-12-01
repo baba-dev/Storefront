@@ -51,3 +51,14 @@ CREATE TRIGGER IF NOT EXISTS catalog_import_absolute_stock_guard
             AND sb.store_id=NEW.store_id
             AND sb.variant_id=NEW.variant_id),0) != NEW.import_expected_quantity;
  END;
+
+-- Product plan limits must be enforced by the database writer too, or two
+-- concurrent imports can each pass a stale app-level COUNT and exceed quota.
+CREATE TRIGGER IF NOT EXISTS catalog_import_product_quota_guard
+ BEFORE INSERT ON products
+ BEGIN
+  SELECT RAISE(ABORT,'PLAN_LIMIT')
+  WHERE (SELECT COUNT(*) FROM products WHERE organization_id=NEW.organization_id)
+   >= COALESCE((SELECT max_products FROM plan_entitlements
+       WHERE organization_id=NEW.organization_id),500);
+ END;
