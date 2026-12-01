@@ -403,6 +403,85 @@ catalog.post('/inventory/transfers/:id/receive',async c=>{
  return c.json(asData({id:transferId,status:'received',receivedAt:ts}));
 });
 
+
+const importModes=z.enum(['strict','ignore','update']);
+const stockModes=z.enum(['preserve','add','set']);
+const batchDigest=z.string().regex(/^[0-9a-f]{64}$/);
+
+catalog.post('/catalog/import-jobs',async c=>{
+ const p=requirePermission(c,'catalog:price');
+ if(!can(p.role,'catalog:write')||!can(p.role,'inventory:write'))
+  fail('FORBIDDEN','Catalog imports with stock valuations require catalog and inventory rights.',403);
+ const body=parseBody(await jsonBody(c),z.object({
+  storeId:id.optional(),existingSkuMode:importModes.default('ignore'),
+  stockMode:stockModes.default('preserve'),
+  batchHashes:z.array(batchDigest).min(1).max(200)
+ }));
+ if(body.storeId)await belongsToStore(c,body.storeId);
+ if(body.stockMode!=='preserve'&&!body.storeId)
+  fail('STORE_REQUIRED','Select a store for stock changes.',422);
+ const manifestHash=await sha256(JSON.stringify({
+  storeId:body.storeId??null,existingSkuMode:body.existingSkuMode,
+  stockMode:body.stockMode,batchHashes:body.batchHashes
+ }));
+ const query=()=>c.env.DB.prepare(`SELECT id,applied_batches AS appliedBatches,total_batches AS totalBatches,
+  completed_at AS completedAt FROM catalog_import_jobs
+  WHERE organization_id=? AND manifest_hash=?`).bind(p.organizationId,manifestHash)
+  .first<{id:string;appliedBatches:number;totalBatches:number;completedAt:number|null}>();
+ let job=await query();
+ if(!job){
+  const idValue=apiId(),ts=now();
+  try{
+   await c.env.DB.prepare(`INSERT INTO catalog_import_jobs
+    (id,organization_id,actor_id,manifest_hash,store_id,existing_sku_mode,stock_mode,
+     batch_hashes_json,total_batches,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(idValue,p.organizationId,p.userId,manifestHash,body.storeId??null,
+      body.existingSkuMode,body.stockMode,JSON.stringify(body.batchHashes),body.batchHashes.length,ts,ts).run();
+  }catch(error){
+   // Two tabs can register the same manifest. The unique index guarantees
+   // one immutable job; reuse it instead of allocating duplicate stock writes.
+   const existing=await query();
+   if(!existing)sqlError(error);
+  }
+  job=await query();
+ }
+ if(!job)fail('IMPORT_UNAVAILABLE','Could not create the import plan.',503);
+ const completed=await c.env.DB.prepare(`SELECT batch_index AS batchIndex,response_json AS responseJson
+  FROM catalog_import_batch_receipts WHERE job_id=? ORDER BY batch_index`)
+  .bind(job.id).all<{batchIndex:number;responseJson:string}>();
+ return c.json(asData({...job,resumed:job.appliedBatches>0,
+  completedBatches:completed.results.map(r=>r.batchIndex)}),job.appliedBatches>0?200:201);
+});
+
+catalog.get('/catalog/import-jobs',async c=>{
+ const p=requirePermission(c,'catalog:price');
+ const rows=await c.env.DB.prepare(`SELECT id,store_id AS storeId,
+  existing_sku_mode AS existingSkuMode,stock_mode AS stockMode,
+  total_batches AS totalBatches,applied_batches AS appliedBatches,
+  created_at AS createdAt,updated_at AS updatedAt,completed_at AS completedAt
+  FROM catalog_import_jobs WHERE organization_id=?
+  ORDER BY created_at DESC LIMIT 15`).bind(p.organizationId).all();
+ return c.json(asData(rows.results));
+});
+
+catalog.get('/catalog/import-jobs/:id',async c=>{
+ const p=requirePermission(c,'catalog:price');
+ const job=await c.env.DB.prepare(`SELECT id,store_id AS storeId,
+  existing_sku_mode AS existingSkuMode,stock_mode AS stockMode,
+  total_batches AS totalBatches,applied_batches AS appliedBatches,
+  created_at AS createdAt,updated_at AS updatedAt,completed_at AS completedAt
+  FROM catalog_import_jobs WHERE organization_id=? AND id=?`)
+  .bind(p.organizationId,c.req.param('id')).first();
+ if(!job)fail('NOT_FOUND','Import job not found.',404);
+ const rows=await c.env.DB.prepare(`SELECT batch_index AS batchIndex,response_json AS responseJson
+  FROM catalog_import_batch_receipts WHERE job_id=? ORDER BY batch_index`)
+  .bind(c.req.param('id')).all<{batchIndex:number;responseJson:string}>();
+ return c.json(asData({...job,receipts:rows.results.map(r=>({
+  batchIndex:r.batchIndex,response:JSON.parse(r.responseJson)
+ }))}));
+});
+
 /**
  * Chunked import endpoint. The frontend parses CSV/Excel/WooCommerce sheets into typed batches
  * (<= 50 products / <= 150 variants per request), previews validation, then commits atomically.
