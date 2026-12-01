@@ -111,6 +111,16 @@ describe('ESC/POS encoder', () => {
     expect(Array.from(bytes.slice(-5))).toEqual([0x1b, 0x70, 0, 25, 250]);
   });
 
+  it('uses the ESC/POS GS ! height bit instead of accidentally doubling width', () => {
+    const bytes = Array.from(buildReceiptEscPos(sample, (m) => String(m), {widthCols:48}));
+    const commands: number[] = [];
+    for (let i=0;i<bytes.length-2;i++){
+      if (bytes[i] === 0x1d && bytes[i+1] === 0x21) commands.push(bytes[i+2]!);
+    }
+    expect(commands).toContain(0x10); // double height, normal width
+    expect(commands).not.toContain(0x01); // incorrect double width
+  });
+
   it('emits standalone cash drawer kick pulse', () => {
     expect(Array.from(buildDrawerKickEscPos())).toEqual([0x1b, 0x40, 0x1b, 0x70, 0, 25, 250]);
   });

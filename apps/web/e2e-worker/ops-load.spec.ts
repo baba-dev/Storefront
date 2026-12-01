@@ -84,7 +84,7 @@ test('racing WAC sales never overstate COGS or destroy a fractional cent',async(
   ids.push((await response.json()).data.id);
  }
  expect(new Set(ids).size).toBe(2);
- const orderDetails=await Promise.all(ids.map(id=>get<{data:{items:Array<{cogsTotalMinor:number}>}>}>(request,'/orders/'+id)));
+ const orderDetails=await Promise.all(ids.map(id=>get<{data:{items:Array<{cogsTotalMinor:number}>}}>(request,'/orders/'+id)));
  const recognized=orderDetails.reduce((sum,o)=>sum+o.data.items.reduce((a,line)=>a+line.cogsTotalMinor,0),0);
  expect(recognized).toBe(101);
  const after=await get<{data:Array<{variantId:string;quantity:number;totalCostMinor:number}>}>(

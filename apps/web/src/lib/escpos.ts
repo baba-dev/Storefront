@@ -54,7 +54,7 @@ class EscPosBuilder {
   }
 
   size(doubleHeight: boolean, doubleWidth = false) {
-    this.bytes.push(GS, 0x21, (doubleHeight ? 0x01 : 0) | (doubleWidth ? 0x10 : 0));
+    this.bytes.push(GS, 0x21, (doubleHeight ? 0x10 : 0) | (doubleWidth ? 0x01 : 0));
     return this;
   }
 
