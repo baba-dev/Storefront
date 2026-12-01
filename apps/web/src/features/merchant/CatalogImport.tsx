@@ -8,6 +8,7 @@ import { downloadProductExcelTemplate, readExcelSheetsMatrix } from '../../api/e
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
 import { describeError, type FriendlyError } from '../../lib/errors';
+import { StorefrontApiError } from '../../lib/api';
 
 const FIELD_GROUPS: Array<{ title: string; fields: Array<{ key: ImportFieldKey; label: string; required?: boolean }> }> = [
   {
@@ -208,7 +209,7 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
   const runCommit = async () => {
     if (!preview) return null;
     if(stockMode!=='preserve'&&!confirmStockChange){
-      setError({kind:'validation',title:'Confirm stock change',message:'Review the affected stock quantities and acknowledge the reconciliation mode before committing.',retryable:false});
+      setError(describeError(new StorefrontApiError('IMPORT_CONFIRMATION_REQUIRED','Review stock quantities and acknowledge the selected reconciliation mode before committing.',422)));
       return null;
     }
     setBusy(true);

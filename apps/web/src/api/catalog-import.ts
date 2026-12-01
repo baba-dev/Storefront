@@ -584,7 +584,7 @@ export function parseSpreadsheetMatrix(
       const barcode = cell(r, 'barcode').slice(0, 80) || undefined;
 
       const warnings: string[] = [];
-      if (costMinor > 0 && priceMinor < costMinor) warnings.push('Selling price is below cost.');
+      if (costMinor !== undefined && costMinor > 0 && priceMinor < costMinor) warnings.push('Selling price is below cost.');
       if (warnings.length) warningCount += 1;
 
       const groupVal = cell(r, 'group');
@@ -612,7 +612,7 @@ export function parseSpreadsheetMatrix(
         lowStockThreshold,
       });
 
-      rowPreviews.push({ rowNumber, name, variantName, sku, category, priceMinor, costMinor, initialStock, warnings });
+      rowPreviews.push({ rowNumber, name, variantName, sku, category, priceMinor, costMinor:costMinor??0, initialStock, warnings });
     } catch (e) {
       errorCount += 1;
       rowPreviews.push({
