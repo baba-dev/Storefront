@@ -25,6 +25,7 @@ export const EXCEL_TEMPLATE_HEADERS = [
   'Low Stock Alert',
   'Description',
   'Status',
+  'Product Group',
 ] as const;
 
 function samplePrice(minor: number, precision: number): number {
@@ -55,8 +56,8 @@ export function buildTemplateSheets(opts: TemplateOptions): Sheet<never>[] {
       { value: '8901234567890', type: String },
       { value: catExample, type: String },
       { value: 'Storefront Roasters', type: String },
-      { value: samplePrice(450 * Math.max(1, pFactor / 100) * 100, precision), type: Number },
-      { value: samplePrice(240 * Math.max(1, pFactor / 100) * 100, precision), type: Number },
+      { value: samplePrice(450 * pFactor, precision), type: Number },
+      { value: samplePrice(240 * pFactor, precision), type: Number },
       { value: 'bag', type: String },
       { value: '0901', type: String },
       { value: taxPct, type: Number },
@@ -66,6 +67,7 @@ export function buildTemplateSheets(opts: TemplateOptions): Sheet<never>[] {
       { value: 5, type: Number },
       { value: 'Whole bean single-origin roast', type: String },
       { value: 'active', type: String },
+      { value: 'COFFEE-ARABICA', type: String },
     ],
     [
       { value: 'Cotton Crew Tee', type: String },
@@ -74,8 +76,8 @@ export function buildTemplateSheets(opts: TemplateOptions): Sheet<never>[] {
       { value: '8901234567891', type: String },
       { value: catApparel, type: String },
       { value: 'Essentials', type: String },
-      { value: samplePrice(799 * Math.max(1, pFactor / 100) * 100, precision), type: Number },
-      { value: samplePrice(360 * Math.max(1, pFactor / 100) * 100, precision), type: Number },
+      { value: samplePrice(799 * pFactor, precision), type: Number },
+      { value: samplePrice(360 * pFactor, precision), type: Number },
       { value: 'pcs', type: String },
       { value: '6109', type: String },
       { value: taxPct, type: Number },
@@ -85,6 +87,7 @@ export function buildTemplateSheets(opts: TemplateOptions): Sheet<never>[] {
       { value: 4, type: Number },
       { value: 'Combed 100% cotton t-shirt', type: String },
       { value: 'active', type: String },
+      { value: 'TEE-COTTON', type: String },
     ],
     [
       { value: 'Cotton Crew Tee', type: String },
@@ -104,6 +107,7 @@ export function buildTemplateSheets(opts: TemplateOptions): Sheet<never>[] {
       { value: 4, type: Number },
       { value: 'Combed 100% cotton t-shirt', type: String },
       { value: 'active', type: String },
+      { value: 'TEE-COTTON', type: String },
     ],
   ];
 
@@ -114,7 +118,7 @@ export function buildTemplateSheets(opts: TemplateOptions): Sheet<never>[] {
       { value: 'Format / Allowed Values', fontWeight: 'bold' as const },
       { value: 'Notes', fontWeight: 'bold' as const },
     ],
-    [{ value: 'Name *', type: String }, { value: 'Yes', type: String }, { value: 'Text (1-180 chars)', type: String }, { value: 'Repeat the same Name across rows to group multiple variants under one product.', type: String }],
+    [{ value: 'Name *', type: String }, { value: 'Yes', type: String }, { value: 'Text (1-180 chars)', type: String }, { value: 'Display name; can repeat between separate products. Set the Product Group column to join multiple variants.', type: String }],
     [{ value: 'Variant', type: String }, { value: 'No', type: String }, { value: 'Text (defaults to Default)', type: String }, { value: 'E.g. Medium, 250g, Black / XL.', type: String }],
     [{ value: 'SKU *', type: String }, { value: 'Yes', type: String }, { value: 'Unique SKU code (1-80 chars)', type: String }, { value: 'Must be unique per item variant across your business.', type: String }],
     [{ value: 'Barcode', type: String }, { value: 'No', type: String }, { value: 'EAN-13 / UPC / Code128 text', type: String }, { value: 'Used for hardware barcode scanner lookup at the POS register.', type: String }],
@@ -131,6 +135,7 @@ export function buildTemplateSheets(opts: TemplateOptions): Sheet<never>[] {
     [{ value: 'Low Stock Alert', type: String }, { value: 'No', type: String }, { value: 'Whole integer >= 0', type: String }, { value: 'Reorder notification threshold (defaults to 5).', type: String }],
     [{ value: 'Description', type: String }, { value: 'No', type: String }, { value: 'Text (up to 1000 chars)', type: String }, { value: 'Product notes shown in catalog.', type: String }],
     [{ value: 'Status', type: String }, { value: 'No', type: String }, { value: 'active | archived', type: String }, { value: 'Defaults to active (sellable at register).', type: String }],
+    [{ value: 'Product Group', type: String }, { value: 'No', type: String }, { value: 'Stable group key', type: String }, { value: 'Only rows with the same explicit Group key combine into one multi-variant product.', type: String }],
   ];
 
   return [
@@ -140,7 +145,7 @@ export function buildTemplateSheets(opts: TemplateOptions): Sheet<never>[] {
       columns: [
         { width: 26 }, { width: 18 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 18 },
         { width: 11 }, { width: 11 }, { width: 9 }, { width: 11 }, { width: 10 }, { width: 14 },
-        { width: 12 }, { width: 14 }, { width: 14 }, { width: 32 }, { width: 10 },
+        { width: 12 }, { width: 14 }, { width: 14 }, { width: 32 }, { width: 10 }, { width: 18 },
       ],
       data: rowsData,
     },
