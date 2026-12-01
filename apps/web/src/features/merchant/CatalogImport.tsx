@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileSpreadsheet, SlidersHorizontal, Upload, X } from 'lucide-react';
-import { Banner, Button, DataGrid, Field, Select, StatusBadge, Textarea } from '@storefront/ui';
+import { Banner, Button, DataGrid, Field, Input, Select, StatusBadge, Textarea } from '@storefront/ui';
 import type { ExistingSkuMode, ImportStockMode, ImportFieldKey, ImportFormat, ImportPreview } from '../../api';
 import { detectImportFormat, parseCsvCells, suggestColumnMapping } from '../../api/catalog-import';
 import { downloadProductExcelTemplate, readExcelSheetsMatrix } from '../../api/excel-template';
@@ -52,7 +52,7 @@ const FORMAT_META: Record<ImportFormat, { label: string; tone: 'info' | 'success
 };
 
 export function useCatalogImport(opts: { defaultStoreId?: string | null; categories?: string[] }) {
-  const { api, me } = useSession();
+  const { api, me, mode } = useSession();
   const stores = useQuery({ queryKey: ['stores'], queryFn: () => api.listStores(), staleTime: 60_000 });
   const org = me?.organization ?? null;
 
@@ -68,6 +68,9 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
   const [existingSkuMode, setExistingSkuMode] = useState<ExistingSkuMode>('ignore');
   const [stockMode,setStockMode]=useState<ImportStockMode>('preserve');
   const [confirmStockChange,setConfirmStockChange]=useState(false);
+  const [deliveryMode,setDeliveryMode]=useState<'recover'|'new'>('recover');
+  const [deliveryReference,setDeliveryReference]=useState('');
+  const [confirmNewDelivery,setConfirmNewDelivery]=useState(false);
   const recentJobs=useQuery({queryKey:['catalog-import-jobs',org?.id],
     queryFn:()=>api.listImportJobs(),enabled:Boolean(org?.id),staleTime:30000});
   const [storeId, setStoreId] = useState<string>(opts.defaultStoreId ?? '');
@@ -105,6 +108,7 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     setFileName(null);
     setPreview(null);
     setConfirmStockChange(false);
+    setConfirmNewDelivery(false);
     setError(null);
     if (!text.trim()) {
       setHeaders([]);
@@ -125,6 +129,7 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     setError(null);
     setPreview(null);
     setConfirmStockChange(false);
+    setConfirmNewDelivery(false);
     if (file.size > 10_000_000) {
       setError(describeError(new Error('Spreadsheets up to 10 MB are supported per upload.')));
       return;
@@ -166,6 +171,9 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     setProgress(null);
     setStockMode('preserve');
     setConfirmStockChange(false);
+    setDeliveryMode('recover');
+    setDeliveryReference('');
+    setConfirmNewDelivery(false);
   };
 
   const downloadTemplate = async () => {
@@ -222,12 +230,19 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
       setError(describeError(new StorefrontApiError('IMPORT_CONFIRMATION_REQUIRED','Review stock quantities and acknowledge the selected reconciliation mode before committing.',422)));
       return null;
     }
+    if(deliveryMode==='new' && (stockMode!=='add'||existingSkuMode!=='update'||
+        deliveryReference.trim().length<4||!confirmNewDelivery)){
+      setError(describeError(new StorefrontApiError('DELIVERY_CONFIRMATION_REQUIRED',
+        'For a new physical delivery, select Add stock, enter a supplier delivery reference (4–80 characters), and confirm it is a separate receipt.',422)));
+      return null;
+    }
     setBusy(true);
     setError(null);
     setProgress({ done: 0, total: 1 });
     try {
       const result = await api.commitImport(preview.importId, {
         onProgress: (done, total) => setProgress({ done, total }),
+        ...(deliveryMode==='new'?{newDeliveryReference:deliveryReference.trim()}:{}),
       });
       void recentJobs.refetch();
       return result;
@@ -258,9 +273,16 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     downloading,
     progress,
     recentJobs:recentJobs.data??[],
+    isLive:mode==='live',
     stockMode,
     confirmStockChange,
-    readyToCommit:Boolean(preview&&preview.validCount>0&&preview.errorCount===0&&!preview.needsStore&&(stockMode==='preserve'||confirmStockChange)),
+    deliveryMode,
+    deliveryReference,
+    confirmNewDelivery,
+    readyToCommit:Boolean(preview&&preview.validCount>0&&preview.errorCount===0&&!preview.needsStore&&
+      (stockMode==='preserve'||confirmStockChange)&&
+      (deliveryMode==='recover'||(stockMode==='add'&&existingSkuMode==='update'&&
+        deliveryReference.trim().length>=4&&confirmNewDelivery))),
     hasSource,
     dataRowCount,
     setCsvText,
@@ -268,18 +290,22 @@ export function useCatalogImport(opts: { defaultStoreId?: string | null; categor
     clearSource,
     downloadTemplate,
     setShowMapper,
-    setOverrideWooMapping: (val: boolean) => { setOverrideWooMapping(val); setPreview(null); },
+    setOverrideWooMapping: (val: boolean) => { setOverrideWooMapping(val); setPreview(null);setConfirmNewDelivery(false); },
     updateMappingField: (key: ImportFieldKey, colIndex: number) => {
       setMapping((prev) => (prev ? { ...prev, [key]: colIndex } : prev));
       setPreview(null);
+      setConfirmNewDelivery(false);
     },
     setExistingSkuMode: (mode: ExistingSkuMode) => {
       setExistingSkuMode(mode); setPreview(null); setConfirmStockChange(false);
-      if(mode==='ignore')setStockMode('preserve');
+      if(mode==='ignore'){setStockMode('preserve');setDeliveryMode('recover');setConfirmNewDelivery(false);}
     },
-    setStockMode:(mode:ImportStockMode)=>{setStockMode(mode);setPreview(null);setConfirmStockChange(false);},
+    setStockMode:(mode:ImportStockMode)=>{setStockMode(mode);setPreview(null);setConfirmStockChange(false);if(mode!=='add'){setDeliveryMode('recover');setConfirmNewDelivery(false);}},
+    setDeliveryMode:(mode:'recover'|'new')=>{setDeliveryMode(mode);setConfirmNewDelivery(false);},
+    setDeliveryReference:(reference:string)=>{setDeliveryReference(reference);setConfirmNewDelivery(false);},
+    setConfirmNewDelivery,
     setConfirmStockChange,
-    setStoreId: (id: string) => { setStoreId(id); setPreview(null); },
+    setStoreId: (id: string) => { setStoreId(id); setPreview(null); setConfirmStockChange(false);setConfirmNewDelivery(false); },
     runPreview,
     runCommit,
   };
@@ -421,7 +447,7 @@ export function CatalogImportBody({
             onChange={(e) => state.setExistingSkuMode(e.target.value as ExistingSkuMode)}
           >
             <option value="ignore">Ignore matching SKUs (skip duplicates, import new items)</option>
-            <option value="update">Update matching SKUs &amp; increment stock</option>
+            <option value="update">Update matching SKUs (choose stock behavior below)</option>
           </Select>
         </Field>
         {state.existingSkuMode==='update' ? (
@@ -452,6 +478,37 @@ export function CatalogImportBody({
         ) : null}
       </div>
 
+      {state.isLive&&state.existingSkuMode==='update'&&state.stockMode==='add'?(
+        <div className="sf-panel stack" style={{padding:'12px 14px'}}>
+          <strong>Physical delivery intent</strong>
+          <Field label="How should this upload be handled?">
+            <Select aria-label="Physical delivery intent" disabled={state.busy}
+              value={state.deliveryMode}
+              onChange={(e)=>state.setDeliveryMode(e.target.value as 'recover'|'new')}>
+              <option value="recover">Resume or verify the same previous import (no second receipt)</option>
+              <option value="new">New physical delivery — record a separate stock receipt</option>
+            </Select>
+          </Field>
+          {state.deliveryMode==='new'?(
+            <>
+              <Field label="Supplier invoice / delivery reference" required>
+                <Input aria-label="Supplier delivery reference" maxLength={80}
+                  placeholder="e.g. INV-2026-001" disabled={state.busy}
+                  value={state.deliveryReference}
+                  onChange={(e)=>state.setDeliveryReference(e.target.value)}/>
+              </Field>
+              <p className="muted">Use the <strong>same reference</strong> after an interrupted upload to resume safely. A different physical shipment needs a different reference. An original matching import must already be completed.</p>
+              <label className="row" style={{gap:10,alignItems:'flex-start'}}>
+                <input type="checkbox" disabled={state.busy}
+                  checked={state.confirmNewDelivery}
+                  onChange={(e)=>state.setConfirmNewDelivery(e.target.checked)}/>
+                <span>I confirm this is a <strong>separate verified physical delivery</strong>, not a retry of stock already received. I have checked its invoice, quantities and valuation.</span>
+              </label>
+            </>
+          ):null}
+        </div>
+      ):null}
+
       <p className="muted">
         Imports are backed by an audited, resumable server job. If a connection
         fails, upload the <strong>same file with the same settings</strong> to
@@ -464,7 +521,7 @@ export function CatalogImportBody({
           <ul className="stack" style={{gap:4,marginTop:8}}>
             {state.recentJobs.slice(0,5).map((job)=>(
               <li key={job.id}>
-                {job.appliedBatches}/{job.totalBatches} batches · {job.completedAt?'Completed':'Resumable'} ·
+                {job.deliveryReference ? `Delivery ${job.deliveryReference} · ` : ''}{job.appliedBatches}/{job.totalBatches} batches · {job.completedAt?'Completed':'Resumable'} ·
                 {' '}{new Date(job.createdAt*1000).toLocaleString()}
               </li>
             ))}
@@ -505,7 +562,7 @@ export function CatalogImportBody({
               : [
                   (state.preview.warningCount ?? 0) > 0 ? `${state.preview.warningCount} warning${state.preview.warningCount === 1 ? '' : 's'}` : null,
                   (state.preview.skippedCount ?? 0) > 0 ? `${state.preview.skippedCount} existing SKU${state.preview.skippedCount === 1 ? '' : 's'} ignored` : null,
-                  state.preview.existingSkuMode === 'update' ? 'Matching SKUs will update details and increment stock.' : 'Rows with problems will be blocked until corrected.',
+                  state.preview.existingSkuMode === 'update' ? (state.stockMode === 'preserve' ? 'Matching SKUs will preserve current inventory.' : state.stockMode === 'set' ? 'Matching SKUs will reconcile stock to absolute file quantities.' : 'Matching SKUs will receive an additive stock movement.') : 'Rows with problems will be blocked until corrected.',
                 ].filter(Boolean).join(' · ')}
           </Banner>
           <DataGrid

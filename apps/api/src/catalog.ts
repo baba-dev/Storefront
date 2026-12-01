@@ -457,10 +457,87 @@ catalog.post('/catalog/import-jobs',async c=>{
   completedBatches:completed.results.map(r=>r.batchIndex)}),job.appliedBatches>0?200:201);
 });
 
+// A second physical shipment is NOT a retry of the original file.
+// A tenant-scoped supplier reference creates exactly one new receipt job.
+// Repeating the same reference (even after losing the response) returns that job.
+catalog.post('/catalog/import-jobs/:id/new-delivery',async c=>{
+ const p=requirePermission(c,'catalog:price');
+ if(!can(p.role,'catalog:write')||!can(p.role,'inventory:write'))
+  fail('FORBIDDEN','Recording physical deliveries requires catalog and inventory permissions.',403);
+ const body=parseBody(await jsonBody(c),z.object({
+  deliveryReference:z.string().trim().min(4).max(80),
+  confirmPhysicalReceipt:z.literal(true)
+ }));
+ const normalized=body.deliveryReference.normalize('NFKC').trim().replace(/\s+/g,' ');
+ if(/[\u0000-\u001f\u007f]/.test(normalized))
+  fail('INVALID_DELIVERY_REFERENCE','Delivery references cannot contain control characters.',422);
+ const referenceKey=normalized.toLowerCase();
+ const source=await c.env.DB.prepare(`SELECT id,manifest_hash AS manifestHash,store_id AS storeId,
+  existing_sku_mode AS existingSkuMode,stock_mode AS stockMode,
+  batch_hashes_json AS batchHashesJson,total_batches AS totalBatches,
+  applied_batches AS appliedBatches,completed_at AS completedAt
+  FROM catalog_import_jobs WHERE id=? AND organization_id=? AND source_job_id IS NULL`)
+  .bind(c.req.param('id'),p.organizationId).first<{
+   id:string;manifestHash:string;storeId:string|null;existingSkuMode:string;
+   stockMode:string;batchHashesJson:string;totalBatches:number;
+   appliedBatches:number;completedAt:number|null
+  }>();
+ if(!source)fail('IMPORT_NOT_FOUND','Original import job does not exist for this business.',404);
+ if(source.stockMode!=='add'||source.existingSkuMode!=='update'||!source.storeId)
+  fail('DELIVERY_MODE_REQUIRED','New physical deliveries require Update matching SKUs and Add stock in a selected store.',422);
+ if(source.completedAt===null||source.appliedBatches!==source.totalBatches)
+  fail('IMPORT_SOURCE_INCOMPLETE','Finish or recover the original import before starting a separate physical delivery.',409);
+ const findJob=()=>c.env.DB.prepare(`SELECT id,applied_batches AS appliedBatches,total_batches AS totalBatches,
+  completed_at AS completedAt,delivery_reference AS deliveryReference
+  FROM catalog_import_jobs
+  WHERE organization_id=? AND source_job_id=? AND delivery_reference_key=?`)
+  .bind(p.organizationId,source.id,referenceKey)
+  .first<{id:string;appliedBatches:number;totalBatches:number;completedAt:number|null;deliveryReference:string}>();
+ let job=await findJob();
+ if(!job){
+  const idValue=apiId(),ts=now();
+  const manifestHash=await sha256(JSON.stringify({
+   newDeliveryFrom:source.id,originalManifestHash:source.manifestHash,
+   deliveryReferenceKey:referenceKey
+  }));
+  try{
+   await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO catalog_import_jobs
+    (id,organization_id,actor_id,manifest_hash,store_id,existing_sku_mode,stock_mode,
+     batch_hashes_json,total_batches,created_at,updated_at,
+     source_job_id,delivery_reference,delivery_reference_key)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+     .bind(idValue,p.organizationId,p.userId,manifestHash,source.storeId,
+       source.existingSkuMode,source.stockMode,source.batchHashesJson,
+       source.totalBatches,ts,ts,source.id,normalized,referenceKey),
+    c.env.DB.prepare(`INSERT INTO audit_log
+     (id,organization_id,actor_id,action,target_id,detail_json,created_at)
+     VALUES(?,?,?,?,?,?,?)`)
+     .bind(apiId(),p.organizationId,p.userId,'catalog.delivery_authorized',idValue,
+       JSON.stringify({sourceJobId:source.id,deliveryReference:normalized,storeId:source.storeId}),ts)
+   ]);
+  }catch(err){
+   // A second tab may have won the UNIQUE(source,delivery reference)
+   // race. Reuse only the exact same immutable job, never create two.
+   const existing=await findJob();
+   if(!existing)sqlError(err);
+  }
+  job=await findJob();
+ }
+ if(!job)fail('IMPORT_UNAVAILABLE','Cannot register this physical delivery.',503);
+ const receipts=await c.env.DB.prepare(`SELECT batch_index AS batchIndex
+  FROM catalog_import_batch_receipts WHERE job_id=? ORDER BY batch_index`)
+  .bind(job.id).all<{batchIndex:number}>();
+ return c.json(asData({...job,sourceJobId:source.id,newDelivery:true,
+  resumed:job.appliedBatches>0,completedBatches:receipts.results.map(r=>r.batchIndex)
+ }),job.appliedBatches>0?200:201);
+});
+
 catalog.get('/catalog/import-jobs',async c=>{
  const p=requirePermission(c,'catalog:price');
  const rows=await c.env.DB.prepare(`SELECT id,store_id AS storeId,
   existing_sku_mode AS existingSkuMode,stock_mode AS stockMode,
+  source_job_id AS sourceJobId,delivery_reference AS deliveryReference,
   total_batches AS totalBatches,applied_batches AS appliedBatches,
   created_at AS createdAt,updated_at AS updatedAt,completed_at AS completedAt
   FROM catalog_import_jobs WHERE organization_id=?
@@ -472,6 +549,7 @@ catalog.get('/catalog/import-jobs/:id',async c=>{
  const p=requirePermission(c,'catalog:price');
  const job=await c.env.DB.prepare(`SELECT id,store_id AS storeId,
   existing_sku_mode AS existingSkuMode,stock_mode AS stockMode,
+  source_job_id AS sourceJobId,delivery_reference AS deliveryReference,
   total_batches AS totalBatches,applied_batches AS appliedBatches,
   created_at AS createdAt,updated_at AS updatedAt,completed_at AS completedAt
   FROM catalog_import_jobs WHERE organization_id=? AND id=?`)

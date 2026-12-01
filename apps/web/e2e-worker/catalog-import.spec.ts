@@ -209,11 +209,93 @@ test('job receipt survives interrupted upload and blocks a changed or foreign pa
  expect(done.data).toMatchObject({appliedBatches:2,totalBatches:2});
  expect(done.data.completedAt).toBeGreaterThan(0);
  expect(done.data.receipts).toHaveLength(2);
+
+ // Explicit new physical deliveries must have their own unique persisted
+ // supplier document, but retrying the original manifest never adds stock.
+ const receiptSku=unique('RECEIPT-');
+ const physical=await post<{data:{variantId:string}}>(request,'/products',{
+  name:'Repeatable SKU',sku:receiptSku,priceMinor:1000,costMinor:100,currency:'INR'
+ },m);
+ await post(request,'/inventory/adjustments',{
+  storeId:m.storeId,variantId:physical.data.variantId,delta:4,unitCostMinor:100,
+  reason:'Prior inventory'
+ },m);
+ const item:Item={name:'Repeatable SKU',variants:[{
+  sku:receiptSku,priceMinor:1000,costMinor:100,initialStock:2,stockProvided:true
+ }]};
+ const repeatedPlan={storeId:m.storeId,existingSkuMode:'update',stockMode:'add',batchHashes:[await digest([item])]};
+ const original=await post<{data:{id:string;completedBatches:number[]}}>(
+  request,'/catalog/import-jobs',repeatedPlan,m,201);
+ const submit=(jobId:string,key:string)=>post<{data:{updated:Array<{stockDelta:number}>}}> (
+  request,'/catalog/imports',{
+   ...payload(item,'add',m.storeId,'update'),jobId,batchIndex:0,idempotencyKey:key
+  },m,201,key);
+ await submit(original.data.id,crypto.randomUUID());
+ const defaultRetry=await post<{data:{id:string;appliedBatches:number;completedBatches:number[]}}>(
+  request,'/catalog/import-jobs',repeatedPlan,m,200);
+ expect(defaultRetry.data).toMatchObject({id:original.data.id,appliedBatches:1,completedBatches:[0]});
+ const newDeliveryURL='/api/v1/catalog/import-jobs/'+original.data.id+'/new-delivery';
+ const deliveryData={deliveryReference:'INV-2026-001',confirmPhysicalReceipt:true};
+ const [firstDelivery,duplicateDelivery]=await Promise.all([
+  request.post(newDeliveryURL,{data:deliveryData,headers:{'x-csrf-token':m.csrfToken}}),
+  request.post(newDeliveryURL,{data:deliveryData,headers:{'x-csrf-token':m.csrfToken}})
+ ]);
+ expect(firstDelivery.status()).toBe(201);
+ expect(duplicateDelivery.status()).toBe(201);
+ const firstDeliveryId=(await firstDelivery.json()).data.id as string;
+ expect((await duplicateDelivery.json()).data.id).toBe(firstDeliveryId);
+ expect(firstDeliveryId).not.toBe(original.data.id);
+ await submit(firstDeliveryId,crypto.randomUUID());
+ const replay=await post<{data:{updated:Array<{stockDelta:number}>}}>(
+  request,'/catalog/imports',{
+   ...payload(item,'add',m.storeId,'update'),jobId:firstDeliveryId,batchIndex:0,
+   idempotencyKey:crypto.randomUUID()
+  },m,200);
+ expect(replay.data.updated[0]?.stockDelta).toBe(2);
+ const replayReference=await post<{data:{id:string;appliedBatches:number}}>(
+  request,'/catalog/import-jobs/'+original.data.id+'/new-delivery',{
+   deliveryReference:'inv-2026-001',confirmPhysicalReceipt:true
+  },m,200);
+ expect(replayReference.data).toMatchObject({id:firstDeliveryId,appliedBatches:1});
+ const second=await post<{data:{id:string}}>(
+  request,'/catalog/import-jobs/'+original.data.id+'/new-delivery',{
+   deliveryReference:'INV-2026-002',confirmPhysicalReceipt:true
+  },m,201);
+ expect(second.data.id).not.toBe(firstDeliveryId);
+ await submit(second.data.id,crypto.randomUUID());
+ const summary=await get<{data:Array<{deliveryReference?:string;sourceJobId?:string}>}>(request,'/catalog/import-jobs');
+ expect(summary.data.filter(x=>x.deliveryReference==='INV-2026-001')).toHaveLength(1);
+ expect(summary.data.filter(x=>x.deliveryReference==='INV-2026-002')).toHaveLength(1);
+ const stock=await get<{data:Array<{variantId:string;quantity:number;totalCostMinor:number}>}>(
+  request,'/inventory?storeId='+m.storeId);
+ expect(stock.data.find(x=>x.variantId===physical.data.variantId)).toMatchObject({
+  quantity:10,totalCostMinor:1000
+ });
+ const incomplete=await post<{data:{id:string}}>(request,'/catalog/import-jobs',{
+  ...repeatedPlan,batchHashes:[await digest([{name:'Other',variants:[{sku:unique('UNCOMMITTED-'),priceMinor:1000}]}])]
+ },m,201);
+ const premature=await request.post('/api/v1/catalog/import-jobs/'+incomplete.data.id+'/new-delivery',{
+  data:{deliveryReference:'INV-EARLY-003',confirmPhysicalReceipt:true},
+  headers:{'x-csrf-token':m.csrfToken}
+ });
+ expect(premature.status()).toBe(409);
+ expect((await premature.json()).error.code).toBe('IMPORT_SOURCE_INCOMPLETE');
+ const wrongMode=await request.post('/api/v1/catalog/import-jobs/'+job.data.id+'/new-delivery',{
+  data:{deliveryReference:'INV-WRONG-004',confirmPhysicalReceipt:true},
+  headers:{'x-csrf-token':m.csrfToken}
+ });
+ expect(wrongMode.status()).toBe(422);
+
  const foreignClient=await createRequest.newContext({baseURL:'http://localhost:8787'});
  try{
-  await registerMerchant(foreignClient,'Foreign Catalog Import Tenant');
+  const outsider=await registerMerchant(foreignClient,'Foreign Catalog Import Tenant');
   const foreign=await foreignClient.get('/api/v1/catalog/import-jobs/'+job.data.id);
   expect(foreign.status()).toBe(404);
+  const forgedDelivery=await foreignClient.post(newDeliveryURL,{
+   data:{deliveryReference:'INV-FOREIGN-999',confirmPhysicalReceipt:true},
+   headers:{'x-csrf-token':outsider.csrfToken}
+  });
+  expect(forgedDelivery.status()).toBe(404);
  }finally{await foreignClient.dispose();}
 });
 
