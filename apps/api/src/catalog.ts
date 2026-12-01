@@ -635,7 +635,7 @@ catalog.post('/catalog/imports',async c=>{
      skipped.push({index:idx,sku:v.sku,reason:'EXISTING_SKU'});
      return {idx,v,action:'skip' as const,match};
     }
-    if(v.initialStock>0||v.lowStockThreshold!==undefined)needsStore=true;
+    if((body.stockMode!=='preserve' && (v.stockProvided===true || v.initialStock>0))||v.lowStockThreshold!==undefined)needsStore=true;
     return {idx,v,action:'update' as const,match};
    }
    if(v.initialStock>0||v.lowStockThreshold!==undefined)needsStore=true;
@@ -650,7 +650,42 @@ catalog.post('/catalog/imports',async c=>{
   return {prodStart,prod,variantPlans,existingParentId};
  });
 
- if(needsStore&&!body.storeId)fail('STORE_REQUIRED','Store is required when setting opening stock or low-stock thresholds.',422);
+ if(needsStore&&!body.storeId)fail('STORE_REQUIRED','Store is required for opening stock, stock changes or low-stock thresholds.',422);
+ const matchedVariants=[...new Set(plan.flatMap(item=>item.variantPlans
+  .filter(vp=>vp.action==='update').map(vp=>vp.match!.id)))];
+ const balances=new Map<string,{quantity:number;totalCostMinor:number;avgCostMinor:number}>();
+ if(body.storeId&&matchedVariants.length){
+  const holders=matchedVariants.map(()=>'?').join(',');
+  const rows=await c.env.DB.prepare(`SELECT variant_id AS variantId,quantity,
+    total_cost_minor AS totalCostMinor,avg_cost_minor AS avgCostMinor FROM stock_balances
+    WHERE organization_id=? AND store_id=? AND variant_id IN (${holders})`)
+   .bind(p.organizationId,body.storeId,...matchedVariants)
+   .all<{variantId:string;quantity:number;totalCostMinor:number;avgCostMinor:number}>();
+  for(const row of rows.results)balances.set(row.variantId,row);
+ }
+ const stockChanges:{index:number;sku:string;before:number;after:number;delta:number;mode:string}[]=[];
+ for(const item of plan){
+  for(const vp of item.variantPlans){
+   if(vp.action==='update'){
+    const old=balances.get(vp.match!.id);
+    if(vp.v.trackStock===false && (old?.quantity??0)>0)
+     errors.push({index:vp.idx,code:'TRACKED_STOCK_EXISTS',
+      message:'Cannot disable tracked stock while this store has inventory.'});
+    const quantityIncluded=vp.v.stockProvided===true || (vp.v.stockProvided!==false && vp.v.initialStock>0);
+    if(body.stockMode!=='preserve'&&quantityIncluded){
+     const before=old?.quantity??0;
+     const delta=body.stockMode==='set'?vp.v.initialStock-before:vp.v.initialStock;
+     if(!Number.isSafeInteger(delta))
+      errors.push({index:vp.idx,code:'STOCK_OVERFLOW',message:'Stock change exceeds safe integer bounds.'});
+     else if(delta!==0)stockChanges.push({index:vp.idx,sku:vp.v.sku,
+      before,after:before+delta,delta,mode:body.stockMode});
+    }
+   }else if(vp.action==='create'&&vp.v.initialStock>0){
+    stockChanges.push({index:vp.idx,sku:vp.v.sku,before:0,after:vp.v.initialStock,
+      delta:vp.v.initialStock,mode:'opening'});
+   }
+  }
+ }
  if((count?.used??0)+newProductsCount>(quota?.maxProducts??500))
   fail('PLAN_LIMIT','Import exceeds the product limit on this plan.',403);
 
@@ -684,14 +719,14 @@ catalog.post('/catalog/imports',async c=>{
  if(body.dryRun||errors.length>0){
   return c.json(asData({
    dryRun:body.dryRun,valid:errors.length===0,count:flatCheck.length,
-   skipped,categoriesCreated:categoriesCreated.map(x=>x.name),errors
+   skipped,stockChanges,categoriesCreated:categoriesCreated.map(x=>x.name),errors
   }));
  }
 
  const ts=now(),stmts:D1PreparedStatement[]=[];
  const defaultTaxBps=Number(org?.defaultTaxRateBps??0),defaultTaxMode=org?.taxInclusive?'inclusive':'exclusive';
  const currency=org?.currency??'INR';
- const batchRef=body.idempotencyKey??apiId();
+ const batchRef=body.jobId??body.idempotencyKey??apiId();
 
  for(const cat of categoriesCreated){
   stmts.push(c.env.DB.prepare('INSERT INTO categories(id,organization_id,name) VALUES(?,?,?)').bind(cat.id,p.organizationId,cat.name));
@@ -723,16 +758,17 @@ catalog.post('/catalog/imports',async c=>{
    const v=vp.v;
    const taxRateBps=v.taxRateBps??defaultTaxBps;
    const taxMode=v.taxMode??defaultTaxMode;
+   const unitCost=v.costMinor??0;
    if(vp.action==='create'){
     const variantId=apiId();
     created.push({productId,variantId,sku:v.sku});
     stmts.push(c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,unit,tax_code,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-     .bind(variantId,p.organizationId,productId,v.sku,v.barcode??null,v.variantName??prod.name,v.unit,v.taxCode??null,v.priceMinor,v.costMinor,currency,v.trackStock?1:0,taxRateBps,taxMode));
+     .bind(variantId,p.organizationId,productId,v.sku,v.barcode??null,v.variantName??prod.name,v.unit??'pcs',v.taxCode??null,v.priceMinor,unitCost,currency,v.trackStock===false?0:1,taxRateBps,taxMode));
     if(body.storeId&&v.initialStock>0){
-     const initCostBig=BigInt(v.initialStock)*BigInt(v.costMinor);
+     const initCostBig=BigInt(v.initialStock)*BigInt(unitCost);
      if(initCostBig>BigInt(Number.MAX_SAFE_INTEGER))fail('MONEY_OVERFLOW','Opening stock cost exceeds safe integer limit.',422);
      stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-      .bind(apiId(),p.organizationId,body.storeId,variantId,v.initialStock,'import_opening',batchRef,v.costMinor,Number(initCostBig),ts));
+      .bind(apiId(),p.organizationId,body.storeId,variantId,v.initialStock,'import_opening',batchRef,unitCost,Number(initCostBig),ts));
     }
     if(body.storeId&&v.lowStockThreshold!==undefined){
      stmts.push(c.env.DB.prepare(`INSERT INTO stock_balances(organization_id,store_id,variant_id,quantity,version,low_stock_threshold)
@@ -741,15 +777,46 @@ catalog.post('/catalog/imports',async c=>{
     }
    }else{
     const match=vp.match!;
-    updated.push({productId,variantId:match.id,sku:v.sku,stockDelta:v.initialStock});
-    stmts.push(c.env.DB.prepare(`UPDATE variants SET name=?,barcode=COALESCE(?,barcode),unit=?,tax_code=COALESCE(?,tax_code),
-     price_minor=?,cost_minor=?,track_stock=?,tax_rate_bps=?,tax_mode=? WHERE id=? AND organization_id=?`)
-     .bind(v.variantName??prod.name,v.barcode??null,v.unit,v.taxCode??null,v.priceMinor,v.costMinor,v.trackStock?1:0,taxRateBps,taxMode,match.id,p.organizationId));
-    if(body.storeId&&v.initialStock>0){
-     const addCostBig=BigInt(v.initialStock)*BigInt(v.costMinor);
-     if(addCostBig>BigInt(Number.MAX_SAFE_INTEGER))fail('MONEY_OVERFLOW','Restock cost exceeds safe integer limit.',422);
-     stmts.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-      .bind(apiId(),p.organizationId,body.storeId,match.id,v.initialStock,'import_restock',batchRef,v.costMinor,Number(addCostBig),ts));
+    const balance=balances.get(match.id);
+    const stockIncluded=v.stockProvided===true || (v.stockProvided!==false && v.initialStock>0);
+    const before=Number(balance?.quantity??0);
+    const delta=body.stockMode==='preserve'||!stockIncluded?0:
+      body.stockMode==='set'?v.initialStock-before:v.initialStock;
+    updated.push({productId,variantId:match.id,sku:v.sku,stockDelta:delta});
+    // Missing fields are not zeros: an import without Cost/Tax/Unit/Track
+    // headers must NOT reset the existing catalog or its stock valuation.
+    stmts.push(c.env.DB.prepare(`UPDATE variants SET
+     name=COALESCE(?,name),barcode=COALESCE(?,barcode),unit=COALESCE(?,unit),
+     tax_code=COALESCE(?,tax_code),price_minor=?,cost_minor=COALESCE(?,cost_minor),
+     track_stock=COALESCE(?,track_stock),tax_rate_bps=COALESCE(?,tax_rate_bps),
+     tax_mode=COALESCE(?,tax_mode)
+     WHERE id=? AND organization_id=?`)
+     .bind(v.variantName??null,v.barcode??null,v.unit??null,v.taxCode??null,
+      v.priceMinor,v.costMinor??null,v.trackStock===undefined?null:(v.trackStock?1:0),
+      v.taxRateBps??null,v.taxMode??null,match.id,p.organizationId));
+    if(body.storeId&&delta!==0){
+     let unitCostMinor=0,costDeltaMinor=0;
+     if(delta>0){
+      // With no CSV cost column, use existing weighted average; do not
+      // retroactively rewrite historical COGS or introduce phantom costs.
+      unitCostMinor=v.costMinor??(balance?.avgCostMinor??match.costMinor);
+      const cost=BigInt(delta)*BigInt(unitCostMinor);
+      if(cost>BigInt(Number.MAX_SAFE_INTEGER))
+       fail('MONEY_OVERFLOW','Imported stock value exceeds safe integer range.',422);
+      costDeltaMinor=Number(cost);
+     }else{
+      const out=allocateCogsOutflow(before,Number(balance?.totalCostMinor??0),-delta,
+       Number(balance?.avgCostMinor??match.costMinor));
+      unitCostMinor=out.unitCostMinor;
+      costDeltaMinor=-out.totalCostMinor;
+     }
+     const reason=body.stockMode==='set'?'import_set':'import_restock';
+     stmts.push(c.env.DB.prepare(`INSERT INTO stock_movements
+       (id,organization_id,store_id,variant_id,delta,reason,reference_id,
+        unit_cost_minor,cost_delta_minor,import_expected_quantity,created_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(apiId(),p.organizationId,body.storeId,match.id,delta,reason,batchRef,
+       unitCostMinor,costDeltaMinor,body.stockMode==='set'?before:null,ts));
     }
     if(body.storeId&&v.lowStockThreshold!==undefined){
      stmts.push(c.env.DB.prepare(`INSERT INTO stock_balances(organization_id,store_id,variant_id,quantity,version,low_stock_threshold)
@@ -761,8 +828,8 @@ catalog.post('/catalog/imports',async c=>{
  }
 
  stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,detail_json,created_at) VALUES(?,?,?,?,?,?)')
-  .bind(apiId(),p.organizationId,p.userId,'catalog.imported',JSON.stringify({created:created.length,updated:updated.length,skipped:skipped.length,categoriesCreated:categoriesCreated.length,mode:body.existingSkuMode}),ts));
- const response=asData({dryRun:false,valid:true,created,updated,skipped,categoriesCreated:categoriesCreated.map(x=>x.name),errors:[]});
+  .bind(apiId(),p.organizationId,p.userId,'catalog.imported',JSON.stringify({created:created.length,updated:updated.length,skipped:skipped.length,categoriesCreated:categoriesCreated.length,mode:body.existingSkuMode,stockMode:body.stockMode,jobId:body.jobId??null,batchIndex:body.batchIndex??null}),ts));
+ const response=asData({dryRun:false,valid:true,created,updated,skipped,stockChanges,categoriesCreated:categoriesCreated.map(x=>x.name),errors:[]});
  if(plannedJob && body.jobId && body.batchIndex!==undefined){
   // UNIQUE(job_id,batch_index) is the exactly-once commit boundary. The
   // receipt, product writes, valuation movements and counter commit together.
