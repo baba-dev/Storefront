@@ -263,11 +263,12 @@ test('job receipt survives interrupted upload and blocks a changed or foreign pa
  });
  expect(withoutAttestation.status()).toBe(422);
  await submit(firstDeliveryId,crypto.randomUUID());
+ const replayKey=crypto.randomUUID();
  const replay=await post<{data:{updated:Array<{stockDelta:number}>}}>(
   request,'/catalog/imports',{
    ...payload(item,'add',m.storeId,'update'),jobId:firstDeliveryId,batchIndex:0,
-   idempotencyKey:crypto.randomUUID()
-  },m,200);
+   idempotencyKey:replayKey
+  },m,200,replayKey);
  expect(replay.data.updated[0]?.stockDelta).toBe(2);
  const replayReference=await post<{data:{id:string;appliedBatches:number}}>(
   request,'/catalog/import-jobs/'+original.data.id+'/new-delivery',{
