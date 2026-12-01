@@ -24,12 +24,25 @@ describe('real Excel product template round-trip',()=>{
   expect(parsed.products[0]?.variants[0]?.priceMinor).toBe(45000);
   expect(parsed.products[0]?.variants[0]?.costMinor).toBe(24000);
  });
- it('keeps zero-decimal and three-decimal samples priced in major units',()=>{
-  for(const currency of ['JPY','KWD']){
+ it('round-trips 0-, 2- and 3-decimal sample prices and costs without scaling errors',async()=>{
+  const {default:writeXlsx}=await import('write-excel-file/node');
+  const {default:readXlsx}=await import('read-excel-file/node');
+  for(const [currency,scale] of [['JPY',1],['INR',100],['KWD',1000]] as const){
    const template=buildTemplateSheets({currency,categories:[],
     defaultTaxRateBps:0,taxInclusive:false});
-   expect((template[0]?.data[1] as Array<{value?:number}>)[6]?.value).toBe(450);
-   expect((template[0]?.data[2] as Array<{value?:number}>)[6]?.value).toBe(799);
+   const bytes=await writeXlsx(template).toBuffer();
+   const workbook=await readXlsx(bytes);
+   const sheet=workbook.find(s=>s.sheet==='Products');
+   expect(sheet).toBeDefined();
+   const matrix=sheet!.data.map(row=>row.map(c=>c===null||c===undefined?'':String(c)));
+   const parsed=parseSpreadsheetMatrix(matrix,{currency});
+   expect(parsed.errorCount).toBe(0);
+   expect(parsed.products).toHaveLength(2);
+   expect(parsed.products[0]?.variants[0]).toMatchObject({priceMinor:450*scale,costMinor:240*scale});
+   expect(parsed.products[1]?.variants).toMatchObject([
+    {priceMinor:799*scale,costMinor:360*scale},
+    {priceMinor:799*scale,costMinor:360*scale},
+   ]);
   }
  });
 });
