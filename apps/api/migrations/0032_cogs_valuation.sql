@@ -99,3 +99,21 @@ BEGIN
       )
   );
 END;
+
+-- Revaluation uses a pre-read stock count and existing cost pool. Concurrent
+-- receipts/sales must not silently turn that stale snapshot into an arbitrary
+-- stock asset write-off. Refuse the stale request atomically and let the
+-- operator retry after reviewing the current pool.
+CREATE TRIGGER IF NOT EXISTS stock_revaluation_wac_guard
+BEFORE INSERT ON stock_movements
+WHEN NEW.reason='revaluation' AND NEW.delta=0
+BEGIN
+  SELECT RAISE(ABORT, 'WAC_COST_STALE')
+  WHERE NEW.cost_delta_minor != COALESCE((
+    SELECT sb.quantity * NEW.unit_cost_minor - sb.total_cost_minor
+    FROM stock_balances sb
+    WHERE sb.organization_id=NEW.organization_id
+      AND sb.store_id=NEW.store_id
+      AND sb.variant_id=NEW.variant_id
+  ),0);
+END;
