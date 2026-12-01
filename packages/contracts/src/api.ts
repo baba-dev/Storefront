@@ -54,6 +54,8 @@ export type CatalogImportVariantInput = {
   taxMode?: 'exclusive' | 'inclusive';
   trackStock?: boolean;
   initialStock?: number;
+  /** True only when the imported source explicitly contains an on-hand count. */
+  stockProvided?: boolean;
   lowStockThreshold?: number;
 };
 export type CatalogImportProductInput = {

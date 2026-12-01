@@ -144,6 +144,8 @@ export type WooStatus = {
 };
 export type WooEvent = { id: Id; type: string; status: 'ok' | 'retrying' | 'failed'; at: string; message?: string | null; attempts?: number };
 export type ExistingSkuMode = 'ignore' | 'update';
+export type ImportStockMode = 'preserve' | 'add' | 'set';
+export type ImportJobSummary = {id:string;storeId:string|null;existingSkuMode:string;stockMode:ImportStockMode;totalBatches:number;appliedBatches:number;createdAt:number;updatedAt:number;completedAt:number|null};
 
 export type ImportFormat = 'woocommerce' | 'storefront' | 'custom';
 
@@ -157,6 +159,7 @@ export type ImportRequest = {
   matrix?: string[][];
   storeId?: Id;
   existingSkuMode?: ExistingSkuMode;
+  stockMode?: ImportStockMode;
   mapping?: Record<ImportFieldKey, number>;
   forceStandard?: boolean;
   fileName?: string;
@@ -185,6 +188,9 @@ export type ImportPreview = {
   errorCount: number;
   needsStore?: boolean;
   existingSkuMode?: ExistingSkuMode;
+  stockMode?: ImportStockMode;
+  stockChanges?: Array<{sku:string;before:number;after:number;delta:number;mode:string}>;
+  resumedBatches?: number;
 };
 
 export type ImportCommitResult = {
@@ -192,6 +198,8 @@ export type ImportCommitResult = {
   updated?: number;
   skipped?: number;
   categoriesCreated?: string[];
+  recoveredBatches?: number;
+  jobId?: string;
 };
 
 export type Transfer = { id: Id; fromStoreId: Id; toStoreId: Id; status: 'in_transit' | 'received'; lines: { variantId: Id; quantity: number }[]; createdAt: string; receivedAt?: string | null };
@@ -252,6 +260,7 @@ export interface Api {
   updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'costMinor' | 'unit' | 'taxCode' | 'taxRateBps' | 'taxMode' | 'trackStock'>>): Promise<Variant>;
   findVariantByCode(code: string): Promise<Variant | null>;
   previewImport(input: string | ImportRequest): Promise<ImportPreview>;
+  listImportJobs(): Promise<ImportJobSummary[]>;
   commitImport(importId: Id, opts?: { onProgress?: (done: number, total: number) => void }): Promise<ImportCommitResult>;
   listInventory(storeId: Id): Promise<InventoryItem[]>;
   updateStockThreshold(body: { storeId: Id; variantId: Id; lowStockThreshold: number }): Promise<void>;

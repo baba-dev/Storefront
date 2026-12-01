@@ -1,7 +1,7 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
-  Api, AuditLogEntry, CashierReportRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
+  Api, AuditLogEntry, CashierReportRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
   ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
@@ -65,7 +65,13 @@ const asTransfer = (r: ArrayTransfer & { receivedAt?: number | null }): Transfer
   createdAt: iso(r.createdAt), receivedAt: r.receivedAt ? iso(r.receivedAt) : null,
 });
 type CachedImportChunk = { products: CatalogImportProductInput[]; idempotencyKey: string };
-const importCache = new Map<string, { chunks: CachedImportChunk[]; storeId?: string; existingSkuMode: ExistingSkuMode }>();
+type CachedImport = { chunks: CachedImportChunk[]; storeId?: string; existingSkuMode: ExistingSkuMode;stockMode:ImportStockMode };
+const importCache = new Map<string,CachedImport>();
+async function hashImportedProducts(products:CatalogImportProductInput[]):Promise<string>{
+ const data=new TextEncoder().encode(JSON.stringify(products));
+ const result=await crypto.subtle.digest('SHA-256',data);
+ return Array.from(new Uint8Array(result),n=>n.toString(16).padStart(2,'0')).join('');
+}
 const reportQuery = (p: { storeId?: string; from?: string; to?: string }) => {
   const parse = (day: string) => { const ms = Date.parse(day + 'T00:00:00Z'); if (!Number.isFinite(ms)) throw new Error('Invalid report date.'); return Math.floor(ms / 1000); };
   const from = p.from ? parse(p.from) : undefined;
@@ -251,24 +257,28 @@ export const liveApi: Api = {
       taxInclusive: org.taxInclusive,
     });
     const existingSkuMode: ExistingSkuMode = typeof input === 'string' ? 'ignore' : (input.existingSkuMode ?? 'ignore');
+    const stockMode: ImportStockMode = typeof input === 'string' ? 'preserve' : (input.stockMode ?? 'preserve');
     const explicitStoreId = typeof input === 'object' ? input.storeId : undefined;
     const hasStock = parsed.products.some((p) => p.variants.some((v) => (v.initialStock ?? 0) > 0));
     const storeId = explicitStoreId ?? (stores.length === 1 ? stores[0]!.id : undefined);
-    const needsStore = hasStock && !storeId;
+    const needsStore = (hasStock||stockMode!=='preserve') && !storeId;
     const chunks = chunkCatalogProducts(parsed.products, 50, 150);
 
     const skippedBySku = new Map<string, string>();
     const errorsBySku = new Map<string, string>();
+    const stockChanges: Array<{sku:string;before:number;after:number;delta:number;mode:string}> = [];
     for (const chunk of chunks) {
       const result = await one<{
         valid: boolean; count: number;
         skipped?: Array<{ index: number; sku: string; reason: string }>;
         errors: Array<{ index: number; code: string; message: string }>;
+        stockChanges?: Array<{index:number;sku:string;before:number;after:number;delta:number;mode:string}>;
       }>('/api/v1/catalog/imports', {
         method: 'POST',
-        json: { dryRun: true, storeId, existingSkuMode, products: chunk },
+        json: { dryRun: true, storeId, existingSkuMode, stockMode, products: chunk },
       });
       const flat = chunk.flatMap((p) => p.variants);
+      for(const change of result.stockChanges??[])stockChanges.push(change);
       for (const s of result.skipped ?? []) {
         const key = (s.sku || flat[s.index]?.sku || '').toLowerCase();
         if (key) skippedBySku.set(key, s.reason);
@@ -280,25 +290,52 @@ export const liveApi: Api = {
     }
 
     const importId = crypto.randomUUID();
-    const preview = mergeImportPreview(importId, parsed, { skippedBySku, errorsBySku, needsStore, existingSkuMode });
+    const preview = {...mergeImportPreview(importId, parsed, { skippedBySku, errorsBySku, needsStore, existingSkuMode }),stockMode,stockChanges};
     if (preview.errorCount === 0 && !needsStore && chunks.length > 0 && preview.validCount > 0) {
       importCache.set(importId, {
         chunks: chunks.map((products) => ({ products, idempotencyKey: crypto.randomUUID() })),
         storeId,
         existingSkuMode,
+        stockMode,
       });
     }
     return preview;
   },
+  listImportJobs:()=>many('/api/v1/catalog/import-jobs'),
   commitImport: async (importId, opts): Promise<ImportCommitResult> => {
     const saved = importCache.get(importId);
-    if (!saved) throw new StorefrontApiError('IMPORT_EXPIRED', 'Preview the spreadsheet again before importing.', 409);
-    let created = 0;
-    let updated = 0;
-    let skipped = 0;
-    const categoriesSet = new Set<string>();
-    const total = saved.chunks.length;
+    if (!saved) throw new StorefrontApiError('IMPORT_EXPIRED',
+      'Reupload the same file and settings to safely resume your prior import.', 409);
+    const batchHashes=await Promise.all(saved.chunks.map(c=>hashImportedProducts(c.products)));
+    const job=await one<{id:string;appliedBatches:number;totalBatches:number;completedBatches:number[]}>(
+      '/api/v1/catalog/import-jobs',{
+       method:'POST',json:{storeId:saved.storeId,existingSkuMode:saved.existingSkuMode,
+         stockMode:saved.stockMode,batchHashes}
+      });
+    const alreadyApplied=new Set(job.completedBatches);
+    const recovered=alreadyApplied.size;
+    const categoriesSet=new Set<string>();
+    let created=0,updated=0,skipped=0;
+    const total=saved.chunks.length;
+    // The receipt read is tenant-scoped. It recovers counts from earlier
+    // committed batches without charging the customer or changing stock.
+    if(recovered>0){
+      const prior=await one<{receipts:Array<{batchIndex:number;response:{
+        data:{created?:Array<{productId:string}>;updated?:unknown[];skipped?:unknown[];categoriesCreated?:string[]}
+      }}>}>('/api/v1/catalog/import-jobs/'+encodeURIComponent(job.id));
+      for(const receipt of prior.receipts){
+        const res=receipt.response.data;
+        created+=new Set((res.created??[]).map(c=>c.productId)).size;
+        updated+=res.updated?.length??0;
+        skipped+=res.skipped?.length??0;
+        for(const name of res.categoriesCreated??[])categoriesSet.add(name);
+      }
+    }
     for (let i = 0; i < saved.chunks.length; i += 1) {
+      if(alreadyApplied.has(i)){
+        opts?.onProgress?.(i+1,total);
+        continue;
+      }
       const chunk = saved.chunks[i]!;
       const result = await one<{
         valid: boolean;
@@ -307,17 +344,15 @@ export const liveApi: Api = {
         skipped?: Array<{ index: number; sku: string; reason: string }>;
         categoriesCreated?: string[];
       }>('/api/v1/catalog/imports', {
-        method: 'POST',
-        idempotencyKey: chunk.idempotencyKey,
+        method: 'POST',idempotencyKey: chunk.idempotencyKey,
         json: {
-          dryRun: false,
-          storeId: saved.storeId,
-          existingSkuMode: saved.existingSkuMode,
-          idempotencyKey: chunk.idempotencyKey,
-          products: chunk.products,
+          dryRun: false,storeId: saved.storeId,existingSkuMode:saved.existingSkuMode,
+          stockMode:saved.stockMode,jobId:job.id,batchIndex:i,
+          idempotencyKey:chunk.idempotencyKey,products:chunk.products
         },
       });
-      if (!result.valid) throw new StorefrontApiError('IMPORT_CONFLICT', 'Catalog changed since preview. Review the file and try again.', 409);
+      if (!result.valid) throw new StorefrontApiError('IMPORT_CONFLICT',
+        'Catalog changed since preview. Completed batches are safe; reupload to resume after review.',409);
       created += new Set((result.created ?? []).map((c) => c.productId)).size;
       updated += result.updated?.length ?? 0;
       skipped += result.skipped?.length ?? 0;
@@ -325,7 +360,7 @@ export const liveApi: Api = {
       opts?.onProgress?.(i + 1, total);
     }
     importCache.delete(importId);
-    return { created, updated, skipped, categoriesCreated: [...categoriesSet] };
+    return { created, updated, skipped, categoriesCreated:[...categoriesSet],jobId:job.id,recoveredBatches:recovered };
   },
   listInventory: async (storeId) => (await allPages<ServerBalance>('/api/v1/inventory', { storeId })).map(normalizeInventory),
   updateStockThreshold: async (body) => { await one('/api/v1/inventory/threshold', { method: 'PATCH', json: body }); },
