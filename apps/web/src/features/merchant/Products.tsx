@@ -178,7 +178,10 @@ function ImportDialog({ categories, open, onClose }: { categories: Category[]; o
       (r.updated ?? 0) > 0 ? `${r.updated} updated` : null,
       (r.skipped ?? 0) > 0 ? `${r.skipped} skipped` : null,
     ].filter(Boolean);
-    toast.show(parts.length ? `Catalog imported (${parts.join(', ')})` : 'Import finished');
+    const message = r.deliveryReference
+      ? `Physical delivery ${r.deliveryReference} recorded`
+      : 'Catalog imported';
+    toast.show(parts.length ? `${message} (${parts.join(', ')})` : r.deliveryReference ? message : 'Import finished');
     await Promise.all([
       qc.invalidateQueries({ queryKey: ['products'] }),
       qc.invalidateQueries({ queryKey: ['categories'] }),
