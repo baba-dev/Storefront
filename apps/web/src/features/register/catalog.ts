@@ -5,7 +5,7 @@ import type { Api, Organization, Product } from '../../api';
 import { useSession } from '../../state/session';
 
 export type Sellable = {
-  imageUrl?: string | null; variantId: string; productId: string; productName: string; variantName: string; name: string; sku: string; barcode: string | null;
+  imageUrl?: string | null; variantId: string; productId: string; productName: string; variantName: string; name: string; sku: string; barcode: string | null; barcodeAliases?: string[];
   priceMinor: number; taxRateBps: number; taxMode?:'exclusive'|'inclusive'; categoryId: string | null; trackStock: boolean; allowBackorder: boolean;
 };
 export type CatalogResult = { items: Sellable[]; fromCache: boolean; cachedAt: number | null };
@@ -17,7 +17,7 @@ export function flattenProducts(products: Product[], org: Organization | null): 
     for (const v of p.variants) {
       out.push({
         imageUrl: p.imageUrl, variantId: v.id, productId: p.id, productName: p.name, variantName: v.name, name: p.variants.length > 1 || (v.name && v.name !== 'Default') ? `${p.name} — ${v.name}` : p.name,
-        sku: v.sku, barcode: v.barcode ?? null, priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? org?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: p.categoryId ?? null,
+        sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? org?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: p.categoryId ?? null,
         trackStock: v.trackStock, allowBackorder: !!v.allowBackorder,
       });
     }
@@ -30,7 +30,7 @@ async function loadCatalog(api: Api, scope: Scope, org: Organization | null): Pr
     const boot = await api.posBootstrap(scope.storeId);
     const items = flattenProducts(boot.products, org);
     await replaceCatalogCache(scope, items.map((i) => ({
-      imageUrl: i.imageUrl, variantId: i.variantId, name: i.name, barcode: i.barcode ?? undefined, priceMinor: i.priceMinor, currency: org?.currency ?? '', sku: i.sku, productName: i.productName,
+      imageUrl: i.imageUrl, variantId: i.variantId, name: i.name, barcode: i.barcode ?? undefined, barcodeAliases:i.barcodeAliases??[], priceMinor: i.priceMinor, currency: org?.currency ?? '', sku: i.sku, productName: i.productName,
       variantName: i.variantName, categoryId: i.categoryId, taxRateBps: i.taxRateBps, taxMode: i.taxMode ?? 'exclusive', trackStock: i.trackStock,
     })));
     return { items, fromCache: false, cachedAt: null };
@@ -42,7 +42,7 @@ async function loadCatalog(api: Api, scope: Scope, org: Organization | null): Pr
     return {
       fromCache: true, cachedAt: updatedAt,
       items: rows.map((r) => ({
-        imageUrl: r.imageUrl, variantId: r.variantId, productId: r.variantId, productName: r.productName ?? r.name, variantName: r.variantName ?? '', name: r.name, sku: r.sku ?? '', barcode: r.barcode ?? null,
+        imageUrl: r.imageUrl, variantId: r.variantId, productId: r.variantId, productName: r.productName ?? r.name, variantName: r.variantName ?? '', name: r.name, sku: r.sku ?? '', barcode: r.barcode ?? null, barcodeAliases:r.barcodeAliases??[],
         priceMinor: r.priceMinor, taxRateBps: r.taxRateBps ?? 0, taxMode:r.taxMode??'exclusive', categoryId: r.categoryId ?? null, trackStock: r.trackStock ?? true, allowBackorder: false,
       })),
     };

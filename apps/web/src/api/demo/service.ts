@@ -5,7 +5,7 @@
  * Dexie live caches (demo uses its own namespace) and every screen shows an unmistakable DEMO banner.
  */
 import {
-  allocateCogsOutflow, allocateLandedCost, allocateReturnCogs, calculateCart, calculateMarginBps, can, generateInternalEan13,
+  allocateCogsOutflow, allocateLandedCost, allocateReturnCogs, calculateCart, calculateMarginBps, can, generateInternalEan13, encodeBarcode, scanCodeKey,
   fiscalYearCode, formatOrderNumber, prorateLineLandedCost, quoteSale, type SaleVariant, type StorefrontRole,
 } from '@storefront/domain';
 import { StorefrontApiError } from '../../lib/api';
@@ -230,17 +230,27 @@ export const demoApi: Api = {
     const { productId: _ignored, ...rest } = body; void _ignored;
     const v: Variant = { ...rest, unit: rest.unit ?? 'pcs', taxCode: rest.taxCode ?? null, id: uid(), productId: p.id }; p.variants.push(v); return v;
   }, 'catalog:write'),
+  addVariantBarcodeAlias: (idv,barcode,format) => run(()=>{
+    const hit=findVariant(idv)??fail(404,'NOT_FOUND','Variant not found');
+    try{encodeBarcode(barcode,format);}catch{return fail(422,'INVALID_BARCODE','Invalid barcode or check digit.');}
+    const aliases=hit.v.barcodeAliases??=[];
+    if(aliases.includes(barcode))return {barcode};
+    if(aliases.length>=20)return fail(409,'SCAN_ALIAS_LIMIT','Too many alternate barcodes.');
+    if(allVariants().some(({v})=>v.id!==idv&&[v.sku,v.barcode,...(v.barcodeAliases??[])].some(code=>code&&scanCodeKey(code)===scanCodeKey(barcode))))return fail(409,'SCAN_CODE_CONFLICT','Code belongs to another variant.');
+    aliases.push(barcode);return {barcode};
+  },'catalog:write'),
+  removeVariantBarcodeAlias: (idv,barcode) => run(()=>{const hit=findVariant(idv)??fail(404,'NOT_FOUND','Variant not found');hit.v.barcodeAliases=(hit.v.barcodeAliases??[]).filter(code=>code!==barcode);return {barcode};},'catalog:write'),
   generateVariantBarcode: (idv) => run(() => {
     const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found');
     if (hit.v.barcode) return { barcode: hit.v.barcode };
     for (let attempt = 0; attempt < 5; attempt++) {
       const code = generateInternalEan13();
-      if (!allVariants().some(({ v }) => v.barcode === code || v.sku === code)) { hit.v.barcode = code; return { barcode: code }; }
+      if (!allVariants().some(({ v }) => [v.barcode,v.sku,...(v.barcodeAliases??[])].some(c=>c&&scanCodeKey(c)===scanCodeKey(code)))) { hit.v.barcode = code; return { barcode: code }; }
     }
     return fail(409, 'CONFLICT', 'Unable to allocate a barcode. Retry.');
   }, 'catalog:write'),
   updateVariant: (idv, body) => run(() => { const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found'); Object.assign(hit.v, body); return hit.v as Variant; }, 'catalog:write'),
-  findVariantByCode: (code) => run(() => allVariants().find(({ v }) => v.barcode === code || v.sku === code)?.v ?? null, 'catalog:read'),
+  findVariantByCode: (code) => run(() => {const matches=allVariants().filter(({v})=>[v.barcode,v.sku,...(v.barcodeAliases??[])].some(c=>c&&scanCodeKey(c)===scanCodeKey(code)));return matches.length===1?matches[0]!.v:null;}, 'catalog:read'),
   listImportJobs:()=>run(()=>[], 'catalog:write'),
   previewImport: (input: string | ImportRequest): Promise<ImportPreview> => run(() => {
     const parsed = parseImportRequest(input, {

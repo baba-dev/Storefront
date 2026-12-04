@@ -14,7 +14,7 @@ export type Scope = { accountId: string; organizationId: string; storeId: string
 
 export type CatalogCacheRecord = {
   key: string; accountId: string; organizationId: string; storeId: string;
-  variantId: string; name: string; barcode?: string; priceMinor: number;
+  variantId: string; name: string; barcode?: string; barcodeAliases?: string[]; priceMinor: number;
   currency: string; updatedAt: number;
   /** Extra denormalised fields used to rebuild the sellable list offline. */
   imageUrl?: string | null; sku?: string; productName?: string; variantName?: string; categoryId?: string | null; taxRateBps?: number; taxMode?:'exclusive'|'inclusive'; trackStock?: boolean;

@@ -78,7 +78,10 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
         for (const [i, v] of variants.entries()) {
           const body = { name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, unit: v.unit.trim() || 'pcs', taxCode: v.taxCode.trim() || null, trackStock: v.trackStock,
             ...(canPrice ? { priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, taxRateBps: parsed[i]!.tax, taxMode: v.taxMode } : {}) };
-          if (v.id) await api.updateVariant(v.id, body);
+          if (v.id) {
+            const previous=product.variants.find(x=>x.id===v.id);
+            await api.updateVariant(v.id,{...body,barcode:body.barcode===(previous?.barcode??null)?undefined:body.barcode,sku:body.sku===previous?.sku?undefined:body.sku});
+          }
           else {
             if (!canPrice) throw new Error('Only owners or managers can add priced variants.');
             await api.createVariant({ productId: product.id, ...body, currency,
@@ -138,7 +141,7 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
             <div className="sf-form-grid">
               <Field label="Variant name" required><Input value={v.name} disabled={readOnly} onChange={(e) => upd(i, { name: e.target.value })} /></Field>
               <Field label="SKU" required><Input value={v.sku} disabled={readOnly} onChange={(e) => upd(i, { sku: e.target.value })} /></Field>
-              <Field label="Barcode"><Input value={v.barcode} inputMode="numeric" disabled={readOnly} onChange={(e) => upd(i, { barcode: e.target.value })} /></Field>
+              <Field label="Barcode"><Input value={v.barcode} inputMode="text" disabled={readOnly} onChange={(e) => upd(i, { barcode: e.target.value })} /></Field>
               <Field label="Unit"><Input value={v.unit} disabled={readOnly} placeholder="pcs, kg, ltr…" onChange={(e) => upd(i, { unit: e.target.value })} /></Field>
               <Field label="Tax code (HSN/SAC)"><Input value={v.taxCode} disabled={readOnly} placeholder="Optional" onChange={(e) => upd(i, { taxCode: e.target.value })} /></Field>
               <Field label={`Price (${currency})`} required error={v.price && parsed[i]!.price === null ? `Use up to ${digits} decimals, e.g. ${formatMoney(123456, currency, locale)}` : undefined}><Input inputMode="decimal" value={v.price} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { price: e.target.value })} /></Field>
@@ -246,7 +249,7 @@ export function Products() {
   const rows = useMemo(() => {
     const list = (products.data ?? []).filter((p) => !cat || p.categoryId === cat);
     if (!q.trim()) return list;
-    const idx = list.flatMap((p) => p.variants.map((v) => ({ id: p.id, name: p.name, sku: v.sku, barcode: v.barcode })));
+    const idx = list.flatMap((p) => p.variants.map((v) => ({ id: p.id, name: p.name, sku: v.sku, barcode: v.barcode, barcodeAliases:v.barcodeAliases })));
     const hits = new Set(fuzzySearch(idx, q, 500).map((h) => h.id));
     return list.filter((p) => hits.has(p.id));
   }, [products.data, q, cat]);

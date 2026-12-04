@@ -42,7 +42,13 @@ export function BarcodeLabelStudio({products,onClose}:{products:Product[];onClos
   const {api,can}=useSession();
   const {fmt}=useMoney();
   const qc=useQueryClient(),toast=useToast();
-  const items=products.filter(p=>p.active).flatMap(product=>product.variants.map(variant=>({product,variant})));
+  const [selectedCodes,setSelectedCodes]=useState<Record<string,string>>({});
+  const [aliasDraft,setAliasDraft]=useState<Record<string,string>>({});
+  const items=products.filter(p=>p.active).flatMap(product=>product.variants.map(variant=>{
+    const selected=selectedCodes[variant.id];
+    const code=selected&&(selected===variant.barcode||(variant.barcodeAliases??[]).includes(selected))?selected:variant.barcode??variant.barcodeAliases?.[0];
+    return {product,variant:{...variant,barcode:code??null}};
+  }));
   const [copies,setCopies]=useState<Record<string,number>>({});
   const [presetId,setPresetId]=useState<keyof typeof presets>('roll50');
   const [format,setFormat]=useState<BarcodeSymbology>('auto');
@@ -65,6 +71,19 @@ export function BarcodeLabelStudio({products,onClose}:{products:Product[];onClos
     } catch(e) {toast.show(describeError(e).message,'danger');}
     finally {setBusy(null);}
   };
+  const changeAlias=async(item:Item,remove?:string)=>{
+    const id=item.variant.id,code=remove??aliasDraft[id]??'';
+    if(!code)return;
+    setBusy(id);
+    try{
+      if(remove)await api.removeVariantBarcodeAlias(id,code);
+      else await api.addVariantBarcodeAlias(id,code,format);
+      await Promise.all([qc.invalidateQueries({queryKey:['products']}),qc.invalidateQueries({queryKey:['catalog']})]);
+      setSelectedCodes(old=>({...old,[id]:remove?'':code}));
+      setAliasDraft(old=>({...old,[id]:''}));
+      toast.show(remove?'Alternate barcode removed. Refresh other registers before resuming sales.':'Alternate barcode saved.');
+    }catch(e){toast.show(describeError(e).message,'danger');}finally{setBusy(null);}
+  };
   const download=()=>{
     const item=queue[0];if(!item||!item.variant.barcode)return;
     try {
@@ -82,15 +101,19 @@ export function BarcodeLabelStudio({products,onClose}:{products:Product[];onClos
           <Field label="Symbology"><Select value={format} onChange={e=>setFormat(e.target.value as BarcodeSymbology)}><option value="auto">Auto — preserve exact identifier</option><option value="ean13">EAN-13</option><option value="upca">UPC-A</option><option value="ean8">EAN-8</option><option value="code128">Code 128</option></Select></Field>
         </div>
         <div className="row"><Checkbox label="Show price" checked={price} onChange={e=>setPrice(e.target.checked)}/><Checkbox label="Show SKU" checked={sku} onChange={e=>setSku(e.target.checked)}/></div>
-        <Banner tone="info" title="Print at actual size (100%)">Generated 20-prefix barcodes are merchant-local identifiers, not manufacturer GTINs. Verify a sample with your scanner before a batch. UPC-A scanners may need configuration to preserve the stored digit representation.</Banner>
+        <Banner tone="info" title="Print at actual size (100%)">Generated 20-prefix barcodes are merchant-local identifiers, not manufacturer GTINs. Verify a sample with your scanner before a batch. UPC-A and zero-prefixed EAN-13 scan to the same identifier. Refresh other registers after changing barcode associations.</Banner>
         {total>LIMIT||invalid.length>0?<Banner tone="warn" title="Print job needs review">{total>LIMIT?'Reduce the batch to '+LIMIT+' labels. ':''}{invalid.length?invalid.length+' selected variants have invalid or missing barcodes.':''}</Banner>:null}
         <div className="row"><Input aria-label="Filter label items" placeholder="Find item, SKU or barcode" value={filter} onChange={e=>setFilter(e.target.value)}/><Button variant="secondary" onClick={()=>setCopies({})}>Clear</Button></div>
         <div className="stack" style={{maxHeight:300,overflow:'auto'}}>
-          {items.filter(({product,variant})=>[product.name,variant.name,variant.sku,variant.barcode??''].some(v=>v.toLowerCase().includes(filter.toLowerCase()))).map(item=>{
+          {items.filter(({product,variant})=>[product.name,variant.name,variant.sku,variant.barcode??'',...(variant.barcodeAliases??[])].some(v=>v.toLowerCase().includes(filter.toLowerCase()))).map(item=>{
             const {variant:v,product:p}=item,issue=problem(item,format,preset.width);
+            const stored=p.variants.find(x=>x.id===v.id)!;
+            const codes=[...new Set([stored.barcode,...(stored.barcodeAliases??[])].filter((x):x is string=>!!x))];
             return <div key={v.id} className="row" style={{justifyContent:'space-between',padding:8,borderBottom:'1px solid var(--line)'}}>
-              <div style={{minWidth:0,flex:1}}><strong>{p.name} — {v.name}</strong><div className="muted mono">{v.barcode||'No barcode'} · {v.sku}</div>{issue?<small>{issue}</small>:null}</div>
-              {!v.barcode&&can('catalog:write')?<Button size="sm" variant="secondary" disabled={!!busy} loading={busy===v.id} onClick={()=>void generate(item)}>Generate internal code</Button>:null}
+              <div style={{minWidth:0,flex:1}}><strong>{p.name} — {v.name}</strong><div className="muted mono">{v.barcode||'No barcode'} · {v.sku}</div>{issue?<small>{issue}</small>:null}
+              {codes.length>1?<Field label="Barcode to print"><Select value={v.barcode??''} onChange={e=>setSelectedCodes(old=>({...old,[v.id]:e.target.value}))}>{codes.map(code=><option key={code} value={code}>{code}</option>)}</Select></Field>:null}
+              {can('catalog:write')?<div className="row" style={{flexWrap:'wrap'}}><Input aria-label={'Additional barcode for '+p.name+' '+v.name} placeholder="Additional barcode" value={aliasDraft[v.id]??''} onChange={e=>setAliasDraft(old=>({...old,[v.id]:e.target.value}))}/><Button size="sm" variant="secondary" disabled={!!busy||!aliasDraft[v.id]} onClick={()=>void changeAlias(item)}>Associate</Button>{(stored.barcodeAliases??[]).filter(code=>code===v.barcode).map(code=><Button key={code} size="sm" variant="ghost" disabled={!!busy} onClick={()=>void changeAlias(item,code)}>Remove alternate</Button>)}</div>:null}</div>
+              {!stored.barcode&&can('catalog:write')?<Button size="sm" variant="secondary" disabled={!!busy} loading={busy===v.id} onClick={()=>void generate(item)}>Generate internal code</Button>:null}
               <Field label="Copies"><Input aria-label={'Copies for '+p.name+' '+v.name} type="number" min={0} max={LIMIT} value={String(copies[v.id]??0)} onChange={e=>{const n=Number(e.target.value);setCopies(old=>({...old,[v.id]:Number.isFinite(n)?Math.min(LIMIT,Math.max(0,Math.trunc(n))):0}));}} style={{width:76}}/></Field>
             </div>;
           })}

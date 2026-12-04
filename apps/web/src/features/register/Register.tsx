@@ -9,7 +9,7 @@ import { cartItemCount, estimateTotals, scopeKeyOf, useCart, type CartState } fr
 import { useConnectivity } from '../../state/connectivity';
 import { usePrefs } from '../../state/prefs';
 import { cacheSession, getJsonCache, putJsonCache, deleteCurrentCart, deleteHeldCart, holdCart, listHeldCarts, loadCurrentCart, readCachedSession, saveCurrentCart, useLiveQuery, type CartDraftRecord, type Scope } from '../../lib/offline-db';
-import { exactMatch, fuzzySearch } from '../../lib/fuzzy';
+import { exactMatches, fuzzySearch } from '../../lib/fuzzy';
 import { newId, formatDateTime } from '../../lib/format';
 import { useMoney } from '../../components/useMoney';
 import { ErrorPanel } from '../../components/QueryBoundary';
@@ -126,12 +126,13 @@ export function Register() {
   const handleCode = useCallback(async (raw: string) => {
     const code = raw.trim();
     if (!code) return;
-    const hit = exactMatch(catalog, code);
-    if (hit) { addItem(hit); setSearch(''); return; }
+    const hits=exactMatches(catalog,code);
+    if(hits.length>1){toast.show('Ambiguous barcode or SKU. Ask a manager to resolve it.','danger');announce('Ambiguous barcode',true);return;}
+    if(hits[0]){addItem(hits[0]);setSearch('');return;}
     if (online) {
       try {
         const v = await api.findVariantByCode(code);
-        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder }); setSearch(''); return; }
+        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder }); setSearch(''); return; }
       } catch { /* fall through to not-found message */ }
     }
     toast.show(`No product found for “${code}”.`, 'danger'); announce(`No product found for ${code}`, true);
@@ -202,7 +203,7 @@ export function Register() {
         <div className="pos-bar">
           <SearchInput ref={searchRef} className="pos-search" icon={<Search size={18} aria-hidden />} shortcut="/" aria-label="Search products by name, SKU or barcode" placeholder="Search or scan (name, SKU, barcode)"
             value={search} onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const exact = exactMatch(catalog, search); if (exact) { addItem(exact); setSearch(''); } else if (visible.length === 1) { addItem(visible[0]!); setSearch(''); } else if (search.trim()) void handleCode(search); } if (e.key === 'Escape') setSearch(''); }} />
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (search.trim()) void handleCode(search); } if (e.key === 'Escape') setSearch(''); }} />
           <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
           <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => setHeldOpen(true)}>Held{held.length ? ` (${held.length})` : ''}</Button>
           {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}

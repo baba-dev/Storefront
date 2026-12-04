@@ -45,6 +45,8 @@ describe('fuzzy search', () => {
     expect(exactMatch(items, '8902')?.id).toBe('2');
     expect(exactMatch(items, 'mug-007')?.id).toBe('2');
     expect(exactMatch(items, 'mug')).toBeUndefined();
+    expect(exactMatch([{name:'One',barcode:'0036000291452'},{name:'Two',sku:'036000291452'}],'036000291452')).toBeUndefined();
+    expect(exactMatch([{name:'One',barcodeAliases:['0036000291452']}],'036000291452')?.name).toBe('One');
   });
 });
 

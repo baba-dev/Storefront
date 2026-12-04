@@ -35,7 +35,7 @@ export function normalizeMe(raw: Me | ServerSession, org?: Organization, stores:
 export function normalizeVariant(raw: ServerVariant | Variant): Variant {
   return {
     id: raw.id, productId: raw.productId, name: raw.name, sku: raw.sku ?? '',
-    barcode: raw.barcode ?? null, priceMinor: raw.priceMinor, costMinor: raw.costMinor ?? 0, currency: raw.currency,
+    barcode: raw.barcode ?? null, barcodeAliases: raw.barcodeAliases ?? [], priceMinor: raw.priceMinor, costMinor: raw.costMinor ?? 0, currency: raw.currency,
     unit: raw.unit ?? 'pcs', taxCode: raw.taxCode ?? null,
     taxRateBps: raw.taxRateBps ?? 0, taxMode: raw.taxMode ?? 'exclusive', trackStock: !!raw.trackStock,
   };

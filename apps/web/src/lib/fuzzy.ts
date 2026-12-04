@@ -1,4 +1,5 @@
-export type Searchable = { id?: string; name: string; sku?: string; barcode?: string | null };
+import {scanCodeKey} from '@storefront/domain';
+export type Searchable = { id?: string; name: string; sku?: string; barcode?: string | null; barcodeAliases?: readonly string[] };
 
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
 
@@ -31,16 +32,18 @@ export function fuzzySearch<T extends Searchable>(items: readonly T[], query: st
   if (!q) return items.slice(0, limit);
   const scored: { item: T; score: number }[] = [];
   for (const item of items) {
-    const exact = (item.barcode && norm(item.barcode) === norm(q)) || (item.sku && norm(item.sku) === norm(q));
+    const exact = [item.barcode,item.sku,...(item.barcodeAliases??[])].some(code=>code&&scanCodeKey(code)===scanCodeKey(q));
     const score = exact ? 1000 : Math.max(scoreText(q, item.name), item.sku ? scoreText(q, item.sku) * 0.9 : 0, item.barcode ? scoreText(q, item.barcode) * 0.9 : 0);
     if (score > 0) scored.push({ item, score });
   }
   return scored.sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name)).slice(0, limit).map((s) => s.item);
 }
 
-/** Exact barcode or SKU hit, used by scanners and Enter-to-add. */
-export function exactMatch<T extends Searchable>(items: readonly T[], code: string): T | undefined {
-  const c = norm(code.trim());
-  if (!c) return undefined;
-  return items.find((i) => (i.barcode && norm(i.barcode) === c) || (i.sku && norm(i.sku) === c));
+/** Fail closed on ambiguous legacy cached codes. */
+export function exactMatches<T extends Searchable>(items:readonly T[],code:string):T[]{
+ const key=scanCodeKey(code.trim());if(!key)return [];
+ return items.filter(i=>[i.barcode,i.sku,...(i.barcodeAliases??[])].some(v=>v&&scanCodeKey(v)===key));
+}
+export function exactMatch<T extends Searchable>(items:readonly T[],code:string):T|undefined{
+ const hits=exactMatches(items,code);return hits.length===1?hits[0]:undefined;
 }
