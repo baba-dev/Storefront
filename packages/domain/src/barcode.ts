@@ -199,9 +199,11 @@ export function encodeBarcode(value: string, preferred: BarcodeSymbology = 'auto
  * Uniqueness is enforced by the database, not by the generator.
  */
 export function generateInternalEan13(): string {
+  const random = (globalThis as { crypto?: { getRandomValues(bytes: Uint8Array): Uint8Array } }).crypto;
+  if (!random) throw new Error('Secure random source unavailable.');
   let body = '20';
   while (body.length < 12) {
-    for (const byte of crypto.getRandomValues(new Uint8Array(16))) {
+    for (const byte of random.getRandomValues(new Uint8Array(16))) {
       if (byte < 250 && body.length < 12) body += String(byte % 10);
     }
   }
