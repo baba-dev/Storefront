@@ -9,6 +9,7 @@ import { ProductArtwork } from '../../components/ProductArtwork';
 import { PageHead } from '../../components/PageHead';
 import { QueryBoundary } from '../../components/QueryBoundary';
 import { CatalogImportBody, useCatalogImport } from './CatalogImport';
+import { BarcodeLabelStudio } from './BarcodeLabelStudio';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
 import { calculateMarginBps } from '@storefront/domain';
@@ -302,19 +303,7 @@ export function Products() {
       <Dialog open={newCat !== null} onClose={() => setNewCat(null)} title="New category" footer={<><Button variant="secondary" onClick={() => setNewCat(null)}>Cancel</Button><Button disabled={!newCat?.trim()} onClick={async () => { try { await api.createCategory(newCat!.trim()); await qc.invalidateQueries({ queryKey: ['categories'] }); setNewCat(null); } catch (e) { toast.show(describeError(e).message, 'danger'); } }}>Create</Button></>}>
         <Field label="Category name"><Input value={newCat ?? ''} onChange={(e) => setNewCat(e.target.value)} data-autofocus /></Field>
       </Dialog>
-      <Dialog wide open={labelsOpen} onClose={() => setLabelsOpen(false)} title="Barcode & shelf labels"
-        footer={<><Button variant="secondary" onClick={() => setLabelsOpen(false)}>Close</Button><Button icon={<Printer size={16} aria-hidden />} onClick={() => window.print()}>Print labels</Button></>}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10 }}>
-          {(selected.size ? rows.filter((p) => selected.has(p.id)) : rows).flatMap((p) => p.variants.map((v) => (
-            <div key={v.id} className="sf-panel" style={{ padding: 10, border: '1px dashed var(--line)' }}>
-              <div style={{ fontWeight: 700, fontSize: 13 }}>{p.name}{v.name !== 'Default' ? ` — ${v.name}` : ''}</div>
-              <div className="mono" style={{ fontSize: 16, fontWeight: 800, margin: '4px 0' }}>{fmt(v.priceMinor)}</div>
-              <div className="mono" style={{ fontSize: 11 }}>{v.barcode || v.sku}</div>
-              <div className="muted" style={{ fontSize: 11 }}>SKU: {v.sku}</div>
-            </div>
-          )))}
-        </div>
-      </Dialog>
+      {labelsOpen ? <BarcodeLabelStudio products={selected.size ? (products.data ?? []).filter(p => selected.has(p.id)) : rows} onClose={() => setLabelsOpen(false)} /> : null}
     </div>
   );
 }

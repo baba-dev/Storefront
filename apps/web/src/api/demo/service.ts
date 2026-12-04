@@ -5,7 +5,7 @@
  * Dexie live caches (demo uses its own namespace) and every screen shows an unmistakable DEMO banner.
  */
 import {
-  allocateCogsOutflow, allocateLandedCost, allocateReturnCogs, calculateCart, calculateMarginBps, can,
+  allocateCogsOutflow, allocateLandedCost, allocateReturnCogs, calculateCart, calculateMarginBps, can, generateInternalEan13,
   fiscalYearCode, formatOrderNumber, prorateLineLandedCost, quoteSale, type SaleVariant, type StorefrontRole,
 } from '@storefront/domain';
 import { StorefrontApiError } from '../../lib/api';
@@ -229,6 +229,15 @@ export const demoApi: Api = {
     if (allVariants().some(({ v }) => v.sku === body.sku)) fail(409, 'DUPLICATE_SKU', `SKU ${body.sku} already exists`, [{ path: ['sku'], message: 'SKU already exists' }]);
     const { productId: _ignored, ...rest } = body; void _ignored;
     const v: Variant = { ...rest, unit: rest.unit ?? 'pcs', taxCode: rest.taxCode ?? null, id: uid(), productId: p.id }; p.variants.push(v); return v;
+  }, 'catalog:write'),
+  generateVariantBarcode: (idv) => run(() => {
+    const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found');
+    if (hit.v.barcode) return { barcode: hit.v.barcode };
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const code = generateInternalEan13();
+      if (!allVariants().some(({ v }) => v.barcode === code || v.sku === code)) { hit.v.barcode = code; return { barcode: code }; }
+    }
+    return fail(409, 'CONFLICT', 'Unable to allocate a barcode. Retry.');
   }, 'catalog:write'),
   updateVariant: (idv, body) => run(() => { const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found'); Object.assign(hit.v, body); return hit.v as Variant; }, 'catalog:write'),
   findVariantByCode: (code) => run(() => allVariants().find(({ v }) => v.barcode === code || v.sku === code)?.v ?? null, 'catalog:read'),

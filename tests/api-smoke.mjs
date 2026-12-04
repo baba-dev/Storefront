@@ -56,6 +56,17 @@ const product=await req('POST','/products',{
 },owner,201);
 const id=product.data.data.variantId;
 assert.ok(id);
+// A foreign tenant must never allocate a barcode to another merchant's variant.
+await req('POST','/variants/'+id+'/barcode/generate',undefined,other,404);
+const [allocatedA,allocatedB]=await Promise.all([
+ req('POST','/variants/'+id+'/barcode/generate',undefined,owner),
+ req('POST','/variants/'+id+'/barcode/generate',undefined,owner)
+]);
+const generated=allocatedA.data.data.barcode;
+assert.match(generated,/^20\d{11}$/);
+assert.equal(allocatedB.data.data.barcode,generated);
+const barcodeLookup=await req('GET','/variants?barcode='+generated,undefined,owner);
+assert.equal(barcodeLookup.data.data[0].id,id);
 await req('POST','/inventory/adjustments',{
  storeId:owner.storeId,variantId:id,delta:1,reason:'Opening inventory'
 },owner,201);

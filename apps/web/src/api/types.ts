@@ -258,6 +258,7 @@ export interface Api {
   }): Promise<Product>;
   updateProduct(id: Id, body: Partial<Pick<Product, 'name' | 'categoryId' | 'brand' | 'description' | 'active'>>): Promise<Product>;
   createVariant(body: { productId: Id } & Omit<Variant, 'id' | 'productId'>): Promise<Variant>;
+  generateVariantBarcode(id: Id): Promise<{ barcode: string }>;
   updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'costMinor' | 'unit' | 'taxCode' | 'taxRateBps' | 'taxMode' | 'trackStock'>>): Promise<Variant>;
   findVariantByCode(code: string): Promise<Variant | null>;
   previewImport(input: string | ImportRequest): Promise<ImportPreview>;

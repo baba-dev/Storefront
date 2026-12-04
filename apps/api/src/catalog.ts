@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { can, allocateCogsOutflow } from '@storefront/domain';
+import { can, allocateCogsOutflow, generateInternalEan13 } from '@storefront/domain';
 import { productInputSchema } from '@storefront/contracts';
 import { sha256 } from './security';
 import type { AppEnv, ApiContext } from './types';
@@ -153,6 +153,33 @@ catalog.patch('/variants/:id',async c=>{
  try{await c.env.DB.prepare('UPDATE variants SET name=?,sku=?,barcode=?,unit=?,tax_code=?,price_minor=?,cost_minor=?,track_stock=?,tax_rate_bps=?,tax_mode=? WHERE id=? AND organization_id=?')
  .bind(body.name??row.name,body.sku===undefined?row.sku:body.sku,body.barcode===undefined?row.barcode:body.barcode,body.unit??row.unit??'pcs',body.taxCode===undefined?row.tax_code:(body.taxCode??null),body.priceMinor??row.price_minor,body.costMinor??row.cost_minor,body.trackStock===undefined?row.track_stock:(body.trackStock?1:0),body.taxRateBps??row.tax_rate_bps,body.taxMode??row.tax_mode,c.req.param('id'),p.organizationId).run();}catch(err){sqlError(err);}
  return c.json(asData({id:c.req.param('id'),updated:true}));
+});
+// Allocation is a separate operation: never overwrite an existing barcode or touch price/stock.
+catalog.post('/variants/:id/barcode/generate',async c=>{
+ const p=requirePermission(c,'catalog:write'),variantId=parseBody(c.req.param('id'),id);
+ const db=c.env.DB;
+ const read=()=>db.prepare('SELECT v.barcode FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id WHERE v.id=? AND v.organization_id=? AND p.status=\'active\'').bind(variantId,p.organizationId).first<{barcode:string|null}>();
+ const before=await read();
+ if(!before)fail('NOT_FOUND','Active variant not found.',404);
+ if(before.barcode)return c.json(asData({barcode:before.barcode}));
+ for(let attempt=0;attempt<5;attempt++){
+  const code=generateInternalEan13(),auditId=apiId();
+  // D1 batches are atomic. Conditional update protects concurrent requests.
+  // Also reject existing SKU matches; the existing unique barcode index protects exact duplicates.
+  const results=await db.batch([
+   db.prepare(`UPDATE variants SET barcode=? WHERE id=? AND organization_id=? AND (barcode IS NULL OR barcode='')
+     AND EXISTS (SELECT 1 FROM products WHERE id=variants.product_id AND organization_id=variants.organization_id AND status='active')
+     AND NOT EXISTS (SELECT 1 FROM variants AS other WHERE other.organization_id=? AND (other.barcode=? OR other.sku=?))`)
+     .bind(code,variantId,p.organizationId,p.organizationId,code,code),
+   db.prepare(`INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at)
+    SELECT ?,?,?,'variant.barcode.generated',?,? WHERE changes()=1`).bind(auditId,p.organizationId,p.userId,variantId,now())
+  ]);
+  if(results[0]?.meta.changes===1)return c.json(asData({barcode:code}));
+  const current=await read();
+  if(!current)fail('NOT_FOUND','Active variant not found.',404);
+  if(current.barcode)return c.json(asData({barcode:current.barcode}));
+ }
+ return fail('CONFLICT','Unable to allocate a barcode. Retry.',409);
 });
 catalog.get('/pos/bootstrap',async c=>{
  const p=requirePermission(c,'catalog:read'),storeId=c.req.query('storeId')??'';

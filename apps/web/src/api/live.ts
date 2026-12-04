@@ -234,6 +234,7 @@ export const liveApi: Api = {
     if (!match) throw new StorefrontApiError('RELOAD_REQUIRED', 'Variant created. Refresh the catalog to see it.', 409);
     return normalizeVariant(match);
   },
+  generateVariantBarcode: (id) => one<{ barcode: string }>('/api/v1/variants/' + encodeURIComponent(id) + '/barcode/generate', { method: 'POST' }),
   updateVariant: async (id, body) => {
     await one('/api/v1/variants/' + id, { method: 'PATCH', json: body });
     const all = await allPages<ServerVariant>('/api/v1/variants', {});

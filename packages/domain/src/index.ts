@@ -7,3 +7,5 @@ export * from './refund';
 
 export * from './currency';
 export * from './cogs';
+
+export * from './barcode';
