@@ -348,11 +348,16 @@ test('normalized SKU, cross-parent mapping and UPC/EAN aliases refuse destructiv
  expect(scan.data[0]).toMatchObject({id,barcodeAliases:['036000291452']});
  const conflictSku=unique('CONFLICT-');
  const key=crypto.randomUUID();
- const response=await request.post('/api/v1/catalog/imports',{data:{
-  dryRun:false,storeId:m.storeId,existingSkuMode:'strict',stockMode:'add',idempotencyKey:key,
-  products:[{name:'Conflicting item',variants:[{sku:conflictSku,barcode:'0036000291452',priceMinor:400,initialStock:1,stockProvided:true}]}]
- },headers:{'x-csrf-token':m.csrfToken,'idempotency-key':key}});
- expect([409,422]).toContain(response.status());
+ const conflicting={storeId:m.storeId,existingSkuMode:'strict',stockMode:'add',
+  products:[{name:'Conflicting item',variants:[{sku:conflictSku,barcode:'0036000291452',priceMinor:400,initialStock:1,stockProvided:true}]}]};
+ const preview=await post<{data:{valid:boolean;errors:Array<{code:string}>}}>(request,
+  '/catalog/imports',{...conflicting,dryRun:true},m,200);
+ expect(preview.data.valid).toBe(false);
+ expect(preview.data.errors).toContainEqual(expect.objectContaining({code:'SCAN_CODE_CONFLICT'}));
+ const response=await post<{data:{valid:boolean;errors:Array<{code:string}>}}>(request,
+  '/catalog/imports',{...conflicting,dryRun:false,idempotencyKey:key},m,200,key);
+ expect(response.data.valid).toBe(false);
+ expect(response.data.errors).toContainEqual(expect.objectContaining({code:'SCAN_CODE_CONFLICT'}));
  const stock=await get<{data:Array<{variantId:string;quantity:number}>}>(request,'/inventory?storeId='+m.storeId);
  expect(stock.data.find(x=>x.variantId===id)?.quantity??0).toBe(0);
  expect((await get<{data:Array<{id:string}>}>(request,'/variants?sku='+conflictSku)).data).toHaveLength(0);
