@@ -317,7 +317,7 @@ test('job receipt survives interrupted upload and blocks a changed or foreign pa
  }finally{await foreignClient.dispose();}
 });
 
-test('normalized SKU unique index and cross-parent mapping refuse destructive imports',async({request})=>{
+test('normalized SKU, cross-parent mapping and UPC/EAN aliases refuse destructive imports',async({request})=>{
  const m=await registerMerchant(request,'Import Conflicts');
  const sku=unique('CASE-');
  await post(request,'/products',{name:'Unique',sku,currency:'INR',priceMinor:500},m);
@@ -335,10 +335,9 @@ test('normalized SKU unique index and cross-parent mapping refuse destructive im
  },m,200);
  expect(conflicted.data.valid).toBe(false);
  expect(conflicted.data.errors.some(e=>e.code==='CROSS_PARENT_SKU')).toBe(true);
-});
 
-test('alternate UPC/EAN identifier cannot be imported as another variant and cannot mutate inventory',async({request})=>{
- const m=await registerMerchant(request,'Barcode Collision');
+ // Reuse the same tenant to stay inside the production signup rate limit.
+ {
  const p=await post<{data:{variantId:string}}>(request,'/products',{
   name:'Barcode Original',sku:unique('BAR-'),priceMinor:300,costMinor:120,currency:'INR'
  },m);
@@ -357,4 +356,5 @@ test('alternate UPC/EAN identifier cannot be imported as another variant and can
  const stock=await get<{data:Array<{variantId:string;quantity:number}>}>(request,'/inventory?storeId='+m.storeId);
  expect(stock.data.find(x=>x.variantId===id)?.quantity??0).toBe(0);
  expect((await get<{data:Array<{id:string}>}>(request,'/variants?sku='+conflictSku)).data).toHaveLength(0);
+ }
 });
