@@ -10,6 +10,7 @@ import {inventory,parseRemote,planMigration} from './d1-ops.mjs';
 
 const flag=(body)=>'SELECT CASE WHEN EXISTS ('+body+') THEN 1 ELSE 0 END AS violations';
 export const CHECKS=Object.freeze([
+ {id:'scan_code_conflicts',severity:'blocker',label:'Tenant scan-key collisions (0037 registry)',remediation:'Resolve conflicting scan codes with merchant approval before migration.',sql:flag("SELECT 1 FROM (SELECT organization_id,id AS variant_id,CASE WHEN length(trim(sku))=13 AND substr(trim(sku),1,1)='0' AND trim(sku) NOT GLOB '*[^0-9]*' THEN substr(trim(sku),2) ELSE lower(trim(sku)) END AS scan_key FROM variants WHERE sku IS NOT NULL AND trim(sku)<>'' UNION ALL SELECT organization_id,id,CASE WHEN length(trim(barcode))=13 AND substr(trim(barcode),1,1)='0' AND trim(barcode) NOT GLOB '*[^0-9]*' THEN substr(trim(barcode),2) ELSE lower(trim(barcode)) END FROM variants WHERE barcode IS NOT NULL AND trim(barcode)<>'') GROUP BY organization_id,scan_key HAVING COUNT(DISTINCT variant_id)>1")},
  {
   id:'open_registers',severity:'blocker',
   label:'Open register shifts',

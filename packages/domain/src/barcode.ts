@@ -214,3 +214,9 @@ export function generateInternalEan13(): string {
 export function barcodeQuietZones(format: EncodedBarcode['format']): [number, number] {
   return format === 'ean13' ? [11, 7] : format === 'upca' ? [9, 9] : format === 'ean8' ? [7, 7] : [10, 10];
 }
+
+/** Same normalization as D1: ASCII case and UPC-A/zero-prefixed EAN-13 equivalence only. */
+export function scanCodeKey(value:string):string {
+ const code=value.replace(/^ +| +$/g,'').replace(/[A-Z]/g,c=>c.toLowerCase());
+ return /^0[0-9]{12}$/.test(code)?code.slice(1):code;
+}

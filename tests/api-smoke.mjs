@@ -67,6 +67,15 @@ assert.match(generated,/^20\d{11}$/);
 assert.equal(allocatedB.data.data.barcode,generated);
 const barcodeLookup=await req('GET','/variants?barcode='+generated,undefined,owner);
 assert.equal(barcodeLookup.data.data[0].id,id);
+const alias='ALIAS-'+trace;
+await req('POST','/variants/'+id+'/barcode-aliases',{barcode:alias,format:'code128'},other,404);
+await req('POST','/variants/'+id+'/barcode-aliases',{barcode:alias,format:'code128'},owner);
+await req('POST','/variants/'+id+'/barcode-aliases',{barcode:alias,format:'code128'},owner);
+assert.equal((await req('GET','/variants?barcode='+alias.toLowerCase(),undefined,owner)).data.data[0].id,id);
+await req('POST','/products',{name:'Collision',sku:alias,priceMinor:100,currency:'INR'},owner,409);
+await req('POST','/variants/'+id+'/barcode-aliases',{barcode:'4006381333932',format:'ean13'},owner,422);
+await req('POST','/variants/'+id+'/barcode-aliases/remove',{barcode:alias},owner);
+assert.equal((await req('GET','/variants?barcode='+alias,undefined,owner)).data.data.length,0);
 await req('POST','/inventory/adjustments',{
  storeId:owner.storeId,variantId:id,delta:1,reason:'Opening inventory'
 },owner,201);

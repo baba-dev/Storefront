@@ -1,11 +1,7 @@
 # PR-L2: identity-preserving barcode and label consolidation
 
-Reuses the encoder tables and SVG renderer from PR #29, but keeps the complete main-branch importer, schema, stock guards, and delivery recovery unchanged. Explicit formats reject invalid identifiers rather than padding or altering them. Auto uses Code 128 for legacy printable identifiers that do not validate as EAN/UPC. Generated 20-prefix identifiers are restricted to the merchant's own operation; they are not assigned GS1 GTINs. Allocation is tenant scoped, conditional, and audited in a D1 batch; existing values are not replaced.
+Reuses PR #29 encoder tables and SVG renderer, but preserves the existing catalog importer, stock guards and delivery recovery. Explicit formats reject invalid codes, without padding or changing identifiers. Auto encodes other printable codes using Code 128. Generated 20-prefix codes are merchant-local, not assigned GS1 GTINs.
 
-## Release boundaries
+Migration 0037 creates a tenant-local registry for primary barcodes, SKUs and up to 20 alternate barcodes per variant. Triggers cover inserts and updates including imports and WooCommerce. Cross-variant canonical collisions (ASCII case and zero-prefixed UPC/EAN equivalence) block writes. Existing conflicting data blocks migration; L1 includes a read-only flag. No remote migration performed.
 
-- This slice uses the existing single primary barcode column and its tenant uniqueness index. Multi-barcode aliases and canonical UPC/EAN collision protection across every catalog write path are not implemented. Scanner settings must preserve the stored identifier; do not activate as a general-purpose alias resolver.
-- Existing imports, WooCommerce mapping, inventory costing and tracking are unchanged. No migration is added.
-- Print at 100%, calibrate media, validate quiet zones, physical module size, and scan a sample from every supported printer/scanner combination. Physical scan certification is pending.
-- SVG download is a single vector sample, not a calibrated multi-label page.
-- Require CI, fresh and upgrade D1 regression, tenant/auth negative tests, actual print browser tests, and staging acceptance before release. Do not deploy or merge solely on this document.
+Do not reassign codes while devices are offline. Require full CI, fresh and upgrade migration testing, real browser printing and hardware calibration before release. Physical printer/scanner certification is pending.
