@@ -336,3 +336,25 @@ test('normalized SKU unique index and cross-parent mapping refuse destructive im
  expect(conflicted.data.valid).toBe(false);
  expect(conflicted.data.errors.some(e=>e.code==='CROSS_PARENT_SKU')).toBe(true);
 });
+
+test('alternate UPC/EAN identifier cannot be imported as another variant and cannot mutate inventory',async({request})=>{
+ const m=await registerMerchant(request,'Barcode Collision');
+ const p=await post<{data:{variantId:string}}>(request,'/products',{
+  name:'Barcode Original',sku:unique('BAR-'),priceMinor:300,costMinor:120,currency:'INR'
+ },m);
+ const id=p.data.variantId;
+ await post(request,'/variants/'+id+'/barcode-aliases',{barcode:'036000291452',format:'upca'},m,200);
+ const scan=await get<{data:Array<{id:string;barcodeAliases:string[]}>}>(request,'/variants?barcode=0036000291452');
+ expect(scan.data).toHaveLength(1);
+ expect(scan.data[0]).toMatchObject({id,barcodeAliases:['036000291452']});
+ const conflictSku=unique('CONFLICT-');
+ const key=crypto.randomUUID();
+ const response=await request.post('/api/v1/catalog/imports',{data:{
+  dryRun:false,storeId:m.storeId,existingSkuMode:'strict',stockMode:'add',idempotencyKey:key,
+  products:[{name:'Conflicting item',variants:[{sku:conflictSku,barcode:'0036000291452',priceMinor:400,initialStock:1,stockProvided:true}]}]
+ },headers:{'x-csrf-token':m.csrfToken,'idempotency-key':key}});
+ expect([409,422]).toContain(response.status());
+ const stock=await get<{data:Array<{variantId:string;quantity:number}>}>(request,'/inventory?storeId='+m.storeId);
+ expect(stock.data.find(x=>x.variantId===id)?.quantity??0).toBe(0);
+ expect((await get<{data:Array<{id:string}>}>(request,'/variants?sku='+conflictSku)).data).toHaveLength(0);
+});

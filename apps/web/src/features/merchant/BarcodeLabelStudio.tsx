@@ -12,7 +12,9 @@ import { describeError } from '../../lib/errors';
 
 const presets = {
   roll50: { name: 'Thermal 50 × 25 mm', width: 50, height: 25, cols: 1, rows: 1, page: '50mm 25mm', margin: 0 },
+  roll38: { name: 'Thermal 38 × 25 mm', width: 38, height: 25, cols: 1, rows: 1, page: '38mm 25mm', margin: 0 },
   roll60: { name: 'Thermal 60 × 40 mm', width: 60, height: 40, cols: 1, rows: 1, page: '60mm 40mm', margin: 0 },
+  shelf: { name: 'A4 shelf tags · 14 labels · 90 × 35 mm', width: 90, height: 35, cols: 2, rows: 7, page: 'A4 portrait', margin: 8 },
   a4: { name: 'A4 · 24 labels · 60 × 32 mm', width: 60, height: 32, cols: 3, rows: 8, page: 'A4 portrait', margin: 8 },
 } as const;
 type Item = { product: Product; variant: Variant };
@@ -55,6 +57,10 @@ export function BarcodeLabelStudio({products,onClose}:{products:Product[];onClos
   const [price,setPrice]=useState(true),[sku,setSku]=useState(false);
   const [busy,setBusy]=useState<string|null>(null);
   const [filter,setFilter]=useState('');
+  const [page,setPage]=useState(0);
+  const matching=items.filter(({product,variant})=>[product.name,variant.name,variant.sku,variant.barcode??'',...(variant.barcodeAliases??[])].some(v=>v.toLowerCase().includes(filter.toLowerCase())));
+  const currentPage=Math.min(page,Math.max(0,Math.ceil(matching.length/50)-1));
+  const visible=matching.slice(currentPage*50,(currentPage+1)*50);
   const preset=presets[presetId];
   const chosen=items.filter(({variant})=>(copies[variant.id]??0)>0);
   const total=chosen.reduce((sum,{variant})=>sum+(copies[variant.id]??0),0);
@@ -103,21 +109,22 @@ export function BarcodeLabelStudio({products,onClose}:{products:Product[];onClos
         <div className="row"><Checkbox label="Show price" checked={price} onChange={e=>setPrice(e.target.checked)}/><Checkbox label="Show SKU" checked={sku} onChange={e=>setSku(e.target.checked)}/></div>
         <Banner tone="info" title="Print at actual size (100%)">Generated 20-prefix barcodes are merchant-local identifiers, not manufacturer GTINs. Verify a sample with your scanner before a batch. UPC-A and zero-prefixed EAN-13 scan to the same identifier. Refresh other registers after changing barcode associations.</Banner>
         {total>LIMIT||invalid.length>0?<Banner tone="warn" title="Print job needs review">{total>LIMIT?'Reduce the batch to '+LIMIT+' labels. ':''}{invalid.length?invalid.length+' selected variants have invalid or missing barcodes.':''}</Banner>:null}
-        <div className="row"><Input aria-label="Filter label items" placeholder="Find item, SKU or barcode" value={filter} onChange={e=>setFilter(e.target.value)}/><Button variant="secondary" onClick={()=>setCopies({})}>Clear</Button></div>
+        <div className="row"><Input aria-label="Filter label items" placeholder="Find item, SKU or barcode" value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}/><Button variant="secondary" onClick={()=>setCopies(old=>({...old,...Object.fromEntries(visible.filter(it=>!problem(it,format,preset.width)).map(it=>[it.variant.id,1]))}))}>One each (page)</Button><Button variant="secondary" onClick={()=>setCopies({})}>Clear</Button></div>
         <div className="stack" style={{maxHeight:300,overflow:'auto'}}>
-          {items.filter(({product,variant})=>[product.name,variant.name,variant.sku,variant.barcode??'',...(variant.barcodeAliases??[])].some(v=>v.toLowerCase().includes(filter.toLowerCase()))).map(item=>{
+          {visible.map(item=>{
             const {variant:v,product:p}=item,issue=problem(item,format,preset.width);
             const stored=p.variants.find(x=>x.id===v.id)!;
             const codes=[...new Set([stored.barcode,...(stored.barcodeAliases??[])].filter((x):x is string=>!!x))];
             return <div key={v.id} className="row" style={{justifyContent:'space-between',padding:8,borderBottom:'1px solid var(--line)'}}>
               <div style={{minWidth:0,flex:1}}><strong>{p.name} — {v.name}</strong><div className="muted mono">{v.barcode||'No barcode'} · {v.sku}</div>{issue?<small>{issue}</small>:null}
               {codes.length>1?<Field label="Barcode to print"><Select value={v.barcode??''} onChange={e=>setSelectedCodes(old=>({...old,[v.id]:e.target.value}))}>{codes.map(code=><option key={code} value={code}>{code}</option>)}</Select></Field>:null}
-              {can('catalog:write')?<div className="row" style={{flexWrap:'wrap'}}><Input aria-label={'Additional barcode for '+p.name+' '+v.name} placeholder="Additional barcode" value={aliasDraft[v.id]??''} onChange={e=>setAliasDraft(old=>({...old,[v.id]:e.target.value}))}/><Button size="sm" variant="secondary" disabled={!!busy||!aliasDraft[v.id]} onClick={()=>void changeAlias(item)}>Associate</Button>{(stored.barcodeAliases??[]).filter(code=>code===v.barcode).map(code=><Button key={code} size="sm" variant="ghost" disabled={!!busy} onClick={()=>void changeAlias(item,code)}>Remove alternate</Button>)}</div>:null}</div>
+              {can('catalog:write')?<div className="row" style={{flexWrap:'wrap'}}><Input aria-label={'Additional barcode for '+p.name+' '+v.name} placeholder="Additional barcode" value={aliasDraft[v.id]??''} onChange={e=>setAliasDraft(old=>({...old,[v.id]:e.target.value}))}/><Button size="sm" variant="secondary" disabled={!!busy||!aliasDraft[v.id]} onClick={()=>void changeAlias(item)}>Associate</Button>{(stored.barcodeAliases??[]).filter(code=>code===v.barcode&&code!==stored.barcode).map(code=><Button key={code} size="sm" variant="ghost" disabled={!!busy} onClick={()=>void changeAlias(item,code)}>Remove alternate</Button>)}</div>:null}</div>
               {!stored.barcode&&can('catalog:write')?<Button size="sm" variant="secondary" disabled={!!busy} loading={busy===v.id} onClick={()=>void generate(item)}>Generate internal code</Button>:null}
               <Field label="Copies"><Input aria-label={'Copies for '+p.name+' '+v.name} type="number" min={0} max={LIMIT} value={String(copies[v.id]??0)} onChange={e=>{const n=Number(e.target.value);setCopies(old=>({...old,[v.id]:Number.isFinite(n)?Math.min(LIMIT,Math.max(0,Math.trunc(n))):0}));}} style={{width:76}}/></Field>
             </div>;
           })}
         </div>
+        <div className="row" style={{justifyContent:'space-between'}}><span className="muted">{matching.length} matching variants</span><div className="row"><Button size="sm" variant="secondary" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous</Button><span>{currentPage+1} / {Math.max(1,Math.ceil(matching.length/50))}</span><Button size="sm" variant="secondary" disabled={(currentPage+1)*50>=matching.length} onClick={()=>setPage(currentPage+1)}>Next</Button></div></div>
         <div className="sf-l2-preview">{queue.slice(0,6).map((item,i)=><Label key={i} item={item} preset={preset} format={format} price={price} sku={sku} fmt={fmt}/>)}</div>
       </div>
     </Dialog>

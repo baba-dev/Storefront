@@ -213,7 +213,8 @@
 @media print {
   body:has(> .sf-l2-print) > :not(.sf-l2-print) { display:none !important; }
   .sf-l2-print,.sf-l2-print * { visibility:visible; }
-  .sf-l2-print { display:block; }
+  body:has(> .sf-l2-print) { margin:0 !important; padding:0 !important; }
+  .sf-l2-print { display:block; margin:0; padding:0; }
   .sf-l2-page { display:grid; break-after:page; break-inside:avoid; }
   .sf-l2-page:last-child { break-after:auto; }
   .sf-l2-label { border:0; break-inside:avoid; print-color-adjust:exact; }

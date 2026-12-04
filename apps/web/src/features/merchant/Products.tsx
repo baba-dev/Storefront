@@ -80,7 +80,8 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
             ...(canPrice ? { priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, taxRateBps: parsed[i]!.tax, taxMode: v.taxMode } : {}) };
           if (v.id) {
             const previous=product.variants.find(x=>x.id===v.id);
-            await api.updateVariant(v.id,{...body,barcode:body.barcode===(previous?.barcode??null)?undefined:body.barcode,sku:body.sku===previous?.sku?undefined:body.sku});
+            const {barcode,sku,...other}=body;
+            await api.updateVariant(v.id,{...other,...(barcode===(previous?.barcode??null)?{}:{barcode}),...(sku===previous?.sku?{}:{sku})});
           }
           else {
             if (!canPrice) throw new Error('Only owners or managers can add priced variants.');

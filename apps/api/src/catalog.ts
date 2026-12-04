@@ -106,7 +106,7 @@ catalog.post('/products',async c=>{
 catalog.get('/products/:id',async c=>{
  const p=requirePermission(c,'catalog:read');const item=await c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
  if(!item)fail('NOT_FOUND','Product not found.',404);
- const variants=await c.env.DB.prepare(`SELECT v.id,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,${aliasJson('v')} FROM variants v WHERE v.product_id=? AND v.organization_id=?`).bind(c.req.param('id'),p.organizationId).all<Record<string,unknown>>();
+ const variants=await c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,${aliasJson('v')} FROM variants v WHERE v.product_id=? AND v.organization_id=?`).bind(c.req.param('id'),p.organizationId).all<Record<string,unknown>>();
  const rows=variants.results.map(withAliases);
  return c.json(asData({...item,variants:p.role==='cashier'?rows.map(({costMinor,...row})=>row):rows}));
 });
@@ -133,7 +133,8 @@ catalog.patch('/products/:id',async c=>{
  return c.json(asData({id:row.id,...next}));
 });
 catalog.get('/variants',async c=>{
- const p=requirePermission(c,'catalog:read'),search=(c.req.query('sku')??c.req.query('barcode')??'').slice(0,80),scan=scanCodeKey(search);
+ const p=requirePermission(c,'catalog:read'),search=c.req.query('sku')??c.req.query('barcode')??'',scan=scanCodeKey(search);
+ if(search.length>80)fail('INVALID_BARCODE','Scan code exceeds 80 characters.',422);
  const scanOnly=c.req.query('barcode')!==undefined?1:0;
  const productId=c.req.query('productId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
  const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,${aliasJson('v')}
