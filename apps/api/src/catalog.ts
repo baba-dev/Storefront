@@ -794,6 +794,36 @@ catalog.post('/catalog/imports',async c=>{
   return {prodStart,prod,variantPlans,existingParentId};
  });
 
+ // Review scan identities before a batch can mutate catalog or inventory. The
+ // database triggers remain the authority if another writer races this preview.
+ const codeOwners=new Map<string,{idx:number;variantId:string|undefined}>();
+ for(const item of plan){
+  for(const vp of item.variantPlans){
+   if(vp.action!=='create'&&vp.action!=='update')continue;
+   for(const code of [vp.v.sku,vp.v.barcode]){
+    if(!code)continue;
+    const scanKey=scanCodeKey(code);
+    if(!scanKey)continue;
+    const prior=codeOwners.get(scanKey);
+    if(prior&&prior.idx!==vp.idx){
+     errors.push({index:vp.idx,code:'SCAN_CODE_CONFLICT',message:'A SKU or barcode identifies another variant in this import batch.'});
+    }else{
+     codeOwners.set(scanKey,{idx:vp.idx,variantId:vp.match?.id});
+    }
+   }
+  }
+ }
+ if(codeOwners.size){
+  const codes=await c.env.DB.prepare(`SELECT DISTINCT scan_key AS scanKey,variant_id AS variantId
+   FROM variant_scan_codes WHERE organization_id=? AND scan_key IN (SELECT value FROM json_each(?))`)
+   .bind(p.organizationId,JSON.stringify([...codeOwners.keys()])).all<{scanKey:string;variantId:string}>();
+  for(const code of codes.results){
+   const owner=codeOwners.get(code.scanKey);
+   if(owner&&owner.variantId!==code.variantId)
+    errors.push({index:owner.idx,code:'SCAN_CODE_CONFLICT',message:'A SKU or barcode already identifies another catalog variant.'});
+  }
+ }
+
  if(needsStore&&!body.storeId)fail('STORE_REQUIRED','Store is required for opening stock, stock changes or low-stock thresholds.',422);
  const matchedVariants=[...new Set(plan.flatMap(item=>item.variantPlans
   .filter(vp=>vp.action==='update').map(vp=>vp.match!.id)))];
