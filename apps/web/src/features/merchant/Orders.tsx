@@ -77,6 +77,7 @@ function ReturnDialog({ order, open, onClose }: { order: Order; open: boolean; o
   const [qty, setQty] = useState<Record<string, number>>({});
   const [reason, setReason] = useState(REASONS[0]!);
   const [restock, setRestock] = useState(true);
+  const [dispositions,setDispositions]=useState<Record<string,boolean>>({});
   const [manuallyConfirmed, setManuallyConfirmed] = useState(false);
   const [tender, setTender] = useState<TenderMethod>(order.payments.find((p) => p.amountMinor > 0)?.method ?? 'cash');
   const [key, setKey] = useState(newId);
@@ -85,7 +86,7 @@ function ReturnDialog({ order, open, onClose }: { order: Order; open: boolean; o
   const [error, setError] = useState<FriendlyError | null>(null);
   const [unknown, setUnknown] = useState(false);
   const [done, setDone] = useState(false);
-  useEffect(() => { if (open) { setQty({}); setError(null); setUnknown(false); setDone(false); setKey(newId()); setCashShiftId(null); setManuallyConfirmed(false); } }, [open]);
+  useEffect(() => { if (open) { setQty({}); setRestock(true); setDispositions({}); setReason(REASONS[0]!); setTender(order.payments.find(p=>p.amountMinor>0)?.method??'cash'); setError(null); setUnknown(false); setDone(false); setKey(newId()); setCashShiftId(null); setManuallyConfirmed(false); } }, [open]);
 
   const remaining = (l: OrderLine) => l.quantity - (l.returnedQuantity ?? 0);
   const selected = order.lines.filter((l) => (qty[l.id] ?? 0) > 0);
@@ -101,31 +102,31 @@ function ReturnDialog({ order, open, onClose }: { order: Order; open: boolean; o
         setCashShiftId(registerSessionId);
       }
       return api.returnOrder(order.id, { idempotencyKey: key, registerSessionId: registerSessionId ?? undefined,
-        reason, restock, refundTender: tender, attestedByCashier:tender==='cash'?undefined:manuallyConfirmed, lines: selected.map((l) => ({ orderLineId: l.id, quantity: qty[l.id]! })) });
+        reason, restock, refundTender: tender, attestedByCashier:tender==='cash'?undefined:manuallyConfirmed, lines: selected.map((l) => ({ orderLineId: l.id, quantity: qty[l.id]!, restock: dispositions[l.id]??restock })) });
     },
-    onSuccess: () => { setDone(true); void qc.invalidateQueries({ queryKey: ['order', order.id] }); void qc.invalidateQueries({ queryKey: ['orders'] }); void qc.invalidateQueries({ queryKey: ['inventory'] }); void qc.invalidateQueries({ queryKey: ['report'] }); },
+    onSuccess: () => { setUnknown(false); setDone(true); void qc.invalidateQueries({ queryKey: ['order', order.id] }); void qc.invalidateQueries({ queryKey: ['orders'] }); void qc.invalidateQueries({ queryKey: ['inventory'] }); void qc.invalidateQueries({ queryKey: ['report'] }); },
     onError: (e) => {
       setError(describeError(e));
       if (isOutcomeUnknown(e)) setUnknown(true); // keep the SAME key so a retry cannot refund twice
-      else { setKey(newId()); setCashShiftId(null); }
+      else if(!unknown) { setKey(newId()); setCashShiftId(null); }
     },
   });
 
   return (
-    <Dialog wide open={open} onClose={onClose} title={`Return items — ${order.number}`} dismissible={!mutation.isPending}
-      footer={done ? <Button onClick={onClose}>Done</Button> : <><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button variant="danger" loading={mutation.isPending} disabled={selected.length === 0 || (tender !== 'cash' && !manuallyConfirmed)} onClick={() => mutation.mutate()}>{unknown ? 'Retry safely' : `Refund ~${fmt(refundEstimate)}`}</Button></>}>
+    <Dialog wide open={open} onClose={onClose} title={`Return items — ${order.number}`} dismissible={!mutation.isPending&&!unknown}
+      footer={done ? <Button onClick={onClose}>Done</Button> : <><Button variant="secondary" onClick={onClose} disabled={mutation.isPending||unknown}>Cancel</Button><Button variant="danger" loading={mutation.isPending} disabled={selected.length === 0 || (tender !== 'cash' && !manuallyConfirmed)} onClick={() => mutation.mutate()}>{unknown ? 'Retry safely' : `Refund ~${fmt(refundEstimate)}`}</Button></>}>
       {done ? <Banner tone="success" title="Return recorded by the server." role="status">The order status and stock have been updated.</Banner> : (
         <div className="stack">
           {error ? <Banner tone="danger" title={error.title}>{unknown ? 'We could not confirm whether the refund was recorded. Retrying is safe: it uses the same reference.' : error.message}</Banner> : null}
           <ul className="list">{order.lines.map((l) => (
             <li key={l.id}><div><strong>{l.name}</strong><small style={{ display: 'block' }}>{l.quantity} sold{l.returnedQuantity ? ` · ${l.returnedQuantity} already returned` : ''} · {fmt(l.totalMinor)}</small></div>
-              <Field label="Return qty"><Input type="number" min={0} max={remaining(l)} step={1} disabled={remaining(l) === 0 || unknown} value={qty[l.id] ?? 0} onChange={(e) => setQty({ ...qty, [l.id]: Math.max(0, Math.min(remaining(l), Math.floor(Number(e.target.value) || 0))) })} style={{ width: 100 }} /></Field></li>))}</ul>
+              <Field label="Return qty"><Input type="number" min={0} max={remaining(l)} step={1} disabled={remaining(l) === 0 || unknown || mutation.isPending} value={qty[l.id] ?? 0} onChange={(e) => setQty({ ...qty, [l.id]: Math.max(0, Math.min(remaining(l), Math.floor(Number(e.target.value) || 0))) })} style={{ width: 100 }} /></Field>{(qty[l.id]??0)>0?<Checkbox checked={dispositions[l.id]??restock} onChange={e=>setDispositions(d=>({...d,[l.id]:e.target.checked}))} label={`Restock ${l.name}`} disabled={unknown||mutation.isPending}/>:null}</li>))}</ul>
           <div className="sf-form-grid">
-            <Field label="Reason"><Select value={reason} onChange={(e) => setReason(e.target.value)} disabled={unknown}>{REASONS.map((r) => <option key={r}>{r}</option>)}</Select></Field>
-            <Field label="Refund method" hint="Card and UPI refunds are recorded manually; Storefront does not move money."><Select value={tender} onChange={(e) => setTender(e.target.value as TenderMethod)} disabled={unknown}>{(['cash', 'external_card', 'manual_upi'] as const).map((m) => <option key={m} value={m}>{tenderLabel[m]}</option>)}</Select></Field>
+            <Field label="Reason"><Select value={reason} onChange={(e) => setReason(e.target.value)} disabled={unknown||mutation.isPending}>{REASONS.map((r) => <option key={r}>{r}</option>)}</Select></Field>
+            <Field label="Refund method" hint="Card and UPI refunds are recorded manually; Storefront does not move money."><Select value={tender} onChange={(e) => setTender(e.target.value as TenderMethod)} disabled={unknown||mutation.isPending}>{(['cash', 'external_card', 'manual_upi'] as const).map((m) => <option key={m} value={m}>{tenderLabel[m]}</option>)}</Select></Field>
           </div>
-          {tender !== 'cash' ? <Checkbox checked={manuallyConfirmed} onChange={(event) => setManuallyConfirmed(event.target.checked)} disabled={unknown} label="I confirm this card/UPI refund was completed outside Storefront. Storefront does not transfer or verify the money." /> : null}
-          <Checkbox checked={restock} onChange={(e) => setRestock(e.target.checked)} label="Return items to stock (uncheck for damaged goods)" disabled={unknown} />
+          {tender !== 'cash' ? <Checkbox checked={manuallyConfirmed} onChange={(event) => setManuallyConfirmed(event.target.checked)} disabled={unknown||mutation.isPending} label="I confirm this card/UPI refund was completed outside Storefront. Storefront does not transfer or verify the money." /> : null}
+          <Checkbox checked={restock} onChange={(e) => {setRestock(e.target.checked);setDispositions({});}} label="Return items to stock (uncheck for damaged goods)" disabled={unknown||mutation.isPending} />
         </div>
       )}
     </Dialog>

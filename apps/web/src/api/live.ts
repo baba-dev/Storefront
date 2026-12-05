@@ -570,10 +570,11 @@ export const liveApi: Api = {
         idempotencyKey: body.idempotencyKey, registerSessionId: body.registerSessionId,
         overrideToken: body.overrideToken,
         reason: body.reason, method: body.refundTender, attestedByCashier: body.attestedByCashier,
-        items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: body.restock })),
+        items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: line.restock ?? body.restock })),
       },
     });
-    return normalizeOrder(await one<Order>('/api/v1/orders/' + id));
+    try { return normalizeOrder(await one<Order>('/api/v1/orders/' + id)); }
+    catch { throw new StorefrontApiError('RETURN_DETAIL_UNAVAILABLE','The server recorded the return but could not load the order. Retry the original return reference, not a new refund.',503); }
   },
   reportSummary: async (p) => {
     const [raw, org] = await Promise.all([

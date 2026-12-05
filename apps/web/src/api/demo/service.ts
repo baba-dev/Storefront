@@ -625,7 +625,7 @@ export const demoApi: Api = {
       refund += Math.round(line.totalMinor * rl.quantity / line.quantity);
       const lineTotalCogs = orderCostRec?.items[line.id] ?? ((findVariant(line.variantId)?.v.costMinor ?? 0) * line.quantity);
       const rev = allocateReturnCogs(lineTotalCogs, line.quantity, before, rl.quantity);
-      if (body.restock) {
+      if (rl.restock ?? body.restock) {
         cogsReversedTotal += rev;
         byVariant[line.variantId] = (byVariant[line.variantId] ?? 0) + rev;
         const unit = rev > 0 ? Math.round(rev / rl.quantity) : 0;
