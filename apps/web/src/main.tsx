@@ -7,6 +7,7 @@ import '@storefront/ui/styles.css';
 import './app.css';
 import './polish.css';
 import { App } from './App';
+import { CustomerDisplayScreen } from './features/register/CustomerDisplay';
 import { SessionProvider } from './state/session';
 import { StorefrontApiError } from './lib/api';
 import { applyTheme, usePrefs } from './state/prefs';
@@ -26,8 +27,9 @@ window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', (
 
 const node = document.getElementById('root');
 if (!node) throw new Error('Missing application root');
+const displayOnly=window.location.pathname==='/customer-display';
 createRoot(node).render(
-  <React.StrictMode>
+  displayOnly ? <React.StrictMode><CustomerDisplayScreen /></React.StrictMode> : <React.StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <AnnouncerProvider>
@@ -41,4 +43,4 @@ createRoot(node).render(
     </QueryClientProvider>
   </React.StrictMode>,
 );
-registerServiceWorker();
+if(!displayOnly)registerServiceWorker();
