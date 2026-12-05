@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { can, allocateCogsOutflow } from '@storefront/domain';
+import { can, allocateCogsOutflow, generateInternalEan13, encodeBarcode, scanCodeKey } from '@storefront/domain';
 import { productInputSchema } from '@storefront/contracts';
 import { sha256 } from './security';
 import type { AppEnv, ApiContext } from './types';
@@ -8,6 +8,13 @@ import { asData,apiId,now,fail,jsonBody,pageLimit,parseBody,principal,requirePer
 
 const catalog=new Hono<AppEnv>();
 const id=z.string().uuid();
+const aliasInput=z.object({barcode:z.string().min(1).max(80),format:z.enum(['auto','ean13','upca','ean8','code128']).default('auto')});
+const aliasRemove=z.object({barcode:z.string().min(1).max(80)});
+const aliasJson=(table:string)=>"(SELECT json_group_array(s.code) FROM variant_scan_codes s WHERE s.organization_id="+table+".organization_id AND s.variant_id="+table+".id AND s.kind='alias') AS barcodeAliasesJson";
+function withAliases(row:Record<string,unknown>):Record<string,unknown>{
+ const {barcodeAliasesJson,...rest}=row;
+ return {...rest,barcodeAliases:JSON.parse(String(barcodeAliasesJson??'[]')) as string[]};
+}
 const categoryInput=z.object({name:z.string().trim().min(1).max(100)});
 const variantInput=z.object({
  productId:id, name:z.string().trim().min(1).max(180),
@@ -99,8 +106,9 @@ catalog.post('/products',async c=>{
 catalog.get('/products/:id',async c=>{
  const p=requirePermission(c,'catalog:read');const item=await c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
  if(!item)fail('NOT_FOUND','Product not found.',404);
- const variants=await c.env.DB.prepare('SELECT id,name,sku,barcode,unit,tax_code AS taxCode,price_minor AS priceMinor,cost_minor AS costMinor,tax_rate_bps AS taxRateBps,tax_mode AS taxMode,currency,track_stock AS trackStock FROM variants WHERE product_id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).all();
- return c.json(asData({...item,variants:p.role==='cashier'?variants.results.map(({costMinor,...row})=>row):variants.results}));
+ const variants=await c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,${aliasJson('v')} FROM variants v WHERE v.product_id=? AND v.organization_id=?`).bind(c.req.param('id'),p.organizationId).all<Record<string,unknown>>();
+ const rows=variants.results.map(withAliases);
+ return c.json(asData({...item,variants:p.role==='cashier'?rows.map(({costMinor,...row})=>row):rows}));
 });
 catalog.patch('/products/:id',async c=>{
  const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),productPatch);
@@ -125,13 +133,17 @@ catalog.patch('/products/:id',async c=>{
  return c.json(asData({id:row.id,...next}));
 });
 catalog.get('/variants',async c=>{
- const p=requirePermission(c,'catalog:read'),search=(c.req.query('sku')??c.req.query('barcode')??'').slice(0,80);
+ const p=requirePermission(c,'catalog:read'),search=c.req.query('sku')??c.req.query('barcode')??'',scan=scanCodeKey(search);
+ if(search.length>80)fail('INVALID_BARCODE','Scan code exceeds 80 characters.',422);
+ const scanOnly=c.req.query('barcode')!==undefined?1:0;
  const productId=c.req.query('productId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
- const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock
+ const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,${aliasJson('v')}
  FROM variants v WHERE v.organization_id=? AND (?='' OR v.product_id=?)
- AND (?='' OR v.sku=? OR v.barcode=?) AND v.id>? ORDER BY v.id LIMIT ?`)
- .bind(p.organizationId,productId,productId,search,search,search,cursor,limit+1).all();
- const data=rows.results as Record<string,unknown>[];
+ AND (?='' OR v.id IN (SELECT variant_id FROM variant_scan_codes WHERE organization_id=? AND scan_key=?))
+ AND (?=0 OR EXISTS(SELECT 1 FROM products p WHERE p.id=v.product_id AND p.organization_id=v.organization_id AND p.status='active'))
+ AND v.id>? ORDER BY v.id LIMIT ?`)
+ .bind(p.organizationId,productId,productId,search,p.organizationId,scan,scanOnly,cursor,limit+1).all<Record<string,unknown>>();
+ const data=rows.results.map(withAliases);
  return c.json({data:p.role==='cashier'?data.slice(0,limit).map(({costMinor,...row})=>row):data.slice(0,limit),page:{cursor:data.length>limit?String(data[limit-1]?.id):null}});
 });
 catalog.post('/variants',async c=>{
@@ -150,9 +162,56 @@ catalog.patch('/variants/:id',async c=>{
   requirePermission(c,'catalog:price');
  const row=await c.env.DB.prepare('SELECT * FROM variants WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<Record<string,unknown>>();
  if(!row)fail('NOT_FOUND','Variant not found.',404);
- try{await c.env.DB.prepare('UPDATE variants SET name=?,sku=?,barcode=?,unit=?,tax_code=?,price_minor=?,cost_minor=?,track_stock=?,tax_rate_bps=?,tax_mode=? WHERE id=? AND organization_id=?')
- .bind(body.name??row.name,body.sku===undefined?row.sku:body.sku,body.barcode===undefined?row.barcode:body.barcode,body.unit??row.unit??'pcs',body.taxCode===undefined?row.tax_code:(body.taxCode??null),body.priceMinor??row.price_minor,body.costMinor??row.cost_minor,body.trackStock===undefined?row.track_stock:(body.trackStock?1:0),body.taxRateBps??row.tax_rate_bps,body.taxMode??row.tax_mode,c.req.param('id'),p.organizationId).run();}catch(err){sqlError(err);}
+ try{await c.env.DB.prepare('UPDATE variants SET name=?,sku=CASE WHEN ?=1 THEN ? ELSE sku END,barcode=CASE WHEN ?=1 THEN ? ELSE barcode END,unit=?,tax_code=?,price_minor=?,cost_minor=?,track_stock=?,tax_rate_bps=?,tax_mode=? WHERE id=? AND organization_id=?')
+ .bind(body.name??row.name,body.sku===undefined?0:1,body.sku??null,body.barcode===undefined?0:1,body.barcode??null,body.unit??row.unit??'pcs',body.taxCode===undefined?row.tax_code:(body.taxCode??null),body.priceMinor??row.price_minor,body.costMinor??row.cost_minor,body.trackStock===undefined?row.track_stock:(body.trackStock?1:0),body.taxRateBps??row.tax_rate_bps,body.taxMode??row.tax_mode,c.req.param('id'),p.organizationId).run();}catch(err){sqlError(err);}
  return c.json(asData({id:c.req.param('id'),updated:true}));
+});
+// Allocation is a separate operation: never overwrite an existing barcode or touch price/stock.
+catalog.post('/variants/:id/barcode/generate',async c=>{
+ const p=requirePermission(c,'catalog:write'),variantId=parseBody(c.req.param('id'),id);
+ const db=c.env.DB;
+ const read=()=>db.prepare('SELECT v.barcode FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id WHERE v.id=? AND v.organization_id=? AND p.status=\'active\'').bind(variantId,p.organizationId).first<{barcode:string|null}>();
+ const before=await read();
+ if(!before)fail('NOT_FOUND','Active variant not found.',404);
+ if(before.barcode)return c.json(asData({barcode:before.barcode}));
+ for(let attempt=0;attempt<5;attempt++){
+  const code=generateInternalEan13(),auditId=apiId();
+  // D1 batches are atomic. Conditional update protects concurrent requests.
+  // Also reject existing SKU matches; the existing unique barcode index protects exact duplicates.
+  const results=await db.batch([
+   db.prepare(`UPDATE variants SET barcode=? WHERE id=? AND organization_id=? AND (barcode IS NULL OR barcode='')
+     AND EXISTS (SELECT 1 FROM products WHERE id=variants.product_id AND organization_id=variants.organization_id AND status='active')
+     AND NOT EXISTS (SELECT 1 FROM variant_scan_codes s WHERE s.organization_id=? AND s.scan_key=?)`)
+     .bind(code,variantId,p.organizationId,p.organizationId,scanCodeKey(code)),
+   db.prepare(`INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at)
+    SELECT ?,?,?,'variant.barcode.generated',?,? WHERE changes()=1`).bind(auditId,p.organizationId,p.userId,variantId,now())
+  ]);
+  if(results[0]?.meta.changes===1)return c.json(asData({barcode:code}));
+  const current=await read();
+  if(!current)fail('NOT_FOUND','Active variant not found.',404);
+  if(current.barcode)return c.json(asData({barcode:current.barcode}));
+ }
+ return fail('CONFLICT','Unable to allocate a barcode. Retry.',409);
+});
+catalog.post('/variants/:id/barcode-aliases',async c=>{
+ const p=requirePermission(c,'catalog:write'),variantId=parseBody(c.req.param('id'),id),body=parseBody(await jsonBody(c),aliasInput);
+ try{encodeBarcode(body.barcode,body.format);}catch{fail('INVALID_BARCODE','Invalid barcode or check digit for the selected format.',422);}
+ const db=c.env.DB;
+ if(!await db.prepare('SELECT 1 FROM variants WHERE id=? AND organization_id=?').bind(variantId,p.organizationId).first())fail('NOT_FOUND','Variant not found.',404);
+ try{await db.batch([
+  db.prepare("INSERT INTO variant_scan_codes(organization_id,variant_id,kind,code) SELECT ?,?,'alias',? WHERE NOT EXISTS(SELECT 1 FROM variant_scan_codes WHERE organization_id=? AND variant_id=? AND kind='alias' AND code=?)").bind(p.organizationId,variantId,body.barcode,p.organizationId,variantId,body.barcode),
+  db.prepare("INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) SELECT ?,?,?,'variant.barcode.alias.added',?,? WHERE changes()=1").bind(apiId(),p.organizationId,p.userId,variantId,now())
+ ]);}catch(error){sqlError(error);}
+ return c.json(asData({barcode:body.barcode}));
+});
+catalog.post('/variants/:id/barcode-aliases/remove',async c=>{
+ const p=requirePermission(c,'catalog:write'),variantId=parseBody(c.req.param('id'),id),body=parseBody(await jsonBody(c),aliasRemove),db=c.env.DB;
+ if(!await db.prepare('SELECT 1 FROM variants WHERE id=? AND organization_id=?').bind(variantId,p.organizationId).first())fail('NOT_FOUND','Variant not found.',404);
+ await db.batch([
+  db.prepare("DELETE FROM variant_scan_codes WHERE organization_id=? AND variant_id=? AND kind='alias' AND code=?").bind(p.organizationId,variantId,body.barcode),
+  db.prepare("INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) SELECT ?,?,?,'variant.barcode.alias.removed',?,? WHERE changes()=1").bind(apiId(),p.organizationId,p.userId,variantId,now())
+ ]);
+ return c.json(asData({barcode:body.barcode}));
 });
 catalog.get('/pos/bootstrap',async c=>{
  const p=requirePermission(c,'catalog:read'),storeId=c.req.query('storeId')??'';
@@ -160,11 +219,11 @@ catalog.get('/pos/bootstrap',async c=>{
  const [cats,prods,vars,stockRows]=await Promise.all([
   c.env.DB.prepare('SELECT id,name FROM categories WHERE organization_id=? ORDER BY name').bind(p.organizationId).all(),
   c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE organization_id=? ORDER BY name').bind(p.organizationId).all<Record<string,unknown>>(),
-  c.env.DB.prepare('SELECT id,product_id AS productId,name,sku,barcode,unit,tax_code AS taxCode,price_minor AS priceMinor,cost_minor AS costMinor,tax_rate_bps AS taxRateBps,tax_mode AS taxMode,currency,track_stock AS trackStock FROM variants WHERE organization_id=? ORDER BY id').bind(p.organizationId).all<Record<string,unknown>>(),
+  c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,${aliasJson('v')} FROM variants v WHERE v.organization_id=? ORDER BY v.id`).bind(p.organizationId).all<Record<string,unknown>>(),
   storeId?c.env.DB.prepare('SELECT store_id AS storeId,variant_id AS variantId,quantity,version,low_stock_threshold AS lowStockThreshold FROM stock_balances WHERE organization_id=? AND store_id=?').bind(p.organizationId,storeId).all():Promise.resolve({results:[]})
  ]);
  const byProd=new Map<string,Record<string,unknown>[]>();
- for(const raw of vars.results){
+ for(const raw of vars.results.map(withAliases)){
   const v=p.role==='cashier'?(()=>{const{costMinor,...rest}=raw;return rest;})():raw;
   const pid=String(raw.productId);
   byProd.set(pid,[...(byProd.get(pid)??[]),v]);
@@ -734,6 +793,36 @@ catalog.post('/catalog/imports',async c=>{
   if(hasNew&&!existingParentId)newProductsCount+=1;
   return {prodStart,prod,variantPlans,existingParentId};
  });
+
+ // Review scan identities before a batch can mutate catalog or inventory. The
+ // database triggers remain the authority if another writer races this preview.
+ const codeOwners=new Map<string,{idx:number;variantId:string|undefined}>();
+ for(const item of plan){
+  for(const vp of item.variantPlans){
+   if(vp.action!=='create'&&vp.action!=='update')continue;
+   for(const code of [vp.v.sku,vp.v.barcode]){
+    if(!code)continue;
+    const scanKey=scanCodeKey(code);
+    if(!scanKey)continue;
+    const prior=codeOwners.get(scanKey);
+    if(prior&&prior.idx!==vp.idx){
+     errors.push({index:vp.idx,code:'SCAN_CODE_CONFLICT',message:'A SKU or barcode identifies another variant in this import batch.'});
+    }else{
+     codeOwners.set(scanKey,{idx:vp.idx,variantId:vp.match?.id});
+    }
+   }
+  }
+ }
+ if(codeOwners.size){
+  const codes=await c.env.DB.prepare(`SELECT DISTINCT scan_key AS scanKey,variant_id AS variantId
+   FROM variant_scan_codes WHERE organization_id=? AND scan_key IN (SELECT value FROM json_each(?))`)
+   .bind(p.organizationId,JSON.stringify([...codeOwners.keys()])).all<{scanKey:string;variantId:string}>();
+  for(const code of codes.results){
+   const owner=codeOwners.get(code.scanKey);
+   if(owner&&owner.variantId!==code.variantId)
+    errors.push({index:owner.idx,code:'SCAN_CODE_CONFLICT',message:'A SKU or barcode already identifies another catalog variant.'});
+  }
+ }
 
  if(needsStore&&!body.storeId)fail('STORE_REQUIRED','Store is required for opening stock, stock changes or low-stock thresholds.',422);
  const matchedVariants=[...new Set(plan.flatMap(item=>item.variantPlans

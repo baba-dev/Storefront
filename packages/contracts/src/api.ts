@@ -36,7 +36,7 @@ export type ProductSummary = {
   taxRateBps?: number | null; taxMode?: 'exclusive' | 'inclusive'; currency: string | null; stock: number | null;
 };
 export type Variant = {
-  id: string; productId: string; name: string; sku: string | null; barcode: string | null;
+  id: string; productId: string; name: string; sku: string | null; barcode: string | null; barcodeAliases?: string[];
   unit?: string; taxCode?: string | null;
   priceMinor: MoneyMinor; costMinor?: MoneyMinor; taxRateBps: number; taxMode?: 'exclusive' | 'inclusive';
   currency: string; trackStock: boolean | number;

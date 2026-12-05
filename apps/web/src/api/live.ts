@@ -234,6 +234,9 @@ export const liveApi: Api = {
     if (!match) throw new StorefrontApiError('RELOAD_REQUIRED', 'Variant created. Refresh the catalog to see it.', 409);
     return normalizeVariant(match);
   },
+  addVariantBarcodeAlias: (id,barcode,format) => one<{barcode:string}>('/api/v1/variants/'+encodeURIComponent(id)+'/barcode-aliases',{method:'POST',json:{barcode,format}}),
+  removeVariantBarcodeAlias: (id,barcode) => one<{barcode:string}>('/api/v1/variants/'+encodeURIComponent(id)+'/barcode-aliases/remove',{method:'POST',json:{barcode}}),
+  generateVariantBarcode: (id) => one<{ barcode: string }>('/api/v1/variants/' + encodeURIComponent(id) + '/barcode/generate', { method: 'POST' }),
   updateVariant: async (id, body) => {
     await one('/api/v1/variants/' + id, { method: 'PATCH', json: body });
     const all = await allPages<ServerVariant>('/api/v1/variants', {});
@@ -243,8 +246,7 @@ export const liveApi: Api = {
   },
   findVariantByCode: async (code) => {
     const found = await many<ServerVariant>('/api/v1/variants' + qs({ barcode: code }));
-    const match = found.find((v) => v.barcode === code || v.sku === code);
-    return match ? normalizeVariant(match) : null;
+    return found.length === 1 ? normalizeVariant(found[0]!) : null;
   },
   previewImport: async (input: string | ImportRequest): Promise<ImportPreview> => {
     const [org, stores] = await Promise.all([

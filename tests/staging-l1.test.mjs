@@ -9,12 +9,12 @@ const history=(length=28)=>JSON.stringify([{success:true,results:
 const response=(value)=>JSON.stringify([{success:true,results:[{violations:value}]}]);
 const clean=()=>Object.fromEntries(CHECKS.map(c=>[c.id,response(0)]));
 
-test('L1 matches migration prefix and reports eight pending hashed migrations',()=>{
+test('L1 matches migration prefix and reports nine pending hashed migrations',()=>{
  const p=migrationBaseline(history());
  assert.equal(p.appliedCount,28);
- assert.equal(p.pending.length,8);
+ assert.equal(p.pending.length,9);
  assert.equal(p.pending[0].name,'0029_pos_core_settings.sql');
- assert.equal(p.pending.at(-1).name,'0036_catalog_repeat_deliveries.sql');
+ assert.equal(p.pending.at(-1).name,'0037_variant_scan_codes.sql');
  assert.ok(p.pending.every(x=>/^[a-f0-9]{64}$/.test(x.sha256)));
 });
 test('audit uses only fixed SELECT/CTE statements and never returns records or merchant identifiers',()=>{
@@ -28,7 +28,7 @@ test('audit uses only fixed SELECT/CTE statements and never returns records or m
  }
  const result=audit(history(),clean(),SHA);
  assert.equal(result.decision,'DATA_PREFLIGHT_CLEAN');
- assert.equal(result.schema.pending.length,8);
+ assert.equal(result.schema.pending.length,9);
  assert.equal(result.summary.failed_blockers,0);
  assert.equal(result.summary.review_required,0);
  assert.equal(result.mutation_performed,false);
@@ -36,7 +36,7 @@ test('audit uses only fixed SELECT/CTE statements and never returns records or m
  assert.doesNotMatch(JSON.stringify(result),/fixture-merchant|@example.com/);
 });
 test('migration-blocking SKU, stock, tenant and financial mismatch cannot pass',()=>{
- for(const checkId of ['duplicate_skus','duplicate_categories','transfer_movement_duplicates',
+ for(const checkId of ['scan_code_conflicts','duplicate_skus','duplicate_categories','transfer_movement_duplicates',
   'untracked_on_hand','valuation_seed_overflow','inventory_scope','movement_scope',
   'stock_ledger_mismatch','refund_scope','refund_total_excess','woo_multi_active',
   'open_registers']){

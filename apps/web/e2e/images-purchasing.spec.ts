@@ -169,3 +169,26 @@ test.describe('purchasing', () => {
     await expect(po.locator('.sf-badge', { hasText: /^Received$/ })).toBeVisible();
   });
 });
+
+test('label studio preserves the assigned code, validates symbology and renders an isolated print page', async ({page})=>{
+  await signIn(page);
+  await page.goto('/products');
+  await expect(page.getByRole('row',{name:/Mock mug/})).toBeVisible();
+  await page.getByRole('button',{name:'Print labels'}).click();
+  const dialog=page.getByRole('dialog',{name:'Barcode & sticker label studio'});
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('spinbutton',{name:/Copies for Mock mug/}).fill('2');
+  await expect(dialog.getByRole('button',{name:'Print 2 labels'})).toBeEnabled();
+  await expect(dialog.getByRole('img',{name:'Barcode 4006381333931 (EAN13)'})).toHaveCount(2);
+  await dialog.getByLabel('Symbology').selectOption('upca');
+  await expect(dialog.getByRole('button',{name:'Print 2 labels'})).toBeDisabled();
+  await dialog.getByLabel('Symbology').selectOption('auto');
+  await page.emulateMedia({media:'print'});
+  await expect(page.locator('.sf-l2-print .sf-l2-page')).toHaveCount(2);
+  await expect(page.locator('.sf-l2-print .sf-l2-label').first()).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await page.emulateMedia({media:'screen'});
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(page.locator('.sf-l2-print')).toHaveCount(0);
+});

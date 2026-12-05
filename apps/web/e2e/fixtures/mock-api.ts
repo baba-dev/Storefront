@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import {scanCodeKey,generateInternalEan13} from '@storefront/domain';
 import { derivePasswordKey } from '../../src/lib/passwordKdf';
 
 /**
@@ -7,7 +8,7 @@ import { derivePasswordKey } from '../../src/lib/passwordKdf';
  * It is never shipped in the app bundle.
  */
 export const CSRF = 'csrf-test-token';
-type Variant = { id: string; productId: string; name: string; sku: string; barcode: string; priceMinor: number; currency: string; taxRateBps: number; trackStock: boolean };
+type Variant = { id: string; productId: string; name: string; sku: string; barcode: string; barcodeAliases?: string[]; priceMinor: number; currency: string; taxRateBps: number; trackStock: boolean };
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 export const GOOD_TOKEN = 'g'.repeat(40);
@@ -91,8 +92,16 @@ export function createMockApi(opts: MockOptions = {}) {
       const all = s.products; const half = Math.ceil(all.length / 2);
       return json(route, 200, cursor ? { data: all.slice(half), page: { cursor: null } } : { data: all.slice(0, half), page: { cursor: all.length > 1 ? 'page2' : null } });
     }
+    if(method==='POST'&&/^\/variants\/[^/]+\/barcode(?:\/generate|-aliases(?:\/remove)?)$/.test(path)){
+      const v=s.products.flatMap(p=>p.variants).find(v=>v.id===path.split('/')[2]);
+      if(!v)return json(route,404,{error:{code:'NOT_FOUND',message:'Variant not found'}});
+      if(path.endsWith('/generate')){if(!v.barcode)v.barcode=generateInternalEan13();return json(route,200,{data:{barcode:v.barcode}});}
+      if(path.endsWith('/remove'))v.barcodeAliases=(v.barcodeAliases??[]).filter(x=>x!==body.barcode);
+      else v.barcodeAliases=[...new Set([...(v.barcodeAliases??[]),String(body.barcode)])];
+      return json(route,200,{data:{barcode:body.barcode}});
+    }
     if (path === '/variants' && method === 'GET') { // the real Worker serves variants separately from products
-      const all = s.products.flatMap((p) => p.variants).filter((v) => (!url.searchParams.get('barcode') || v.barcode === url.searchParams.get('barcode')) && (!url.searchParams.get('sku') || v.sku === url.searchParams.get('sku')) && (!url.searchParams.get('productId') || v.productId === url.searchParams.get('productId')));
+      const all = s.products.flatMap((p) => p.variants).filter((v) => (!url.searchParams.get('barcode') || [v.barcode,v.sku,...(v.barcodeAliases??[])].some(code=>scanCodeKey(code)===scanCodeKey(url.searchParams.get('barcode')!))) && (!url.searchParams.get('sku') || v.sku === url.searchParams.get('sku')) && (!url.searchParams.get('productId') || v.productId === url.searchParams.get('productId')));
       const cursor = url.searchParams.get('cursor'); const half = Math.ceil(all.length / 2);
       return json(route, 200, cursor ? { data: all.slice(half), page: { cursor: null } } : { data: all.slice(0, half), page: { cursor: all.length > 1 ? 'vpage2' : null } });
     }

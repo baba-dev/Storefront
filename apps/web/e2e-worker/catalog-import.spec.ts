@@ -317,7 +317,7 @@ test('job receipt survives interrupted upload and blocks a changed or foreign pa
  }finally{await foreignClient.dispose();}
 });
 
-test('normalized SKU unique index and cross-parent mapping refuse destructive imports',async({request})=>{
+test('normalized SKU, cross-parent mapping and UPC/EAN aliases refuse destructive imports',async({request})=>{
  const m=await registerMerchant(request,'Import Conflicts');
  const sku=unique('CASE-');
  await post(request,'/products',{name:'Unique',sku,currency:'INR',priceMinor:500},m);
@@ -335,4 +335,31 @@ test('normalized SKU unique index and cross-parent mapping refuse destructive im
  },m,200);
  expect(conflicted.data.valid).toBe(false);
  expect(conflicted.data.errors.some(e=>e.code==='CROSS_PARENT_SKU')).toBe(true);
+
+ // Reuse the same tenant to stay inside the production signup rate limit.
+ {
+ const p=await post<{data:{variantId:string}}>(request,'/products',{
+  name:'Barcode Original',sku:unique('BAR-'),priceMinor:300,costMinor:120,currency:'INR'
+ },m);
+ const id=p.data.variantId;
+ await post(request,'/variants/'+id+'/barcode-aliases',{barcode:'036000291452',format:'upca'},m,200);
+ const scan=await get<{data:Array<{id:string;barcodeAliases:string[]}>}>(request,'/variants?barcode=0036000291452');
+ expect(scan.data).toHaveLength(1);
+ expect(scan.data[0]).toMatchObject({id,barcodeAliases:['036000291452']});
+ const conflictSku=unique('CONFLICT-');
+ const key=crypto.randomUUID();
+ const conflicting={storeId:m.storeId,existingSkuMode:'strict',stockMode:'add',
+  products:[{name:'Conflicting item',variants:[{sku:conflictSku,barcode:'0036000291452',priceMinor:400,initialStock:1,stockProvided:true}]}]};
+ const preview=await post<{data:{valid:boolean;errors:Array<{code:string}>}}>(request,
+  '/catalog/imports',{...conflicting,dryRun:true},m,200);
+ expect(preview.data.valid).toBe(false);
+ expect(preview.data.errors).toContainEqual(expect.objectContaining({code:'SCAN_CODE_CONFLICT'}));
+ const response=await post<{data:{valid:boolean;errors:Array<{code:string}>}}>(request,
+  '/catalog/imports',{...conflicting,dryRun:false,idempotencyKey:key},m,200,key);
+ expect(response.data.valid).toBe(false);
+ expect(response.data.errors).toContainEqual(expect.objectContaining({code:'SCAN_CODE_CONFLICT'}));
+ const stock=await get<{data:Array<{variantId:string;quantity:number}>}>(request,'/inventory?storeId='+m.storeId);
+ expect(stock.data.find(x=>x.variantId===id)?.quantity??0).toBe(0);
+ expect((await get<{data:Array<{id:string}>}>(request,'/variants?sku='+conflictSku)).data).toHaveLength(0);
+ }
 });

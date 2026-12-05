@@ -32,7 +32,7 @@ export type TeamMember = { id: Id; name: string; email: string; role: Storefront
 export type TeamOperator = { id: Id; email: string; name: string; role: StorefrontRole; hasPin: boolean };
 export type Category = { id: Id; name: string };
 export type Variant = {
-  id: Id; productId: Id; name: string; sku: string; barcode?: string | null;
+  id: Id; productId: Id; name: string; sku: string; barcode?: string | null; barcodeAliases?: string[];
   priceMinor: Money; costMinor?: Money; currency: string; unit?: string; taxCode?: string | null;
   taxRateBps?: number; taxMode?: 'exclusive' | 'inclusive'; trackStock: boolean; allowBackorder?: boolean;
 };
@@ -258,6 +258,9 @@ export interface Api {
   }): Promise<Product>;
   updateProduct(id: Id, body: Partial<Pick<Product, 'name' | 'categoryId' | 'brand' | 'description' | 'active'>>): Promise<Product>;
   createVariant(body: { productId: Id } & Omit<Variant, 'id' | 'productId'>): Promise<Variant>;
+  generateVariantBarcode(id: Id): Promise<{ barcode: string }>;
+  addVariantBarcodeAlias(id: Id, barcode: string, format: 'auto'|'ean13'|'upca'|'ean8'|'code128'): Promise<{barcode:string}>;
+  removeVariantBarcodeAlias(id: Id, barcode: string): Promise<{barcode:string}>;
   updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'costMinor' | 'unit' | 'taxCode' | 'taxRateBps' | 'taxMode' | 'trackStock'>>): Promise<Variant>;
   findVariantByCode(code: string): Promise<Variant | null>;
   previewImport(input: string | ImportRequest): Promise<ImportPreview>;

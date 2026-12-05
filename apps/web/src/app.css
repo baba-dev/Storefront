@@ -203,3 +203,19 @@
 .photo-row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 .photo-preview { width: 96px; height: 96px; flex: none; border-radius: 14px; overflow: hidden; }
 .photo-preview > span { width: 100%; height: 100%; }
+
+/* Barcode label studio: dedicated print portal; do not alter receipt printing. */
+.sf-l2-preview { display:flex; flex-wrap:wrap; gap:12px; overflow:auto; }
+.sf-l2-label { display:flex; flex-direction:column; justify-content:space-between; align-items:center; box-sizing:border-box; padding:1mm 2mm; background:white; color:black; overflow:hidden; border:1px solid #ddd; font:10px/1.15 sans-serif; }
+.sf-l2-label strong,.sf-l2-label small { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sf-l2-label svg { flex:none; max-width:100%; }
+.sf-l2-print { display:none; }
+@media print {
+  body:has(> .sf-l2-print) > :not(.sf-l2-print) { display:none !important; }
+  .sf-l2-print,.sf-l2-print * { visibility:visible; }
+  body:has(> .sf-l2-print) { margin:0 !important; padding:0 !important; }
+  .sf-l2-print { display:block; margin:0; padding:0; }
+  .sf-l2-page { display:grid; break-after:page; break-inside:avoid; }
+  .sf-l2-page:last-child { break-after:auto; }
+  .sf-l2-label { border:0; break-inside:avoid; print-color-adjust:exact; }
+}

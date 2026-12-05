@@ -43,6 +43,9 @@ export function now():number{return Math.floor(Date.now()/1000);}
 export function apiId():string{return crypto.randomUUID();}
 export function sqlError(error:unknown):never {
  const raw=String(error instanceof Error?error.message:error);
+ if(raw.includes('SCAN_CODE_CONFLICT'))return fail('SCAN_CODE_CONFLICT','This barcode or SKU belongs to another variant.',409);
+ if(raw.includes('SCAN_ALIAS_LIMIT'))return fail('SCAN_ALIAS_LIMIT','A variant can have at most 20 alternate barcodes.',409);
+ if(raw.includes('SCAN_CODE_SCOPE'))return fail('NOT_FOUND','Variant not found.',404);
  if(raw.includes('PLAN_LIMIT')) return fail('PLAN_LIMIT','Your plan limit has been reached.',403);
  if(raw.includes('INSUFFICIENT_STOCK')) return fail('STOCK_CONFLICT','Insufficient stock to complete this operation.',409);
  if(raw.includes('STOCK_TRACKING_IN_USE'))return fail('STOCK_TRACKING_IN_USE','Cannot disable stock tracking while this item has inventory in any store. Reconcile all outstanding units first.',409);
