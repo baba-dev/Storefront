@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
+import { Check, Clock, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
 import { Banner, Button, Dialog, Dropdown, EmptyState, LoadingBlock, SearchInput, StatusBadge, useAnnounce, useToast } from '@storefront/ui';
 import { StorefrontApiError } from '../../lib/api';
 import { useSession } from '../../state/session';
@@ -195,6 +195,7 @@ export function Register() {
 
   const registerName = storeRegisters.find((r) => r.id === validRegisterId)?.name ?? 'Register';
   const blocked = !scope ? 'Select a register' : undefined;
+  const quantityByVariant = new Map(cart.lines.map((line) => [line.variantId, line.quantity]));
   const stockRows = Array.isArray(stockConflict) ? (stockConflict as { variantId?: string; name?: string; available?: number }[]) : [];
 
   return (
@@ -237,10 +238,12 @@ export function Register() {
                 const avail = stockQ.data?.get(p.variantId);
                 const out = p.trackStock && !p.allowBackorder && avail !== undefined && avail <= 0;
                 const low = p.trackStock && avail !== undefined && avail > 0 && avail <= 5;
+                const inCart = quantityByVariant.get(p.variantId) ?? 0;
                 return (
                   <li key={p.variantId}>
-                    <button type="button" className="product-card" style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
+                    <button type="button" className="product-card" data-in-cart={inCart > 0} style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
                       <ProductArtwork name={p.productName} variantId={p.variantId} imageUrl={p.imageUrl} />
+                      {inCart > 0 ? <span className="product-cart-count" aria-hidden="true"><Check size={14} />{inCart} in cart</span> : null}
                       <span className="product-body">
                         <strong>{p.productName}</strong>
                         <small>{p.variantName && p.variantName !== 'Default' ? p.variantName : p.sku}</small>

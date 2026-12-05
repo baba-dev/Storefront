@@ -1,4 +1,4 @@
-/* Storefront design system — Warm Minimal.
+/* Storefront design system — Obsidian Ember.
    Tokens first (light + true dark), then primitives. Spacing follows a 4/8pt grid.
    Interactive targets are >= 44px by default (--hit). */
 :root {
@@ -6,45 +6,50 @@
   font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased;
 
-  --canvas: #f8f7f3; --surface: #ffffff; --surface-soft: #f2f2ec; --surface-raised: #ffffff;
-  --line: #e2e5dc; --line-strong: #c3cbc2;
-  --ink: #1f2b24; --ink-soft: #3d4a41; --muted: #5a665d;           /* muted on surface: 5.9:1 */
-  --green: #1f5a3f; --green-soft: #e6f2ea;                          /* green on white: 8.2:1 */
-  --accent: #245a40; --accent-hover: #1a4631; --on-accent: #ffffff;
+  --canvas: #f7f7f8; --surface: #ffffff; --surface-soft: #f1f1f3; --surface-raised: #ffffff;
+  --line: #e4e4e7; --line-strong: #a1a1aa;
+  --ink: #141414; --ink-soft: #343434; --muted: #555555;           /* muted on surface: 5.9:1 */
+  /* ERP brand primitives, with contrast-safe functional action colors. */
+  --erp-orange: oklch(0.66 0.17 52); --erp-orange-strong: oklch(0.55 0.19 48); --erp-orange-soft: oklch(0.96 0.04 65);
+  --brand: #9a3b0d; --brand-soft: #fff0e5; --brand-edge: #ce6b32; --accent-end: #b4470d;
+  --green: var(--brand); --green-soft: var(--brand-soft); /* compatibility aliases, not semantic status colors */
+  --gloss: inset 0 1px 0 rgba(255,255,255,.85); --control-shadow: 0 2px 5px rgba(0,0,0,.07);
+  --accent: #a83e0c; --accent-hover: #903209; --on-accent: #ffffff;
   --danger: #a3302b; --danger-soft: #fbeceb; --on-danger: #ffffff;   /* 6.6:1 on white */
   --warn: #8a5a12; --warn-soft: #fff3dc;                             /* 5.4:1 on warn-soft */
   --info: #2b5f8a; --info-soft: #e8f1f9;
   --success: #1f6b43; --success-soft: #e3f3e9;
   --demo: #5b3fa3; --demo-soft: #efe9fb; --demo-stripe: #d9cdf5;
-  --focus: #1b6fd1;
-  --overlay: rgba(14, 24, 18, .55);
-  --shadow: 0 12px 30px rgba(39, 52, 44, .06);
-  --shadow-pop: 0 18px 50px rgba(15, 28, 20, .22);
+  --focus: #a83e0c;
+  --overlay: rgba(0, 0, 0, .55);
+  --shadow: 0 12px 30px rgba(0, 0, 0, .055);
+  --shadow-pop: 0 18px 50px rgba(0, 0, 0, .22);
 
   --radius-sm: 8px; --radius: 12px; --radius-lg: 18px;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
   --hit: 44px;
-  --ease: cubic-bezier(.2, .7, .2, 1); --dur: 160ms;
+  --ease: cubic-bezier(.2, 0, 0, 1); --dur: 150ms; --dur-base: 220ms; --dur-slow: 320ms;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #111713; --surface: #18201b; --surface-soft: #202b24; --surface-raised: #1d2721;
-  --line: #2f3d34; --line-strong: #455548;
-  --ink: #edf2ec; --ink-soft: #d0dad1; --muted: #a3b2a6;
-  --green: #84c29d; --green-soft: #243b2e;
-  --accent: #7fc096; --accent-hover: #98d0ad; --on-accent: #0c1710;
+  --canvas: #050505; --surface: #101010; --surface-soft: #1a1a1a; --surface-raised: #202020;
+  --line: #303030; --line-strong: #777777;
+  --ink: #ffffff; --ink-soft: #f0f0f0; --muted: #d6d6d6;
+  --brand: #ffb780; --brand-soft: #241a15; --brand-edge: #f29a5b;
+  --gloss: inset 0 1px 0 rgba(255,255,255,.09); --control-shadow: 0 3px 10px rgba(0,0,0,.3);
+  --accent: #a83e0c; --accent-hover: #903209; --on-accent: #ffffff;
   --danger: #f0928c; --danger-soft: #3a2220; --on-danger: #1b0b0a;
   --warn: #e8bd6f; --warn-soft: #3a2f17;
   --info: #8fc0ec; --info-soft: #1d2f3f;
   --success: #86d0a2; --success-soft: #1f3a2a;
   --demo: #c2b0f2; --demo-soft: #2b2342; --demo-stripe: #3a2f5c;
-  --focus: #7fb4f5;
+  --focus: #ffb780;
   --overlay: rgba(0, 0, 0, .65);
   --shadow: 0 12px 30px rgba(0, 0, 0, .25);
   --shadow-pop: 0 18px 50px rgba(0, 0, 0, .5);
 }
 @media (prefers-reduced-motion: reduce) {
-  :root { --dur: 0ms; }
+  :root { --dur: 0ms; --dur-base: 0ms; --dur-slow: 0ms; }
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
 }
 
@@ -119,7 +124,7 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
 .sf-panel-body { padding: 4px 22px 22px; }
 .sf-stat { padding: 20px 22px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); min-width: 0; }
 .sf-stat-top { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 13px; gap: 8px; }
-.sf-stat-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: var(--green-soft); color: var(--green); flex: none; }
+.sf-stat-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: var(--brand-soft); color: var(--brand); flex: none; }
 .sf-stat-value { font-size: 26px; font-weight: 720; letter-spacing: -.8px; margin: 10px 0 4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .sf-stat-note { font-size: 12px; color: var(--muted); }
 .sf-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 650; background: var(--surface-soft); color: var(--ink-soft); white-space: nowrap; }
@@ -138,11 +143,10 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
 .sf-banner-success { background: var(--success-soft); color: var(--success); border-color: color-mix(in srgb, var(--success) 30%, transparent); }
 .sf-banner-demo { background: var(--demo-soft); color: var(--demo); border-color: color-mix(in srgb, var(--demo) 40%, transparent); }
 .sf-empty { text-align: center; display: flex; flex-direction: column; align-items: center; padding: 48px 20px; gap: 8px; }
-.sf-empty-icon { width: 64px; height: 64px; border-radius: 18px; background: var(--green-soft); color: var(--green); display: grid; place-items: center; margin-bottom: 8px; }
+.sf-empty-icon { width: 64px; height: 64px; border-radius: 18px; background: var(--brand-soft); color: var(--brand); display: grid; place-items: center; margin-bottom: 8px; }
 .sf-empty p { color: var(--muted); max-width: 420px; font-size: 13px; line-height: 1.65; }
 .sf-empty-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; justify-content: center; }
-.sf-skeleton { display: block; border-radius: 8px; background: linear-gradient(90deg, var(--surface-soft) 25%, var(--line) 37%, var(--surface-soft) 63%); background-size: 400% 100%; animation: sf-shimmer 1.4s ease infinite; min-height: 14px; }
-@keyframes sf-shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+.sf-skeleton { display: block; border-radius: 8px; background: var(--surface-soft); animation: sf-fade var(--dur) var(--ease) both; min-height: 14px; }
 
 /* Dialog + sheet */
 .sf-backdrop { position: fixed; inset: 0; background: var(--overlay); z-index: 200; display: flex; align-items: center; justify-content: center; padding: 16px; animation: sf-fade var(--dur) var(--ease); }
@@ -180,7 +184,7 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
 /* Tabs + menus + combobox */
 .sf-tabs-list { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .sf-tab { background: transparent; border: 0; border-bottom: 3px solid transparent; min-height: var(--hit); padding: 0 16px; color: var(--muted); font-weight: 650; white-space: nowrap; }
-.sf-tab[aria-selected="true"] { color: var(--green); border-bottom-color: var(--green); }
+.sf-tab[aria-selected="true"] { color: var(--brand); border-bottom-color: var(--brand); }
 .sf-tab:hover { color: var(--ink); }
 .sf-tabpanel { padding-top: 20px; }
 .sf-menu-wrap { position: relative; display: inline-block; }
@@ -189,14 +193,14 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
 .sf-menu.sf-up { top: auto; bottom: calc(100% + 6px); }
 .sf-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0 12px; border: 0; background: transparent; border-radius: 8px; text-align: left; color: var(--ink); }
 .sf-menu-item:hover, .sf-menu-item:focus-visible { background: var(--surface-soft); }
-.sf-menu-item[aria-checked="true"], .sf-menu-item[aria-current="true"] { color: var(--green); font-weight: 650; }
+.sf-menu-item[aria-checked="true"], .sf-menu-item[aria-current="true"] { color: var(--brand); font-weight: 650; }
 .sf-menu-label { padding: 8px 12px 4px; font-size: 11px; letter-spacing: 1px; color: var(--muted); font-weight: 700; text-transform: uppercase; }
 .sf-menu-sep { height: 1px; background: var(--line); margin: 6px 0; }
 .sf-popover { position: absolute; z-index: 150; top: calc(100% + 6px); left: 0; min-width: 260px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-pop); padding: 14px; }
 .sf-combo { position: relative; }
 .sf-listbox { position: absolute; z-index: 150; left: 0; right: 0; top: calc(100% + 4px); max-height: 280px; overflow: auto; margin: 0; padding: 6px; list-style: none; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-pop); }
 .sf-option { padding: 10px 12px; border-radius: 8px; cursor: pointer; display: flex; flex-direction: column; min-height: 40px; justify-content: center; }
-.sf-option[aria-selected="true"] { background: var(--green-soft); color: var(--green); }
+.sf-option[aria-selected="true"] { background: var(--brand-soft); color: var(--brand); }
 .sf-option small { color: var(--muted); }
 .sf-option-empty { padding: 12px; color: var(--muted); font-size: 13px; }
 
@@ -204,7 +208,7 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
 .sf-keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .sf-key { min-height: 56px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--surface); font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .sf-key:hover:not(:disabled) { background: var(--surface-soft); }
-.sf-key:active:not(:disabled) { background: var(--green-soft); }
+.sf-key:active:not(:disabled) { background: var(--brand-soft); }
 .sf-key-util { color: var(--muted); font-size: 14px; }
 
 /* Print */

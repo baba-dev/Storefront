@@ -139,3 +139,22 @@ test.describe('demo sandbox + register', () => {
     await expect(page.getByRole('dialog', { name: 'Stock changed' })).toContainText('Nothing was charged');
   });
 });
+
+ test('Obsidian Ember cart indicator follows actual quantity and theme toggle preserves the sale', async ({ page }) => {
+  await enterDemo(page); await openShift(page);
+  const product = page.getByRole('button', { name: /Wireless earbuds/ });
+  await product.click();
+  await expect(product).toHaveAttribute('data-in-cart', 'true');
+  await expect(product.locator('.product-cart-count')).toHaveText('1 in cart');
+  await product.click();
+  await expect(product.locator('.product-cart-count')).toHaveText('2 in cart');
+  const total = await cartTotal(page).innerText();
+  const theme = await page.locator('html').getAttribute('data-theme');
+  await page.getByRole('button', { name: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme === 'dark' ? 'light' : 'dark');
+  await expect(cartTotal(page)).toHaveText(total);
+  await page.getByRole('button', { name: /Decrease quantity/ }).first().click();
+  await expect(product.locator('.product-cart-count')).toHaveText('1 in cart');
+  await page.getByRole('button', { name: /Remove Wireless earbuds/ }).click();
+  await expect(product).toHaveAttribute('data-in-cart', 'false');
+ });
