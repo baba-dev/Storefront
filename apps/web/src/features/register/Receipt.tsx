@@ -1,23 +1,24 @@
 import { useState } from 'react';
-import { Copy, Printer, Share2, Banknote } from 'lucide-react';
+import { Copy, Printer, Share2 } from 'lucide-react';
 import { Button, Select, useToast } from '@storefront/ui';
 import type { Receipt as ReceiptData } from '../../api';
-import { receiptText, tenderLabel } from '../../lib/receipt-text';
+import { giftReceiptText, receiptText, tenderLabel } from '../../lib/receipt-text';
 import { useMoney } from '../../components/useMoney';
 import { useSession } from '../../state/session';
 import { useLineLabels } from '../../lib/useLineLabels';
 import { usePrefs } from '../../state/prefs';
-import { kickCashDrawerHardware, printEscPosReceipt } from '../../lib/printer';
+import { printEscPosReceipt } from '../../lib/printer';
 
 export type Paper = 'thermal' | 'a4';
 const PAPER_KEY = 'storefront-paper';
 const readPaper = (): Paper => { try { return localStorage.getItem(PAPER_KEY) === 'a4' ? 'a4' : 'thermal'; } catch { return 'thermal'; } };
 
 /** Receipt rendered ONLY from server-provided data (or clearly flagged as provisional). */
-export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy }: { receipt: ReceiptData; paper: Paper; demo?: boolean; provisionalLabel?: string; printCopy?: boolean }) {
+export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy, gift }: { receipt: ReceiptData; paper: Paper; demo?: boolean; provisionalLabel?: string; printCopy?: boolean; gift?: boolean }) {
   const { fmt } = useMoney();
   const o = receipt.order;
   const labelOf = useLineLabels(o.lines);
+  if(gift&&!provisionalLabel)return <div className="receipt" data-paper={paper} data-testid={printCopy?undefined:'receipt'}>{giftReceiptText(receipt,{demo}).split('\n').map((line,i)=><div key={i} style={{overflowWrap:'anywhere',marginBottom:4}}>{line}</div>)}</div>;
   return (
     <div className="receipt" data-paper={paper} data-testid={printCopy ? undefined : 'receipt'}>
       {demo ? <div className="r-flag">DEMO — NOT A REAL SALE</div> : null}
@@ -61,14 +62,16 @@ export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy 
 export function ReceiptActions({ receipt, provisionalLabel }: { receipt: ReceiptData; provisionalLabel?: string }) {
   const { fmt } = useMoney();
   const { mode } = useSession();
-  const { printerTransport, printerCols, autoKickDrawer } = usePrefs();
+  const { printerTransport, printerCols } = usePrefs();
   const toast = useToast();
   const [paper, setPaper] = useState<Paper>(readPaper);
   const [printing, setPrinting] = useState(false);
+  const [gift,setGift]=useState(false);
   const demo = mode === 'demo';
-  const text = receiptText(receipt, fmt, { demo });
+  const canShare = !provisionalLabel && ['completed','partially_returned','returned'].includes(receipt.order.status);
+  const giftMode=canShare&&gift;
+  const text = giftMode ? giftReceiptText(receipt,{demo}) : receiptText(receipt, fmt, { demo });
   const choose = (p: Paper) => { setPaper(p); try { localStorage.setItem(PAPER_KEY, p); } catch { /* ignore */ } };
-  const hasCash = receipt.order.payments.some((p) => p.method === 'cash' && p.amountMinor > 0);
 
   const printThermal = async () => {
     setPrinting(true);
@@ -76,7 +79,7 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
       await printEscPosReceipt(receipt, fmt, {
         transport: printerTransport,
         widthCols: printerCols,
-        openDrawer: autoKickDrawer && hasCash,
+        openDrawer: false, // Receipt copies never pulse the drawer.
         demo,
       });
       toast.show('Sent to thermal printer');
@@ -89,33 +92,31 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
 
   return (
     <div className="stack sf-no-print">
-      <ReceiptView receipt={receipt} paper="thermal" demo={demo} provisionalLabel={provisionalLabel} />
+      <ReceiptView receipt={receipt} paper="thermal" demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} />
       <div className="row" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
+        {canShare?<Select aria-label="Receipt type" value={giftMode?'gift':'standard'} onChange={e=>setGift(e.target.value==='gift')} style={{width:'auto'}}><option value="standard">Standard receipt</option><option value="gift">Gift receipt (no prices)</option></Select>:null}
         <label className="sr-only sf-sr-only" htmlFor="paper">Paper size</label>
         <Select id="paper" value={paper} onChange={(e) => choose(e.target.value as Paper)} style={{ width: 'auto' }}>
           <option value="thermal">Thermal (80 mm)</option><option value="a4">A4</option>
         </Select>
-        <Button variant="secondary" icon={<Printer size={18} aria-hidden />} onClick={() => window.print()}>Print / Save PDF</Button>
-        {printerTransport !== 'browser' ? (
+        <Button variant="secondary" icon={<Printer size={18} aria-hidden />} disabled={!canShare} onClick={() => window.print()}>Print / Save PDF</Button>
+        {printerTransport !== 'browser' && canShare && !giftMode ? (
           <>
             <Button variant="primary" loading={printing} icon={<Printer size={18} aria-hidden />} onClick={() => void printThermal()}>
               ESC/POS Print
             </Button>
-            <Button variant="secondary" icon={<Banknote size={18} aria-hidden />} onClick={async () => {
-              try { await kickCashDrawerHardware(printerTransport); toast.show('Drawer pulse sent'); }
-              catch (e) { toast.show(e instanceof Error ? e.message : 'Drawer kick failed', 'danger'); }
-            }}>Open drawer</Button>
+
           </>
         ) : null}
-        <Button variant="secondary" icon={typeof navigator.share === 'function' ? <Share2 size={18} aria-hidden /> : <Copy size={18} aria-hidden />}
+        <Button disabled={!canShare} variant="secondary" icon={typeof navigator.share === 'function' ? <Share2 size={18} aria-hidden /> : <Copy size={18} aria-hidden />}
           onClick={async () => {
             try {
-              if (typeof navigator.share === 'function') await navigator.share({ title: `Receipt ${receipt.order.number}`, text });
+              if (typeof navigator.share === 'function') await navigator.share({ title: `${giftMode?'Gift receipt':'Receipt'} ${receipt.order.number}`, text });
               else { await navigator.clipboard.writeText(text); toast.show('Receipt copied to clipboard'); }
             } catch { /* user cancelled share */ }
           }}>{typeof navigator.share === 'function' ? 'Share' : 'Copy text'}</Button>
       </div>
-      <div className="receipt-sheet" data-paper={paper} aria-hidden="true"><ReceiptView receipt={receipt} paper={paper} demo={demo} provisionalLabel={provisionalLabel} printCopy /></div>
+      <div className="receipt-sheet" data-paper={paper} aria-hidden="true"><ReceiptView receipt={receipt} paper={paper} demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} printCopy /></div>
     </div>
   );
 }

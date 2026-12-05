@@ -27,3 +27,13 @@ export function receiptText(r: Receipt, fmt: (minor: number) => string, opts: { 
   ];
   return lines.join('\n');
 }
+
+/** Gift receipt is explicitly non-fiscal. Whitelist fields rather than redacting a full receipt. */
+export function giftReceiptText(r:Receipt,opts:{demo?:boolean}={}):string{
+ const o=r.order;
+ return [ ...(opts.demo?['*** DEMO — NOT A REAL SALE ***']:[]),r.organization.name,r.store.name,'GIFT RECEIPT — NOT A TAX INVOICE',
+  'Original receipt '+o.number,new Date(o.createdAt).toLocaleString(),
+  ...o.lines.map(l=>`${l.quantity} × ${l.name}${l.returnedQuantity? ` (${l.returnedQuantity} returned)`:''}`),
+  'Present the original receipt reference to the merchant. Returns are subject to store policy.'
+ ].join('\n');
+}
