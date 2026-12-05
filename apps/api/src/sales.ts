@@ -561,7 +561,12 @@ sales.post('/checkout', async c => {
       'A manager already reconciled this offline payment. Do not replay it or take payment again.', 409);
     const msg = String(err);
     if (msg.includes('SESSION_CLOSED')) fail('SESSION_CLOSED', 'Register was closed before checkout completed.', 409);
-    if(msg.includes('CHECK constraint failed')&&msg.includes('kind'))fail('QUOTE_CHANGED','The catalog or inventory changed during checkout. No order was committed.',409);
+    if(msg.includes('CHECK constraint failed')&&msg.includes('kind')){
+      const fresh=await checkoutCatalog(c,body,session.storeId);
+      if(body.lines.some(line=>{const v=fresh.variants.get(line.variantId);return v?.trackStock&&v.available<line.quantity;}))
+        fail('STOCK_CONFLICT','Insufficient inventory for this sale.',409);
+      fail('QUOTE_CHANGED','The catalog or inventory changed during checkout. No order was committed.',409);
+    }
     sqlError(err);
   }
   const created = await c.env.DB.prepare('SELECT order_number AS orderNumber FROM orders WHERE id=?').bind(orderId).first<{ orderNumber: string | null }>();
