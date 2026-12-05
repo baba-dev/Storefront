@@ -6,7 +6,7 @@ import {
 } from '@storefront/ui';
 import { usePrefs } from '../../state/prefs';
 
-const swatches = ['canvas', 'surface', 'surface-soft', 'line', 'ink', 'muted', 'green', 'green-soft', 'accent', 'danger', 'warn', 'info', 'success', 'demo'];
+const swatches = ['canvas', 'surface', 'surface-soft', 'line', 'ink', 'muted', 'brand', 'brand-soft', 'erp-orange', 'accent', 'danger', 'warn', 'info', 'success', 'demo'];
 function ToastDemo() { const t = useToast(); return <div className="row"><Button variant="secondary" onClick={() => t.show('Saved')}>Toast</Button><Button variant="secondary" onClick={() => t.show('Something failed', 'danger')}>Error toast</Button></div>; }
 
 /** Living component gallery (route /gallery). Doubles as a visual-regression and contrast review surface. */
@@ -17,9 +17,9 @@ export function Gallery() {
   return (
     <ToastProvider>
       <main className="page" id="main">
-        <div className="page-head"><div><div className="eyebrow">Design system</div><h1>Component gallery</h1><p>Warm Minimal tokens and primitives, in the current theme.</p></div>
+        <div className="page-head"><div><div className="eyebrow">Design system</div><h1>Component gallery</h1><p>Obsidian Ember tokens and primitives, in the current theme.</p></div>
           <div className="page-actions"><Link className="sf-btn sf-btn-ghost" to="/">Back to app</Link><Button variant="secondary" icon={theme === 'dark' ? <Sun size={18} aria-hidden /> : <Moon size={18} aria-hidden />} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? 'Light' : 'Dark'} mode</Button></div></div>
-        <Panel title="Colour tokens" description="All text pairs meet WCAG AA (4.5:1) in light and dark."><div className="swatches">{swatches.map((s) => <div key={s} className="swatch" style={{ background: `var(--${s})` }}><span style={{ background: 'var(--surface)', color: 'var(--ink)', padding: '1px 5px', borderRadius: 4 }}>{s}</span></div>)}</div></Panel>
+        <Panel title="Colour tokens" description="Semantic colors, neutral surfaces and ERP orange brand primitives."><div className="swatches">{swatches.map((s) => <div key={s} className="swatch" style={{ background: `var(--${s})` }}><span style={{ background: 'var(--surface)', color: 'var(--ink)', padding: '1px 5px', borderRadius: 4 }}>{s}</span></div>)}</div></Panel>
         <div className="gallery-grid">
           <Panel title="Buttons"><div className="row"><Button>Primary</Button><Button variant="secondary">Secondary</Button><Button variant="ghost">Ghost</Button><Button variant="danger">Danger</Button><Button loading>Loading</Button><Button disabled>Disabled</Button><Button size="sm">Small</Button><Button size="lg">Large</Button></div></Panel>
           <Panel title="Status & banners"><div className="stack"><div className="row"><StatusBadge>Neutral</StatusBadge><StatusBadge tone="success">Success</StatusBadge><StatusBadge tone="warn">Warning</StatusBadge><StatusBadge tone="danger">Danger</StatusBadge><StatusBadge tone="info">Info</StatusBadge><StatusBadge tone="demo">Demo</StatusBadge></div><Banner tone="info" title="Info.">Helpful context.</Banner><Banner tone="warn" title="Warning.">Be careful.</Banner><Banner tone="danger" title="Error.">Something failed.</Banner><Banner tone="demo" title="Demo.">Sample data only.</Banner></div></Panel>

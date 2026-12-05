@@ -3,6 +3,8 @@ import { create } from 'zustand';
 export type ThemePref = 'light' | 'dark' | 'system';
 export type PrinterTransport = 'browser' | 'serial' | 'usb';
 const THEME_KEY = 'storefront-theme';
+const REGISTER_DENSITY_KEY = 'storefront-register-density';
+const SCAN_SOUND_KEY = 'storefront-scan-sound';
 const SCANNER_KEY = 'storefront-scanner-mode';
 const PRINTER_TRANSPORT_KEY = 'storefront-printer-transport';
 const PRINTER_COLS_KEY = 'storefront-printer-cols';
@@ -19,18 +21,22 @@ export function resolveTheme(pref: ThemePref): 'light' | 'dark' {
 export function applyTheme(pref: ThemePref) {
   const theme = resolveTheme(pref);
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#111713' : '#f8f7f3');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#050505' : '#f7f7f8');
 }
 
 type Prefs = {
   theme: ThemePref;
   scannerMode: boolean;
+  scanSound: boolean;
+  registerDensity: 'compact' | 'comfortable';
   printerTransport: PrinterTransport;
   printerCols: 32 | 48;
   autoPrintReceipt: boolean;
   autoKickDrawer: boolean;
   setTheme: (t: ThemePref) => void;
   setScannerMode: (v: boolean) => void;
+  setScanSound: (v: boolean) => void;
+  setRegisterDensity: (density: 'compact' | 'comfortable') => void;
   setPrinterTransport: (t: PrinterTransport) => void;
   setPrinterCols: (c: 32 | 48) => void;
   setAutoPrintReceipt: (v: boolean) => void;
@@ -43,13 +49,17 @@ const readTransport = (): PrinterTransport => {
 };
 
 export const usePrefs = create<Prefs>((set) => ({
-  theme: ((read(THEME_KEY) as ThemePref | null) ?? 'system'),
+  theme: (() => { const value = read(THEME_KEY); return value === 'light' || value === 'dark' ? value : 'system'; })(),
   scannerMode: read(SCANNER_KEY) !== 'off',
+  scanSound: read(SCAN_SOUND_KEY) === 'on',
+  registerDensity: read(REGISTER_DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable',
   printerTransport: readTransport(),
   printerCols: read(PRINTER_COLS_KEY) === '32' ? 32 : 48,
   autoPrintReceipt: read(AUTO_PRINT_KEY) === 'on',
   autoKickDrawer: read(AUTO_KICK_KEY) !== 'off',
   setTheme: (theme) => { write(THEME_KEY, theme); applyTheme(theme); set({ theme }); },
+  setRegisterDensity: (registerDensity) => { write(REGISTER_DENSITY_KEY, registerDensity); set({ registerDensity }); },
+  setScanSound: (scanSound) => { write(SCAN_SOUND_KEY, scanSound ? 'on' : 'off'); set({ scanSound }); },
   setScannerMode: (scannerMode) => { write(SCANNER_KEY, scannerMode ? 'on' : 'off'); set({ scannerMode }); },
   setPrinterTransport: (printerTransport) => { write(PRINTER_TRANSPORT_KEY, printerTransport); set({ printerTransport }); },
   setPrinterCols: (printerCols) => { write(PRINTER_COLS_KEY, String(printerCols)); set({ printerCols }); },

@@ -13,7 +13,7 @@ function AuthLayout({ title, subtitle, children }: { title: string; subtitle: st
   return (
     <main className="auth-wrap auth-layout" id="main">
       <aside className="auth-story" aria-label="Retail, beautifully run">
-        <img className="auth-artwork" src="/artwork/boutique-v1.webp" alt="" width="900" height="1350" fetchPriority="high" />
+        <img className="auth-artwork" src="/artwork/obsidian-retail.svg" alt="" width="900" height="1350" fetchPriority="high" />
         <div className="auth-story-copy"><span className="auth-kicker">A little shop. A big ambition.</span><h2>Retail,<br />beautifully run.</h2><p>From your first customer to your next location. Make room for what you love.</p></div>
         <span className="auth-story-foot">YOUR COUNTER. YOUR CATALOG. YOUR STOREFRONT.</span>
       </aside>

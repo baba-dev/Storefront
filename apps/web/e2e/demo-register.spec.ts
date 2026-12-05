@@ -139,3 +139,51 @@ test.describe('demo sandbox + register', () => {
     await expect(page.getByRole('dialog', { name: 'Stock changed' })).toContainText('Nothing was charged');
   });
 });
+
+ test('Obsidian Ember cart indicator follows actual quantity and theme toggle preserves the sale', async ({ page }) => {
+  await enterDemo(page); await openShift(page);
+  const product = page.getByRole('list', { name: 'Products' }).getByRole('button', { name: /Wireless earbuds/ });
+  await product.click();
+  await expect(product).toHaveAttribute('data-in-cart', 'true');
+  await expect(product.locator('.product-cart-count')).toHaveText('1 in cart');
+  await product.click();
+  await expect(product.locator('.product-cart-count')).toHaveText('2 in cart');
+  const total = await cartTotal(page).innerText();
+  const theme = await page.locator('html').getAttribute('data-theme');
+  await page.getByRole('button', { name: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme === 'dark' ? 'light' : 'dark');
+  await expect(cartTotal(page)).toHaveText(total);
+  await page.getByRole('button', { name: /Decrease quantity/ }).first().click();
+  await expect(product.locator('.product-cart-count')).toHaveText('1 in cart');
+  await page.getByRole('button', { name: /Remove Wireless earbuds/ }).click();
+  await expect(product).toHaveAttribute('data-in-cart', 'false');
+ });
+
+test('register density persists and preserves the cart', async ({ page }) => {
+  await enterDemo(page); await openShift(page);
+  await page.getByRole('list', { name: 'Products' }).getByRole('button', { name: /Wireless earbuds/ }).click();
+  const total = await cartTotal(page).innerText();
+  await page.getByRole('button', { name: 'Compact product layout' }).click();
+  await expect(page.locator('.pos')).toHaveAttribute('data-density', 'compact');
+  await expect(cartTotal(page)).toHaveText(total);
+  await page.reload();
+  await expect(page.locator('.pos')).toHaveAttribute('data-density', 'compact');
+  await expect(cartTotal(page)).toHaveText(total);
+  await page.getByRole('button', { name: 'Comfortable product layout' }).click();
+  await expect(page.locator('.pos')).toHaveAttribute('data-density', 'comfortable');
+});
+
+test('scanner sound preference is opt-in and persists without changing register state', async ({ page }) => {
+  await enterDemo(page);
+  await page.goto('/settings');
+  await page.getByRole('tab', { name: 'Appearance & device' }).click();
+  const sound = page.getByLabel('Play a short sound for accepted barcode scans', { exact: true });
+  await expect(sound).not.toBeChecked();
+  await sound.check();
+  await expect(sound).toBeChecked();
+  await page.reload();
+  await page.getByRole('tab', { name: 'Appearance & device' }).click();
+  await expect(sound).toBeChecked();
+  await sound.uncheck();
+  await expect(sound).not.toBeChecked();
+});

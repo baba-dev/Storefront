@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
+import { Check, Clock, LayoutGrid, List, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
 import { Banner, Button, Dialog, Dropdown, EmptyState, LoadingBlock, SearchInput, StatusBadge, useAnnounce, useToast } from '@storefront/ui';
 import { StorefrontApiError } from '../../lib/api';
 import { useSession } from '../../state/session';
@@ -23,6 +23,7 @@ import { ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
 import { useScanner } from './useScanner';
+import { playScanSound } from '../../lib/scan-sound';
 import type { Receipt } from '../../api';
 
 const isEditableTarget = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
@@ -34,6 +35,8 @@ export function Register() {
   const announce = useAnnounce();
   const qc = useQueryClient();
   const scannerMode = usePrefs((s) => s.scannerMode);
+  const registerDensity = usePrefs((s) => s.registerDensity);
+  const setRegisterDensity = usePrefs((s) => s.setRegisterDensity);
   const setScannerMode = usePrefs((s) => s.setScannerMode);
   const online = useConnectivity((s) => s.browserOnline && s.serviceReachable);
   const cart = useCart();
@@ -115,12 +118,13 @@ export function Register() {
     return fuzzySearch(inCat, search.trim(), 200);
   }, [catalog, category, search]);
 
-  const addItem = useCallback((item: Sellable) => {
+  const addItem = useCallback((item: Sellable, scanned = false) => {
     const avail = stockQ.data?.get(item.variantId);
     if (item.trackStock && !item.allowBackorder && avail !== undefined && avail <= 0) { toast.show(`${item.name} is out of stock at this store.`, 'danger'); announce(`${item.name} is out of stock`, true); return; }
     cart.add({ variantId: item.variantId, name: item.name, sku: item.sku, unitPriceMinor: item.priceMinor, taxRateBps: item.taxRateBps, taxMode:item.taxMode??'exclusive', trackStock: item.trackStock });
     const qty = (useCart.getState().lines.find((l) => l.variantId === item.variantId)?.quantity ?? 1);
     announce(`${item.name} added. Quantity ${qty}.`);
+    if (scanned && usePrefs.getState().scanSound) playScanSound();
   }, [cart, stockQ.data, toast, announce]);
 
   const handleCode = useCallback(async (raw: string, manualNameCandidate?: Sellable) => {
@@ -128,11 +132,11 @@ export function Register() {
     if (!code) return;
     const hits=exactMatches(catalog,code);
     if(hits.length>1){toast.show('Ambiguous barcode or SKU. Ask a manager to resolve it.','danger');announce('Ambiguous barcode',true);return;}
-    if(hits[0]){addItem(hits[0]);setSearch('');return;}
+    if(hits[0]){addItem(hits[0], true);setSearch('');return;}
     if (online) {
       try {
         const v = await api.findVariantByCode(code);
-        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder }); setSearch(''); return; }
+        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder }, true); setSearch(''); return; }
       } catch { toast.show('Unable to verify the code. Try again or select the product directly.', 'danger'); announce('Code lookup unavailable', true); return; }
     }
     if (manualNameCandidate) { addItem(manualNameCandidate); setSearch(''); return; }
@@ -195,10 +199,11 @@ export function Register() {
 
   const registerName = storeRegisters.find((r) => r.id === validRegisterId)?.name ?? 'Register';
   const blocked = !scope ? 'Select a register' : undefined;
+  const quantityByVariant = new Map(cart.lines.map((line) => [line.variantId, line.quantity]));
   const stockRows = Array.isArray(stockConflict) ? (stockConflict as { variantId?: string; name?: string; available?: number }[]) : [];
 
   return (
-    <div className="pos">
+    <div className="pos" data-density={registerDensity}>
       <h1 className="sf-sr-only">Point of sale</h1>
       <section className="pos-main" aria-label="Products">
         <div className="pos-bar">
@@ -222,9 +227,11 @@ export function Register() {
         {sessionQ.data?.cached ? <Banner tone="warn" title="Using your last known open shift.">We could not reach the server to verify it. It will be checked when you reconnect.</Banner> : null}
         {catalogQ.data?.fromCache ? <Banner tone="warn" title="Offline catalog.">Showing products saved {catalogQ.data.cachedAt ? formatDateTime(new Date(catalogQ.data.cachedAt).toISOString()) : 'earlier'}. Prices and stock may be out of date.</Banner> : null}
         <UnsyncedSales catalog={catalog} scope={scope!} onReceipt={(r) => setReceipt(r)} />
-        <div className="chips" role="group" aria-label="Categories">
+        <div className="pos-categories"><div className="chips" role="group" aria-label="Categories">
           <button type="button" className="chip" aria-pressed={category === null} onClick={() => setCategory(null)}>All products</button>
           {(categoriesQ.data ?? []).map((c) => <button key={c.id} type="button" className="chip" aria-pressed={category === c.id} onClick={() => setCategory(c.id)}>{c.name}</button>)}
+        </div>
+          <div className="register-density" role="group" aria-label="Product layout"><Button variant="secondary" aria-label="Comfortable product layout" title="Comfortable product layout" aria-pressed={registerDensity === 'comfortable'} onClick={() => setRegisterDensity('comfortable')} icon={<LayoutGrid size={18} aria-hidden />} /><Button variant="secondary" aria-label="Compact product layout" title="Compact product layout" aria-pressed={registerDensity === 'compact'} onClick={() => setRegisterDensity('compact')} icon={<List size={18} aria-hidden />} /></div>
         </div>
         <div className="pos-scroll">
           {catalogQ.isPending ? <LoadingBlock rows={6} label="Loading products" /> : catalogQ.isError ? <ErrorPanel error={catalogQ.error} onRetry={() => void catalogQ.refetch()} /> : visible.length === 0 ? (
@@ -237,10 +244,12 @@ export function Register() {
                 const avail = stockQ.data?.get(p.variantId);
                 const out = p.trackStock && !p.allowBackorder && avail !== undefined && avail <= 0;
                 const low = p.trackStock && avail !== undefined && avail > 0 && avail <= 5;
+                const inCart = quantityByVariant.get(p.variantId) ?? 0;
                 return (
                   <li key={p.variantId}>
-                    <button type="button" className="product-card" style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
+                    <button type="button" className="product-card" data-in-cart={inCart > 0} style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
                       <ProductArtwork name={p.productName} variantId={p.variantId} imageUrl={p.imageUrl} />
+                      {inCart > 0 ? <span className="product-cart-count" aria-hidden="true"><Check size={14} />{inCart} in cart</span> : null}
                       <span className="product-body">
                         <strong>{p.productName}</strong>
                         <small>{p.variantName && p.variantName !== 'Default' ? p.variantName : p.sku}</small>

@@ -41,7 +41,7 @@ export function Overview() {
         actions={<><Link className="sf-btn sf-btn-secondary" to="/products"><Package size={18} aria-hidden />Add product</Link><Link className="sf-btn sf-btn-primary" to="/pos"><ScanBarcode size={18} aria-hidden />Open register</Link></>} />
       <section className="merchant-welcome" aria-label="Your workspace">
         <div><span className="eyebrow">READY WHEN YOU ARE</span><h2>A new day. A world of possibility.</h2><p>Keep your counter moving and your business in view.</p><Link className="welcome-link" to="/pos">Go to your register <ArrowUpRight size={16} aria-hidden /></Link></div>
-        <img src="/artwork/boutique-v1.webp" alt="" width="180" height="270" loading="lazy" />
+        <img src="/artwork/obsidian-retail.svg" alt="" width="180" height="270" loading="lazy" />
       </section>
       <div className="grid-stats">
         <Stat icon={TrendingUp} label="Sales today" value={todayQ.data ? fmt(todayQ.data.grossSalesMinor) : todayQ.isError ? '—' : '…'} note={todayQ.data ? `${todayQ.data.orderCount} order${todayQ.data.orderCount === 1 ? '' : 's'}` : undefined} />

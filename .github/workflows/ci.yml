@@ -110,6 +110,19 @@ jobs:
         run: pnpm --filter @storefront/web e2e
         env:
           CI: 'true'
+      - name: Capture desktop, tablet and phone visual acceptance evidence
+        if: github.event_name == 'pull_request'
+        run: pnpm --filter @storefront/web e2e:screenshots
+        env:
+          CI: 'true'
+      - name: Upload visual acceptance screenshots
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: storefront-visual-acceptance
+          path: docs/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload browser test traces on failure
         if: failure()
         uses: actions/upload-artifact@v4
