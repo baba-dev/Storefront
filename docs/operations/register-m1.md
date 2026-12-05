@@ -1,0 +1,7 @@
+# Retail Register 3.0 — M1 first slice
+
+Scope: register input isolation, scope-keyed cart hydration, device-local pinned products, and known-stock repeat-add guard. No D1 migration or server checkout contract change. Server remains authoritative. Favorites use existing account/org/store/register scoped IndexedDB preference cache, maximum 50. No price or stock snapshots in favorites. Product grid retains normal category/search controls. Scanner and F2/F4 shortcuts do not operate behind modal/menu/popover; stale scanner buffers expire. Late exact code results cannot add to a different workspace or modal. Hydration failures block selling until retry. Cart storage failure is surfaced.
+
+PR-L3 remote staging gates deferred by owner, not waived. Do not remove release/backup protections. PR #32 design-system work is independent and may require integration with Register.tsx. Held/current draft moves are atomic in IndexedDB and reject missing or cross-scope held records. Future M1 work: quantity enforcement including backorder policy, large-catalog remote search, explicit focused scanner mode; M2 tender lifecycle, M3 returns and M4 customization. Physical scanner and multi-device testing remain outstanding.
+
+A scan lookup generation is invalidated when a register input scope or shift changes or a register modal opens. Completed-sale callbacks cannot clear a newly mounted workspace. This does not certify multiple browser tabs concurrently editing the same device-local draft; use one active tab per register until a dedicated tab-lease design is implemented.

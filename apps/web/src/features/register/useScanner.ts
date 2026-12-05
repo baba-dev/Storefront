@@ -1,9 +1,5 @@
 import { useEffect, useRef } from 'react';
-
-const isEditable = (el: EventTarget | null): boolean => {
-  if (!(el instanceof HTMLElement)) return false;
-  return el.isContentEditable || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
-};
+import {isRegisterEditable,registerOverlayOpen} from './interaction';
 
 /**
  * Keyboard-wedge barcode scanner capture.
@@ -18,22 +14,26 @@ export function useScanner({ enabled, onScan, minLength = 4, maxGapMs = 80 }: { 
   cb.current = onScan;
 
   useEffect(() => {
+    buffer.current='';last.current=0;
     if (!enabled) return;
+    const reset=()=>{buffer.current='';last.current=0;};
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || isEditable(e.target)) return;
+      if(e.defaultPrevented||e.isComposing||e.repeat||e.ctrlKey||e.metaKey||e.altKey||isRegisterEditable(e.target)||registerOverlayOpen()){reset();return;}
       const now = performance.now();
       if (e.key === 'Enter') {
         const code = buffer.current;
         buffer.current = '';
-        if (code.length >= minLength) { e.preventDefault(); e.stopPropagation(); cb.current(code); }
+        if (code.length >= minLength && now-last.current<=maxGapMs) { e.preventDefault(); e.stopPropagation(); cb.current(code); }
         return;
       }
-      if (e.key.length !== 1) return;
+      if (e.key.length !== 1) {reset();return;}
       if (now - last.current > maxGapMs) buffer.current = '';
+      if(buffer.current.length>=128){reset();return;}
       buffer.current += e.key;
       last.current = now;
     };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    window.addEventListener('blur',reset);document.addEventListener('focusin',reset);
+    return () => {window.removeEventListener('keydown', onKey, true);window.removeEventListener('blur',reset);document.removeEventListener('focusin',reset);reset();};
   }, [enabled, minLength, maxGapMs]);
 }
