@@ -420,7 +420,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
         )}
         {phase === 'receipt' && receipt ? (
           <div className="stack">
-            <div className="change-due" role="status">
+            <div className="change-due payment-confirmed" role="status">
               <CheckCircle2 size={26} aria-hidden />
               <div>Confirmed by the server · {receipt.order.number}</div>
               {receipt.order.payments.find((p) => (p.changeMinor ?? 0) > 0)?.changeMinor ? (

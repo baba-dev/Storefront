@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { CircleAlert, Info, X } from 'lucide-react';
 import { cn } from './cn';
 
 export type ToastTone = 'neutral' | 'danger';
@@ -23,6 +23,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div className="sf-toasts sf-no-print">
         {items.map((t) => (
           <div key={t.id} className={cn('sf-toast', t.tone === 'danger' && 'sf-toast-danger')} role={t.tone === 'danger' ? 'alert' : 'status'}>
+            {t.tone === 'danger' ? <CircleAlert size={18} aria-hidden /> : <Info size={18} aria-hidden />}
             <span style={{ flex: 1 }}>{t.message}</span>
             <button type="button" aria-label="Dismiss notification" onClick={() => dismiss(t.id)}><X size={16} /></button>
           </div>

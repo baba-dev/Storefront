@@ -276,7 +276,7 @@ function AuditTab() {
 }
 
 function Appearance() {
-  const { theme, setTheme, scannerMode, setScannerMode, printerTransport, setPrinterTransport, printerCols, setPrinterCols, autoPrintReceipt, setAutoPrintReceipt, autoKickDrawer, setAutoKickDrawer } = usePrefs();
+  const { theme, setTheme, scannerMode, setScannerMode, scanSound, setScanSound, registerDensity, setRegisterDensity, printerTransport, setPrinterTransport, printerCols, setPrinterCols, autoPrintReceipt, setAutoPrintReceipt, autoKickDrawer, setAutoKickDrawer } = usePrefs();
   const { api, accountId, me, mode } = useSession();
   const toast = useToast();
   const [myPin, setMyPin] = useState('');
@@ -361,7 +361,7 @@ function Appearance() {
           {printerLabel ? <StatusBadge tone="success">{printerLabel}</StatusBadge> : null}
         </div>
       </Panel>
-      <Panel title="Register"><Switch checked={scannerMode} onChange={(e) => setScannerMode(e.target.checked)} label="Capture barcode scanner input anywhere on the register" /></Panel>
+      <Panel title="Register"><div className="stack"><Switch checked={scannerMode} onChange={(e) => setScannerMode(e.target.checked)} label="Capture barcode scanner input anywhere on the register" /><Switch checked={scanSound} onChange={(e) => setScanSound(e.target.checked)} label="Play a short sound for accepted barcode scans" /><Field label="Product layout"><Select value={registerDensity} onChange={(e) => setRegisterDensity(e.target.value === 'compact' ? 'compact' : 'comfortable')}><option value="comfortable">Comfortable grid</option><option value="compact">Compact list</option></Select></Field></div></Panel>
       <Panel title="Data on this device" description="Catalog copy, held sales and unsynced sales are stored locally so the register keeps working offline.">
         <Button variant="danger-quiet" onClick={async () => { await purgeOfflineAccount(accountId); toast.show('Local data cleared for this account'); }}>Clear local data ({mode === 'demo' ? 'demo' : 'this account'})</Button>
         <p className="sf-hint" style={{ marginTop: 8 }}>This also deletes unsynced sales on this device. Signing out clears it automatically.</p>
