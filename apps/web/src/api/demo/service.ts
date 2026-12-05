@@ -517,7 +517,7 @@ export const demoApi: Api = {
   }, 'register:close'),
   checkout: (body: CheckoutBody) => run(() => {
     const tenders = body.tenders?.length ? body.tenders : [body.tender];
-    const hash = JSON.stringify({ l: body.lines, t: tenders, s: body.registerSessionId, c: body.customerId ?? null });
+    const hash = JSON.stringify({ l: body.lines, t: tenders, s: body.registerSessionId, c: body.customerId ?? null, e:body.expectedPayableMinor });
     const prior = db.idem[body.idempotencyKey];
     if (prior) {
       if (prior.hash !== hash) fail(409, 'DUPLICATE_IDEMPOTENCY_CONFLICT', 'This idempotency key was used with a different request.');
@@ -552,6 +552,8 @@ export const demoApi: Api = {
       }
       fail(422, 'TENDER_MISMATCH', msg);
     }
+    if(body.expectedPayableMinor!==undefined&&body.expectedPayableMinor!==quoted!.totals.totalMinor)
+      fail(409,'PAYABLE_CHANGED','The payable amount changed. Verify any payment already received before creating a new sale.');
     db.seq += 1;
     const store = db.stores.find((s) => s.id === session.storeId);
     const fy = fiscalYearCode(Math.floor(Date.now() / 1000), db.org.fiscalYearStartMonth ?? 4, store?.timezone ?? 'Asia/Kolkata');

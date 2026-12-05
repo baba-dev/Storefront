@@ -425,6 +425,10 @@ sales.post('/checkout', async c => {
     if (message.includes('INSUFFICIENT_STOCK')) fail('STOCK_CONFLICT', 'Insufficient inventory for this sale.', 409);
     fail('INVALID_CHECKOUT', message, 422);
   }
+  // Legacy journals omit this field and must retain their existing request hash.
+  // New clients assert the amount the operator saw; only the server quote sets prices.
+  if (body.expectedPayableMinor !== undefined && body.expectedPayableMinor !== quote!.totals.totalMinor)
+    fail('PAYABLE_CHANGED', 'The payable amount changed. Verify any cash or external payment already received before creating a new sale.', 409);
   let orderCostTotalMinor = 0;
   const lineCogs = quote!.lines.map((line) => {
     const state = costPool.get(line.variantId);

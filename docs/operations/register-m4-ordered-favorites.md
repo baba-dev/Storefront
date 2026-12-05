@@ -1,0 +1,3 @@
+# M4 first slice — ordered quick access
+
+Merchant/cashier can move pinned favorites up/down using accessible controls, and the favorites grid follows the saved order on reload. Reuses the existing account/org/store/register-scoped IndexedDB preference; only variant IDs, never price or inventory. Unavailable variant IDs are not shown. Does not alter checkout or server state. Further M4 work: shared store/register layout templates, configurable keyboard shortcuts, accessibility and long-session acceptance. Existing Obsidian Ember components retained. Unit tests plus exact-head full CI required; add browser reorder/refresh acceptance before release. No new schema or ERP coupling.

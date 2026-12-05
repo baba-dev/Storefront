@@ -10,7 +10,7 @@ import { cashSuggestions } from './PayDialog';
 import { useScanner } from './useScanner';
 import { quantityAllowed, knownQuantityLimit } from './quantity';
 import { buildScanIndex, indexedExactMatches } from '../../lib/fuzzy';
-import {normalizeFavorites,toggleFavorite,canAcceptRegisterInput} from './interaction';
+import {normalizeFavorites,toggleFavorite,canAcceptRegisterInput,moveFavorite,orderedFavorites} from './interaction';
 import type { Receipt } from '../../api';
 
 function ScannerHarness({ onScan }: { onScan: (c: string) => void }) {
@@ -123,5 +123,16 @@ describe('register input and favorites',()=>{
     expect(useCart.getState().lines).toHaveLength(0);
     cart.add(line,100001);cart.setQty(line.variantId,Infinity);
     expect(useCart.getState().lines[0]?.quantity).toBe(100000);cart.clear();
+  });
+});
+
+ describe('ordered register favorites',()=>{
+  it('preserves merchant tile ordering and ignores missing IDs',()=>{
+    const items=[{variantId:'a'},{variantId:'b'},{variantId:'c'}];
+    expect(orderedFavorites(items,['b','missing','a','b'])).toEqual([items[1],items[0]]);
+    expect(moveFavorite(['a','b','c'],'b',-1)).toEqual(['b','a','c']);
+    expect(moveFavorite(['a','b','c'],'b',1)).toEqual(['a','c','b']);
+    expect(moveFavorite(['a','b'],'a',-1)).toEqual(['a','b']);
+    expect(moveFavorite(['a','b'],'x',1)).toEqual(['a','b']);
   });
 });

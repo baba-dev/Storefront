@@ -24,9 +24,10 @@ import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
 import { useScanner } from './useScanner';
 import { playScanSound } from '../../lib/scan-sound';
-import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen } from './interaction';
+import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen, orderedFavorites } from './interaction';
 import { QuickAccess, useRegisterFavorites } from './QuickAccess';
 import type { Receipt } from '../../api';
+import { CustomerDisplayControl } from './CustomerDisplay';
 import { useRegisterOwnership } from './ownership';
 import { quantityAllowed, knownQuantityLimit } from './quantity';
 
@@ -140,7 +141,7 @@ function RegisterWorkspace() {
   const scanIndex = useMemo(() => buildScanIndex(catalog), [catalog]);
   const backorderIds = useMemo(() => new Set(catalog.filter(item=>item.allowBackorder).map(item=>item.variantId)), [catalog]);
   const visible = useMemo(() => {
-    const inCat = onlyFavorites ? catalog.filter(c=>favorites.ids.includes(c.variantId)) : category ? catalog.filter((c) => c.categoryId === category) : catalog;
+    const inCat = onlyFavorites ? orderedFavorites(catalog,favorites.ids) : category ? catalog.filter((c) => c.categoryId === category) : catalog;
     return fuzzySearch(inCat, search.trim(), 200);
   }, [catalog, category, search, onlyFavorites, favorites.ids]);
 
@@ -263,6 +264,7 @@ function RegisterWorkspace() {
             onKeyDown={(e) => { if (e.key === 'Enter'&&!e.nativeEvent.isComposing&&!e.repeat) { e.preventDefault(); if (search.trim()) void handleCode(search, scanOnly?undefined:uniqueNameMatch(onlyFavorites ? catalog.filter(item=>favorites.ids.includes(item.variantId)) : category ? catalog.filter(item => item.categoryId === category) : catalog, search)); } if (e.key === 'Escape') {setSearch('');setScanOnly(false);} }} />
           <Button variant={scanOnly?'secondary':'ghost'} aria-pressed={scanOnly} onClick={()=>{setScanOnly(!scanOnly);setSearch('');searchRef.current?.focus();}} title="Exact barcode or SKU only">Focus scanner</Button>
           <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
+          <CustomerDisplayControl active={ready&&!!session&&!modalBusy} lines={cart.lines} total={fmt(totals.totalMinor)} demo={api.mode==='demo'}/>
           <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => {setHeldSearch('');setHeldOpen(true);}}>Held{held.length ? ` (${held.length})` : ''}</Button>
           {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
           <Button variant="ghost" icon={<LockKeyhole size={18} aria-hidden />} onClick={() => setLocked(true)} title="Lock register or switch cashier">Lock</Button>
@@ -282,7 +284,7 @@ function RegisterWorkspace() {
         <div className="pos-categories"><div className="chips" role="group" aria-label="Categories">
           <button type="button" className="chip" aria-pressed={category === null&&!onlyFavorites} onClick={() => {setCategory(null);setOnlyFavorites(false);}}>All products</button>
           <button type="button" className="chip" aria-pressed={onlyFavorites} onClick={()=>{setOnlyFavorites(true);setCategory(null);}}>Favorites ({favorites.ids.length})</button>
-          <QuickAccess items={catalog} ids={favorites.ids} ready={favorites.ready} busy={favorites.busy} error={favorites.error} onToggle={id=>void favorites.toggle(id)}/>
+          <QuickAccess items={catalog} ids={favorites.ids} ready={favorites.ready} busy={favorites.busy} error={favorites.error} onToggle={id=>void favorites.toggle(id)} onMove={(id,direction)=>void favorites.move(id,direction)}/>
           {(categoriesQ.data ?? []).map((c) => <button key={c.id} type="button" className="chip" aria-pressed={category === c.id&&!onlyFavorites} onClick={() => {setCategory(c.id);setOnlyFavorites(false);}}>{c.name}</button>)}
         </div>
           <div className="register-density" role="group" aria-label="Product layout"><Button variant="secondary" aria-label="Comfortable product layout" title="Comfortable product layout" aria-pressed={registerDensity === 'comfortable'} onClick={() => setRegisterDensity('comfortable')} icon={<LayoutGrid size={18} aria-hidden />} /><Button variant="secondary" aria-label="Compact product layout" title="Compact product layout" aria-pressed={registerDensity === 'compact'} onClick={() => setRegisterDensity('compact')} icon={<List size={18} aria-hidden />} /></div>

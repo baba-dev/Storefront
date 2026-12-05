@@ -220,3 +220,22 @@ test('scanner sound preference is opt-in and persists without changing register 
   await search.fill('8901000000097');await search.press('Enter');
   await expect(page.getByTestId('cart-line')).toContainText('Ceramic mug');
  });
+
+ test('local customer display shows only cart estimates and clears on disconnect',async({page})=>{
+  await enterDemo(page);await openShift(page);
+  const popupPromise=page.waitForEvent('popup');
+  await page.getByRole('button',{name:'Customer display'}).click();
+  const display=await popupPromise;
+  try{
+    await expect(display.getByRole('heading',{name:'Customer display'})).toBeVisible();
+    await page.getByRole('button',{name:/Wireless earbuds/}).click();
+    await expect(display.getByText(/Wireless earbuds/)).toBeVisible();
+    await expect(display.getByText('DEMO — sample data only')).toBeVisible();
+    await expect(display.getByText('Estimated total')).toBeVisible();
+    await page.getByTestId('pay').click();
+    await expect(display.getByText('Please follow the cashier’s instructions.')).toBeVisible();
+    await expect(display.getByText(/Wireless earbuds/)).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  } finally{await page.getByRole('button',{name:'Disconnect display'}).click();}
+  await expect.poll(()=>display.isClosed()).toBe(true);
+ });

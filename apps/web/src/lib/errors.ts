@@ -15,6 +15,7 @@ export function describeError(error: unknown): FriendlyError {
   if (error.status === 403 && /limit reached/i.test(error.message)) return { ...base, kind: 'forbidden', title: 'Plan limit reached', message: `${error.message.replace(/\.$/, '')}. Review your plan under Settings → Plan.`, retryable: false };
   if (error.status === 403) return { ...base, kind: 'forbidden', title: 'Not permitted', message: error.message || 'Your role does not allow this action. Ask a manager or the account owner.', retryable: false };
   if (error.status === 404) return { ...base, kind: 'not_found', title: 'Not found', message: 'That record no longer exists or you do not have access to it.', retryable: false };
+  if (error.code === 'PAYABLE_CHANGED') return {...base,kind:'conflict',title:'Payable amount changed',message:'The server did not record this sale. Verify any cash or external payment already received and reconcile the saved payment reference before starting a new sale.',retryable:false};
   if (error.status === 409) {
     const stock = error.code === 'STOCK_CONFLICT';
     const closed = error.code === 'SESSION_CLOSED';
