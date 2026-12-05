@@ -98,7 +98,7 @@ export async function loadCurrentCart<T>(scope: Scope): Promise<T | null> {
   if (!scope.registerId) return null;
   const row = await offlineDB.drafts.get(currentKey(scope));
   if (!row) return null;
-  try { return JSON.parse(row.dataJson) as T; } catch { return null; }
+  return JSON.parse(row.dataJson) as T;
 }
 export async function deleteCurrentCart(scope: Scope): Promise<void> { if (scope.registerId) await offlineDB.drafts.delete(currentKey(scope)); }
 export async function holdCart(scope: Scope, id: string, label: string, data: unknown): Promise<void> {
@@ -111,6 +111,35 @@ export async function listHeldCarts(scope: Scope): Promise<CartDraftRecord[]> {
   return rows.filter((r) => r.kind === 'held').sort((a, b) => b.updatedAt - a.updatedAt);
 }
 export const deleteHeldCart = (key: string): Promise<void> => offlineDB.drafts.delete(key);
+
+/** Atomic hold/resume: never leave a duplicate current draft after a crash.
+ * Only the selected account/org/store/register may participate. No network or payment effects.
+ */
+export async function transitionCartDraft<T>(scope: Required<Scope>, input:{
+ previous?: {id:string;label:string;data:T}; resumeKey?:string;
+}):Promise<T|null>{
+ if(!input.previous&&!input.resumeKey)throw Error('EMPTY_DRAFT_TRANSITION');
+ return offlineDB.transaction('rw',offlineDB.drafts,async()=>{
+  let resumed:T|null=null;
+  if(input.resumeKey){
+   const row=await offlineDB.drafts.get(input.resumeKey);
+   if(!row||row.kind!=='held'||row.accountId!==scope.accountId||row.organizationId!==scope.organizationId||
+    row.storeId!==scope.storeId||row.registerId!==scope.registerId)throw Error('HELD_CART_SCOPE_OR_MISSING');
+   resumed=JSON.parse(row.dataJson) as T;
+   if(!resumed||typeof resumed!=='object'||!Array.isArray((resumed as {lines?:unknown}).lines))throw Error('INVALID_HELD_CART');
+  }
+  if(input.previous){
+   const p=input.previous;
+   await offlineDB.drafts.add({key:`${base(scope)}:${scope.registerId}:held:${p.id}`,accountId:scope.accountId,
+    organizationId:scope.organizationId,storeId:scope.storeId,registerId:scope.registerId,
+    dataJson:JSON.stringify(p.data),updatedAt:Date.now(),kind:'held',label:p.label});
+  }
+  if(resumed!==null)await saveCurrentCart(scope,resumed);
+  else await deleteCurrentCart(scope);
+  if(input.resumeKey)await offlineDB.drafts.delete(input.resumeKey);
+  return resumed;
+ });
+}
 
 /* ---------- durable checkout journal ---------- */
 /** All sale payloads are immutable once written: retries must use the same body and key. */
