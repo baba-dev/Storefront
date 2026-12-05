@@ -62,7 +62,7 @@ export function useCatalog(scope: Scope | null) {
 export function useStock(storeId: string | null) {
   const { api } = useSession();
   return useQuery({
-    queryKey: ['inventory', storeId], enabled: !!storeId, staleTime: 15_000, retry: false,
+    queryKey: ['inventory', storeId], enabled: !!storeId, staleTime: 15_000, refetchOnMount: 'always', retry: false,
     queryFn: async () => new Map((await api.listInventory(storeId!)).map((i) => [i.variantId, i.onHand] as const)),
   });
 }
