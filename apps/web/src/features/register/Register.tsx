@@ -9,7 +9,7 @@ import { cartItemCount, estimateTotals, scopeKeyOf, useCart, type CartState } fr
 import { useConnectivity } from '../../state/connectivity';
 import { usePrefs } from '../../state/prefs';
 import { cacheSession, getJsonCache, putJsonCache, deleteCurrentCart, deleteHeldCart, transitionCartDraft, listHeldCarts, loadCurrentCart, readCachedSession, saveCurrentCart, useLiveQuery, type CartDraftRecord, type Scope } from '../../lib/offline-db';
-import { exactMatches, fuzzySearch, uniqueNameMatch } from '../../lib/fuzzy';
+import { buildScanIndex, indexedExactMatches, fuzzySearch, uniqueNameMatch } from '../../lib/fuzzy';
 import { newId, formatDateTime } from '../../lib/format';
 import { useMoney } from '../../components/useMoney';
 import { ErrorPanel } from '../../components/QueryBoundary';
@@ -27,6 +27,8 @@ import { playScanSound } from '../../lib/scan-sound';
 import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen } from './interaction';
 import { QuickAccess, useRegisterFavorites } from './QuickAccess';
 import type { Receipt } from '../../api';
+import { useRegisterOwnership } from './ownership';
+import { quantityAllowed, knownQuantityLimit } from './quantity';
 
 export function Register() {
   const {accountId,organizationId,workspace}=useSession();
@@ -89,6 +91,8 @@ function RegisterWorkspace() {
 
   /* ---- cart persistence (per account/org/store/register) ---- */
   const key = scope ? scopeKeyOf(scope) : null;
+  const ownership = useRegisterOwnership(key);
+  const owned = ownership.status === 'owned';
   const [hydrated, setHydrated] = useState<string | null>(null);
   const [hydrateError,setHydrateError]=useState(false);
   const [hydrateRetry,setHydrateRetry]=useState(0);
@@ -99,17 +103,17 @@ function RegisterWorkspace() {
   const mounted=useRef(false);
   const draftBusy=useRef(false);
   const [draftMoving,setDraftMoving]=useState(false);
-  const ready=!!key && hydrated===key && cart.scopeKey===key;
+  const ready=owned && !!key && hydrated===key && cart.scopeKey===key;
   const favorites=useRegisterFavorites(scope,key);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;activeScope.current=null;};},[]);
   useEffect(() => {
-    if (!scope || !key) return;
+    if (!scope || !key || !owned) return;
     let live = true;
     setHydrateError(false);setHydrated(null);
     void loadCurrentCart<CartState>(scope).then((saved) => { if (live) { if(saved&&!Array.isArray(saved.lines))throw Error('Invalid saved cart');cart.hydrate(key, saved); setHydrated(key); } }).catch(()=>{if(live)setHydrateError(true);});
     return () => { live = false; activeScope.current=null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key,hydrateRetry]);
+  }, [key,hydrateRetry,owned]);
   useEffect(() => {
     if (!scope || !key || !ready || draftBusy.current) return;
     // Persist immediately (IndexedDB writes are cheap and ordered) so leaving the screen can never lose a cart.
@@ -132,6 +136,8 @@ function RegisterWorkspace() {
       catch (e) { if (e instanceof StorefrontApiError && (e.status === 0 || e.status >= 500)) { const cached = await getJsonCache<Category[]>(scopeKey, 'categories'); if (cached) return cached; } throw e; }
     },
   });
+  const scanIndex = useMemo(() => buildScanIndex(catalog), [catalog]);
+  const backorderIds = useMemo(() => new Set(catalog.filter(item=>item.allowBackorder).map(item=>item.variantId)), [catalog]);
   const visible = useMemo(() => {
     const inCat = onlyFavorites ? catalog.filter(c=>favorites.ids.includes(c.variantId)) : category ? catalog.filter((c) => c.categoryId === category) : catalog;
     return fuzzySearch(inCat, search.trim(), 200);
@@ -141,7 +147,7 @@ function RegisterWorkspace() {
     if(!canAcceptRegisterInput(key,activeScope.current))return;
     const avail = stockQ.data?.get(item.variantId);
     const inCart=useCart.getState().lines.find(l=>l.variantId===item.variantId)?.quantity??0;
-    if (item.trackStock && !item.allowBackorder && avail !== undefined && avail <= inCart) { toast.show(`${item.name}: available stock is already in the cart or sold out.`, 'danger'); announce(`${item.name} is out of stock`, true); return; }
+    if (!quantityAllowed(inCart,inCart+1,knownQuantityLimit(item.trackStock,item.allowBackorder,avail))) { toast.show(`${item.name}: available stock is already in the cart or sold out.`, 'danger'); announce(`${item.name} is out of stock`, true); return; }
     cart.add({ variantId: item.variantId, name: item.name, sku: item.sku, unitPriceMinor: item.priceMinor, taxRateBps: item.taxRateBps, taxMode:item.taxMode??'exclusive', trackStock: item.trackStock });
     const qty = (useCart.getState().lines.find((l) => l.variantId === item.variantId)?.quantity ?? 1);
     announce(`${item.name} added. Quantity ${qty}.`);
@@ -151,7 +157,7 @@ function RegisterWorkspace() {
   const handleCode = useCallback(async (raw: string, manualNameCandidate?: Sellable) => {
     const code = raw.trim();
     if (!code || !canAcceptRegisterInput(key,activeScope.current)) return;
-    const hits=exactMatches(catalog,code);
+    const hits=indexedExactMatches(scanIndex,code);
     if(hits.length>1){toast.show('Ambiguous barcode or SKU. Ask a manager to resolve it.','danger');announce('Ambiguous barcode',true);return;}
     if(hits[0]){addItem(hits[0], true);setSearch('');return;}
     if (online) {
@@ -167,7 +173,7 @@ function RegisterWorkspace() {
     }
     if (manualNameCandidate) { addItem(manualNameCandidate); setSearch(''); return; }
     toast.show(`No product found for “${code}”.`, 'danger'); announce(`No product found for ${code}`, true);
-  }, [catalog, addItem, online, api, me, toast, announce,key]);
+  }, [scanIndex, addItem, online, api, me, toast, announce,key]);
 
   /* ---- hold / resume ---- */
   const held = useLiveQuery(() => (scope ? listHeldCarts(scope) : Promise.resolve([] as CartDraftRecord[])), [key], [] as CartDraftRecord[]);
@@ -212,6 +218,8 @@ function RegisterWorkspace() {
   useScanner({ enabled: scannerMode && !!session && ready && !modalBusy, onScan: (c) => void handleCode(c) });
   const totals = ready?estimateTotals(cart):estimateTotals({lines:[],orderDiscount:null,customer:null});
   const count = cartItemCount(cart.lines);
+  const stockBlocked = cart.lines.some(l => l.trackStock && !backorderIds.has(l.variantId) && !quantityAllowed(0,l.quantity,knownQuantityLimit(true,false,stockQ.data?.get(l.variantId))));
+  const requestPay = () => { if (ready && !stockBlocked && useCart.getState().lines.length) setPayOpen(true); };
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -219,10 +227,10 @@ function RegisterWorkspace() {
       if (!session || !ready || modalBusy || registerOverlayOpen() || e.defaultPrevented || e.repeat || e.isComposing) return;
       if (e.key === '/' && !isRegisterEditable(e.target)) { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === 'F2') { e.preventDefault(); void holdCurrent(); }
-      else if (e.key === 'F4' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); if (cart.lines.length && !payOpen) setPayOpen(true); }
+      else if (e.key === 'F4' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); if (cart.lines.length && !payOpen && !stockBlocked) setPayOpen(true); }
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
-  }, [session, holdCurrent, cart.lines.length, payOpen,ready,modalBusy]);
+  }, [session, holdCurrent, cart.lines.length, payOpen,ready,modalBusy,stockBlocked]);
 
   /* ---- gating screens ---- */
   if (registersQ.isPending) return <div className="page"><LoadingBlock rows={5} label="Loading registers" /></div>;
@@ -234,10 +242,11 @@ function RegisterWorkspace() {
   if (sessionQ.isPending) return <div className="page"><LoadingBlock rows={4} label="Checking your shift" /></div>;
   if (sessionQ.isError || !session) return <div className="page"><ErrorPanel error={sessionQ.error} onRetry={() => void sessionQ.refetch()} /></div>;
 
+  if(ownership.status==='busy'||ownership.status==='unsupported'||ownership.status==='error')return <div className="page"><Banner tone="warn" title={ownership.status==='busy'?'Register open in another tab':'Exclusive register access unavailable'}>{ownership.status==='busy'?'Close the other register tab before continuing. Your saved cart has not been changed.':'Use a supported browser in a secure context. Storefront will not risk concurrent local draft writes.'}</Banner><Button onClick={ownership.retry}>Retry register access</Button></div>;
   if(hydrateError)return <div className="page"><Banner tone="danger" title="Unable to restore this register's cart">Local storage is unavailable. Sales are blocked to avoid replacing an existing cart.</Banner><Button onClick={()=>setHydrateRetry(x=>x+1)}>Retry cart restore</Button></div>;
   if(!ready||draftMoving)return <div className="page"><LoadingBlock rows={4} label={draftMoving?'Saving sale draft':'Restoring register cart'} /></div>;
   const registerName = storeRegisters.find((r) => r.id === validRegisterId)?.name ?? 'Register';
-  const blocked = !scope ? 'Select a register' : undefined;
+  const blocked = !scope ? 'Select a register' : stockBlocked ? 'Reduce quantities to available stock before payment.' : undefined;
   const quantityByVariant = new Map(cart.lines.map((line) => [line.variantId, line.quantity]));
   const stockRows = Array.isArray(stockConflict) ? (stockConflict as { variantId?: string; name?: string; available?: number }[]) : [];
 
@@ -306,10 +315,10 @@ function RegisterWorkspace() {
         <div className="kbd-hints sf-no-print" aria-hidden><span><kbd>/</kbd> search</span><span><kbd>Enter</kbd> add exact barcode</span><span><kbd>F2</kbd> hold</span><span><kbd>F4</kbd> pay</span></div>
       </section>
 
-      <CartPanel open={cartOpen} onCloseSheet={() => setCartOpen(false)} onPay={() => setPayOpen(true)} onHold={() => void holdCurrent()} onClear={() => setClearOpen(true)} stock={stockQ.data} canPay={!!scope} payBlockedReason={blocked} />
+      <CartPanel open={cartOpen} onCloseSheet={() => setCartOpen(false)} onPay={requestPay} onHold={() => void holdCurrent()} onClear={() => setClearOpen(true)} stock={stockQ.data} backorderIds={backorderIds} canPay={!!scope&&!stockBlocked} payBlockedReason={blocked} />
       <div className="cart-bar sf-no-print">
         <Button variant="secondary" onClick={() => setCartOpen(true)} data-testid="view-cart">View cart · {count}</Button>
-        <Button disabled={count === 0} onClick={() => setPayOpen(true)}>Pay {fmt(totals.totalMinor)}</Button>
+        <Button disabled={count === 0||stockBlocked} onClick={requestPay}>Pay {fmt(totals.totalMinor)}</Button>
       </div>
 
       {scope ? <PayDialog open={payOpen} onClose={() => setPayOpen(false)} cart={cart} scope={scope} sessionId={session.id}

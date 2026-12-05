@@ -7,16 +7,17 @@ import { useMoney } from '../../components/useMoney';
 import { parseMajor } from '../../lib/money';
 import { useSession } from '../../state/session';
 import { describeError } from '../../lib/errors';
+import { knownQuantityLimit, quantityAllowed } from './quantity';
 
-function QuantityDialog({ line, onClose }: { line: CartLine | null; onClose: () => void }) {
+function QuantityDialog({ line, limit, onClose }: { line: CartLine | null; limit?: number; onClose: () => void }) {
   const setQty = useCart((s) => s.setQty);
   const [digits, setDigits] = useState('');
   if (!line) return null;
   const n = digits ? Number(digits) : line.quantity;
   return (
     <Dialog open onClose={onClose} title={`Quantity — ${line.name}`}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!digits || n < 1} onClick={() => { setQty(line.variantId, n); onClose(); }}>Set to {n}</Button></>}>
-      <div className="stack"><div className="pay-amount"><strong data-testid="qty-display">{n}</strong></div><NumericKeypad value={digits} onChange={setDigits} maxLength={5} /></div>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!digits || n < 1 || !quantityAllowed(line.quantity,n,limit)} onClick={() => { setQty(line.variantId, n); onClose(); }}>Set to {n}</Button></>}>
+      <div className="stack"><div className="pay-amount"><strong data-testid="qty-display">{n}</strong></div>{limit!==undefined?<small role="status">{limit} available at this store</small>:null}<NumericKeypad value={digits} onChange={setDigits} maxLength={5} /></div>
     </Dialog>
   );
 }
@@ -93,13 +94,14 @@ function CustomerPicker() {
   );
 }
 
-export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, canPay, payBlockedReason }: {
+export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, backorderIds, canPay, payBlockedReason }: {
   open: boolean; onCloseSheet: () => void; onPay: () => void; onHold: () => void; onClear: () => void;
-  stock: Map<string, number> | undefined; canPay: boolean; payBlockedReason?: string;
+  stock: Map<string, number> | undefined; backorderIds?: ReadonlySet<string>; canPay: boolean; payBlockedReason?: string;
 }) {
   const cart = useCart();
   const { fmt } = useMoney();
   const [qtyLine, setQtyLine] = useState<CartLine | null>(null);
+  const limitFor = (line: CartLine) => knownQuantityLimit(line.trackStock, backorderIds?.has(line.variantId) ?? false, stock?.get(line.variantId));
   const totals = estimateTotals(cart);
   const count = cartItemCount(cart.lines);
   return (
@@ -117,8 +119,8 @@ export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, c
       ) : (
         <ul className="cart-lines" aria-label="Cart items">
           {cart.lines.map((l) => {
-            const avail = stock?.get(l.variantId);
-            const over = l.trackStock && avail !== undefined && l.quantity > avail;
+            const avail = limitFor(l);
+            const over = avail !== undefined && l.quantity > avail;
             return (
               <li key={l.variantId} className="cart-line" data-testid="cart-line">
                 <div className="cart-line-top">
@@ -129,7 +131,7 @@ export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, c
                   <div className="qty" role="group" aria-label={`Quantity for ${l.name}`}>
                     <button type="button" aria-label={`Decrease quantity of ${l.name}`} onClick={() => cart.setQty(l.variantId, l.quantity - 1)}><Minus size={18} aria-hidden /></button>
                     <button type="button" className="qty-value" aria-label={`Quantity ${l.quantity}. Edit`} onClick={() => setQtyLine(l)}>{l.quantity}</button>
-                    <button type="button" aria-label={`Increase quantity of ${l.name}`} onClick={() => cart.setQty(l.variantId, l.quantity + 1)}><Plus size={18} aria-hidden /></button>
+                    <button type="button" aria-label={`Increase quantity of ${l.name}`} disabled={!quantityAllowed(l.quantity,l.quantity+1,avail)} onClick={() => cart.setQty(l.variantId, l.quantity + 1)}><Plus size={18} aria-hidden /></button>
                   </div>
                   <div className="row" style={{ gap: 2 }}><LineDiscount line={l} /><IconButton compact label={`Remove ${l.name}`} onClick={() => cart.remove(l.variantId)}><Trash2 size={17} /></IconButton></div>
                 </div>
@@ -151,7 +153,7 @@ export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, c
         {payBlockedReason ? <small role="status">{payBlockedReason}</small> : null}
         <small>Final prices, tax and stock are confirmed by the server at payment.</small>
       </div>
-      <QuantityDialog line={qtyLine} onClose={() => setQtyLine(null)} />
+      <QuantityDialog line={qtyLine ? cart.lines.find(l=>l.variantId===qtyLine.variantId)??null : null} limit={qtyLine?limitFor(qtyLine):undefined} onClose={() => setQtyLine(null)} />
     </aside>
   );
 }

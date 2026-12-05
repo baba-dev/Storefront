@@ -8,6 +8,8 @@ import { receiptText } from '../../lib/receipt-text';
 import { useCart } from '../../state/cart';
 import { cashSuggestions } from './PayDialog';
 import { useScanner } from './useScanner';
+import { quantityAllowed, knownQuantityLimit } from './quantity';
+import { buildScanIndex, indexedExactMatches } from '../../lib/fuzzy';
 import {normalizeFavorites,toggleFavorite,canAcceptRegisterInput} from './interaction';
 import type { Receipt } from '../../api';
 
@@ -95,4 +97,31 @@ describe('receipt text', () => {
 describe('register input and favorites',()=>{
  it('refuses stale scopes and overlays',()=>{expect(canAcceptRegisterInput('a','a',false)).toBe(true);expect(canAcceptRegisterInput('a','b',false)).toBe(false);expect(canAcceptRegisterInput('a','a',true)).toBe(false);expect(canAcceptRegisterInput(null,null,false)).toBe(false);});
  it('normalizes bounded favorite ids',()=>{expect(normalizeFavorites(['a','a',null,'','b'])).toEqual(['a','b']);expect(toggleFavorite(['a','b'],'a')).toEqual(['b']);expect(toggleFavorite(['b'],'a')).toEqual(['a','b']);expect(normalizeFavorites(Array.from({length:60},(_,i)=>String(i)))).toHaveLength(50);});
+});
+
+ describe('M1.2 register input policy',()=>{
+  it('enforces known stock and allows reductions even when stock has fallen',()=>{
+    expect(knownQuantityLimit(true,false,2)).toBe(2);
+    expect(knownQuantityLimit(true,true,2)).toBeUndefined();
+    expect(knownQuantityLimit(false,false,0)).toBeUndefined();
+    expect(quantityAllowed(2,3,2)).toBe(false);
+    expect(quantityAllowed(5,4,2)).toBe(true);
+    expect(quantityAllowed(0,3,2)).toBe(false);
+    expect(quantityAllowed(0,1,undefined)).toBe(true);
+    expect(quantityAllowed(0,1.5,undefined)).toBe(false);
+  });
+  it('indexes aliases without hiding ambiguity or duplicating the same row',()=>{
+    const a={name:'A',sku:'X-1',barcodeAliases:['X-1','other']};const b={name:'B',sku:'X-1'};
+    const index=buildScanIndex([a,b]);
+    expect(indexedExactMatches(index,'x-1')).toEqual([a,b]);
+    expect(indexedExactMatches(index,'other')).toEqual([a]);
+    expect(indexedExactMatches(index,'missing')).toEqual([]);
+  });
+  it('rejects fractional and invalid direct cart quantities',()=>{
+    const line={variantId:'m12',name:'Item',sku:'M12',unitPriceMinor:100,taxRateBps:0,trackStock:true};
+    const cart=useCart.getState();cart.clear();cart.add(line,NaN);cart.add(line,1.5);
+    expect(useCart.getState().lines).toHaveLength(0);
+    cart.add(line,100001);cart.setQty(line.variantId,Infinity);
+    expect(useCart.getState().lines[0]?.quantity).toBe(100000);cart.clear();
+  });
 });

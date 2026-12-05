@@ -57,3 +57,16 @@ export function uniqueNameMatch<T extends Searchable>(items:readonly T[],query:s
  const hits=items.filter(item=>norm(item.name).includes(q));
  return hits.length===1?hits[0]:undefined;
 }
+
+/** Build once per catalog snapshot. Preserve collisions; duplicate aliases on the same row do not count twice. */
+export function buildScanIndex<T extends Searchable>(items: readonly T[]): ReadonlyMap<string, readonly T[]> {
+  const index = new Map<string,T[]>();
+  for (const item of items) {
+    const keys = new Set([item.barcode,item.sku,...(item.barcodeAliases??[])].flatMap(code=>{const key=code?scanCodeKey(code):null;return key?[key]:[];}));
+    for (const key of keys) {const hits=index.get(key);if(hits)hits.push(item);else index.set(key,[item]);}
+  }
+  return index;
+}
+export function indexedExactMatches<T extends Searchable>(index: ReadonlyMap<string, readonly T[]>, code: string): readonly T[] {
+  const key=scanCodeKey(code.trim());return key?index.get(key)??[]:[];
+}
