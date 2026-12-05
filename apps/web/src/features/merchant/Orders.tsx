@@ -16,6 +16,7 @@ import { ReceiptActions } from '../register/Receipt';
 import { useLineLabels } from '../../lib/useLineLabels';
 import { offlineDB, pendingReturnKey, listPendingReturns, putPendingReturn, finishPendingReturn, useLiveQuery, type PendingReturn } from '../../lib/offline-db';
 import { StorefrontApiError } from '../../lib/api';
+import { reviewReturn } from '../../api/live';
 
 export const statusTone = (s: Order['status']): Tone => s === 'completed' ? 'success' : s === 'partially_returned' ? 'warn' : s === 'returned' || s === 'voided' ? 'danger' : 'info';
 const statusLabel = (s: Order['status']) => s.replace('_', ' ');
@@ -91,7 +92,11 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
   const [error, setError] = useState<FriendlyError | null>(null);
   const [unknown, setUnknown] = useState(false);
   const [done, setDone] = useState(false);
-  useEffect(() => { if (open) { setQty({}); setRestock(true); setDispositions({}); setReason(REASONS[0]!); setTender(order.payments.find(p=>p.amountMinor>0)?.method??'cash'); setError(null); setUnknown(false); setDone(false); setKey(newId()); setCashShiftId(null); setManuallyConfirmed(false); saved.current=null; } }, [open]);
+  const [reviewOpen,setReviewOpen]=useState(false);
+  const [reviewNote,setReviewNote]=useState('');
+  const [reviewResolution,setReviewResolution]=useState<'payout_not_made'|'payout_reconciled_outside_storefront'>('payout_not_made');
+  const [reviewed,setReviewed]=useState(false);
+  useEffect(() => { if (open) { setQty({}); setRestock(true); setDispositions({}); setReason(REASONS[0]!); setTender(order.payments.find(p=>p.amountMinor>0)?.method??'cash'); setError(null); setUnknown(false); setDone(false); setKey(newId()); setCashShiftId(null); setManuallyConfirmed(false); saved.current=null; setReviewOpen(false);setReviewNote('');setReviewed(false); } }, [open]);
 
   const remaining = (l: OrderLine) => l.quantity - (l.returnedQuantity ?? 0);
   const selected = order.lines.filter((l) => (qty[l.id] ?? 0) > 0);
@@ -137,13 +142,21 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
     },
   });
 
+  const review=useMutation({mutationFn:async()=>{
+    const row=pending??saved.current;
+    if(!row||offlineSession||mode!=='live')throw Error('No live saved refund to review.');
+    const verified=await api.me();if(verified.user.id!==accountId||verified.organization?.id!==organizationId)throw Error('Refund operator changed.');
+    await reviewReturn(order.id,{idempotencyKey:row.idempotencyKey,resolution:reviewResolution,note:reviewNote.trim()});
+    await finishPendingReturn(row);return true;
+  },onSuccess:()=>{setReviewed(true);setDone(true);setUnknown(false);setReviewOpen(false);},onError:e=>setError(describeError(e))});
   return (
-    <Dialog wide open={open} onClose={onClose} title={`Return items — ${order.number}`} dismissible={!mutation.isPending&&(mode==='live'||!unknown)}
-      footer={done ? <Button onClick={onClose}>Done</Button> : <><Button variant="secondary" onClick={onClose} disabled={mutation.isPending||(mode==='demo'&&unknown)}>{recovering&&mode==='live'?'Close (keep saved refund)':'Cancel'}</Button><Button variant="danger" loading={mutation.isPending} disabled={!recovering&&(selected.length===0||(tender!=='cash'&&!manuallyConfirmed))} onClick={() => mutation.mutate()}>{recovering ? 'Retry safely' : `Refund ~${fmt(refundEstimate)}`}</Button></>}>
-      {done ? <Banner tone="success" title="Return recorded by the server." role="status">The order status and stock have been updated.</Banner> : (
+    <Dialog wide open={open} onClose={onClose} title={`Return items — ${order.number}`} dismissible={!mutation.isPending&&!review.isPending&&(mode==='live'||!unknown)}
+      footer={done ? <Button onClick={onClose}>Done</Button> : <><Button variant="secondary" onClick={onClose} disabled={mutation.isPending||review.isPending||(mode==='demo'&&unknown)}>{recovering&&mode==='live'?'Close (keep saved refund)':'Cancel'}</Button><Button variant="danger" loading={mutation.isPending} disabled={review.isPending||reviewOpen||(!recovering&&(selected.length===0||(tender!=='cash'&&!manuallyConfirmed)))} onClick={() => mutation.mutate()}>{recovering ? 'Retry safely' : `Refund ~${fmt(refundEstimate)}`}</Button></>}>
+      {done ? <Banner tone="success" title={reviewed?'Refund recovery review recorded':'Return recorded by the server.'} role="status">{reviewed?'The original reference is fenced. This review made no stock or money changes.':'The order status and stock have been updated.'}</Banner> : (
         <div className="stack">
           {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
           {recovering&&mode==='live'?<Banner tone="warn" title="Saved refund · do not pay out again">Retry sends only the original request and reference {pending?.idempotencyKey??saved.current?.idempotencyKey??key}. If the server rejects recovery, contact the manager to reconcile the original payout; do not create a second refund.</Banner>:null}
+          {recovering&&mode==='live'&&(pending||saved.current)?<div className="stack"><Button variant="secondary" disabled={mutation.isPending||review.isPending} onClick={()=>setReviewOpen(!reviewOpen)}>{reviewOpen?'Cancel review':'Manager reconciliation'}</Button>{reviewOpen?<><Banner tone="warn" title="Verify the actual payout first">This review permanently blocks the original refund reference. It does not move money, restock items, or alter reported sales. If the refund was already recorded, recover it instead.</Banner><Field label="Verified outcome"><Select value={reviewResolution} disabled={review.isPending} onChange={e=>setReviewResolution(e.target.value as typeof reviewResolution)}><option value="payout_not_made">No payout was made</option><option value="payout_reconciled_outside_storefront">Payout reconciled outside Storefront</option></Select></Field><Field label="Reconciliation evidence"><Input value={reviewNote} maxLength={600} disabled={review.isPending} onChange={e=>setReviewNote(e.target.value)}/></Field><Button variant="danger" disabled={reviewNote.trim().length<12||review.isPending} loading={review.isPending} onClick={()=>review.mutate()}>Record manager decision</Button></>:null}</div>:null}
           <ul className="list">{order.lines.map((l) => (
             <li key={l.id}><div><strong>{l.name}</strong><small style={{ display: 'block' }}>{l.quantity} sold{l.returnedQuantity ? ` · ${l.returnedQuantity} already returned` : ''} · {fmt(l.totalMinor)}</small></div>
               <Field label="Return qty"><Input type="number" min={0} max={remaining(l)} step={1} disabled={remaining(l) === 0 || recovering || mutation.isPending} value={qty[l.id] ?? 0} onChange={(e) => setQty({ ...qty, [l.id]: Math.max(0, Math.min(remaining(l), Math.floor(Number(e.target.value) || 0))) })} style={{ width: 100 }} /></Field>{(qty[l.id]??0)>0?<Checkbox checked={dispositions[l.id]??restock} onChange={e=>setDispositions(d=>({...d,[l.id]:e.target.checked}))} label={`Restock ${l.name}`} disabled={recovering||mutation.isPending}/>:null}</li>))}</ul>
