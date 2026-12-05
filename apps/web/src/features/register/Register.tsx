@@ -339,7 +339,7 @@ function RegisterWorkspace() {
       <Dialog open={clearOpen} onClose={() => setClearOpen(false)} title="Clear this sale?" footer={<><Button variant="secondary" onClick={() => setClearOpen(false)}>Keep</Button><Button variant="danger" onClick={() => { cart.clear(); setClearOpen(false); }} data-autofocus>Clear cart</Button></>}><p>All items will be removed. Use Hold to keep them for later.</p></Dialog>
 
       <Dialog sheet open={heldOpen} onClose={() => setHeldOpen(false)} title="Held sales" description="Resume a sale you set aside. Held sales are stored on this device.">
-        {held.length>0?<SearchInput aria-label="Search held sales" placeholder="Customer, items or total" value={heldSearch} onChange={e=>setHeldSearch(e.target.value)}/>:null}
+        {held.length>0?<SearchInput icon={<Search size={18} aria-hidden />} aria-label="Search held sales" placeholder="Customer, items or total" value={heldSearch} onChange={e=>setHeldSearch(e.target.value)}/>:null}
         {held.length === 0 ? <EmptyState title="Nothing held">Use Hold (F2) to set a sale aside while serving someone else.</EmptyState> : (
           <ul className="list">{filteredHeld.map((h) => (
             <li key={h.key}><div><strong>{h.label}</strong><small style={{ display: 'block' }}>{formatDateTime(new Date(h.updatedAt).toISOString())}</small></div>
