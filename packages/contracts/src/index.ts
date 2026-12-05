@@ -37,6 +37,8 @@ export const checkoutRequestSchema = z.object({
   lines: z.array(checkoutLineSchema).min(1).max(200),
   tender: tenderLineSchema.optional(),
   tenders: z.array(tenderLineSchema).min(1).max(5).optional(),
+  // A client assertion only. Never used as a price or payment authorization.
+  expectedPayableMinor: z.number().int().nonnegative().safe().optional(),
 }).refine(
   (v) => (v.tender !== undefined) !== (v.tenders !== undefined),
   { message: 'Provide either tender or tenders.' }
