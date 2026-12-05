@@ -36,7 +36,9 @@ export type PendingSaleRecord = {
   resolutionNote?: string; resolutionActorId?: string; resolvedAt?: number;
 };
 
+export type PendingReturn = {key:string;accountId:string;organizationId:string;orderId:string;orderNumber:string;bodyJson:string;idempotencyKey:string;createdAt:number};
 class StorefrontOfflineDB extends Dexie {
+  pendingReturns!: Table<PendingReturn,string>;
   catalog!: Table<CatalogCacheRecord, string>;
   drafts!: Table<CartDraftRecord, string>;
   pendingSales!: Table<PendingSaleRecord, string>;
@@ -57,6 +59,8 @@ class StorefrontOfflineDB extends Dexie {
       drafts: 'key, accountId, organizationId, storeId, registerId, kind',
       pendingSales: 'key, accountId, organizationId, storeId, registerId, idempotencyKey, status, createdAt, nextRetryAt',
     });
+    // Unresolved refund obligations survive reload and account-cache purges.
+    this.version(4).stores({pendingReturns:'key, accountId, organizationId, orderId'});
   }
 }
 export const offlineDB = new StorefrontOfflineDB();
@@ -289,4 +293,25 @@ export async function readLastMe<T>(kind: 'live' | 'demo'): Promise<T | null> {
   // An offline identity is only usable when it was verified recently.
   if(!row||Date.now()-row.updatedAt>12*60*60*1000||row.updatedAt>Date.now()+60000)return null;
   try { return JSON.parse(row.dataJson) as T; } catch { return null; }
+}
+
+export const pendingReturnKey=(accountId:string,organizationId:string,orderId:string)=>JSON.stringify([accountId,organizationId,orderId]);
+export async function listPendingReturns(accountId:string,organizationId?:string):Promise<PendingReturn[]>{
+ const rows=await offlineDB.pendingReturns.where('accountId').equals(accountId).toArray();
+ return rows.filter(r=>organizationId===undefined||r.organizationId===organizationId);
+}
+export async function putPendingReturn(scope:{accountId:string;organizationId:string},order:{id:string;number:string},body:{idempotencyKey:string}):Promise<PendingReturn>{
+ const key=pendingReturnKey(scope.accountId,scope.organizationId,order.id),bodyJson=JSON.stringify(body);
+ return offlineDB.transaction('rw',offlineDB.pendingReturns,async()=>{
+  const prior=await offlineDB.pendingReturns.get(key);
+  if(prior){if(prior.bodyJson!==bodyJson)throw Error('An unresolved refund already exists. Recover its original reference first.');return prior;}
+  const row={key,...scope,orderId:order.id,orderNumber:order.number,bodyJson,idempotencyKey:body.idempotencyKey,createdAt:Date.now()};
+  await offlineDB.pendingReturns.add(row);return row;
+ });
+}
+export async function finishPendingReturn(row:PendingReturn):Promise<void>{
+ await offlineDB.transaction('rw',offlineDB.pendingReturns,async()=>{
+  const prior=await offlineDB.pendingReturns.get(row.key);
+  if(prior?.idempotencyKey===row.idempotencyKey&&prior.bodyJson===row.bodyJson)await offlineDB.pendingReturns.delete(row.key);
+ });
 }
