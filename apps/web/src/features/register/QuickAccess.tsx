@@ -1,0 +1,52 @@
+import {useEffect,useState} from 'react';
+import {Star} from 'lucide-react';
+import {Button,Dialog,Input} from '@storefront/ui';
+import {getJsonCache,putJsonCache,type Scope} from '../../lib/offline-db';
+import {normalizeFavorites,toggleFavorite} from './interaction';
+import type {Sellable} from './catalog';
+
+export function useRegisterFavorites(scope: Scope|null, key: string|null){
+ const [state,setState]=useState<{key:string|null;ids:string[];ready:boolean}>({key:null,ids:[],ready:false});
+ const [error,setError]=useState(false);
+ const [busy,setBusy]=useState(false);
+ useEffect(()=>{
+  let live=true;
+  setError(false);setBusy(false);
+  if(!scope||!key){setState({key:null,ids:[],ready:false});return;}
+  void getJsonCache<unknown>(scope,'register-favorites:'+scope.storeId+':'+scope.registerId)
+   .then(value=>{if(live)setState({key,ids:normalizeFavorites(value),ready:true});})
+   .catch(()=>{if(live)setError(true);});
+  return ()=>{live=false;};
+ // scope identity is encoded in key
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[key]);
+ const ready=state.key===key&&state.ready;
+ const ids=ready?state.ids:[];
+ async function toggle(id:string){
+  if(!scope||!key||!ready||busy)return;
+  const next=toggleFavorite(ids,id);
+  setBusy(true);setError(false);
+  try{await putJsonCache(scope,'register-favorites:'+scope.storeId+':'+scope.registerId,next);
+   setState(current=>current.key===key?{key,ids:next,ready:true}:current);
+  }catch{setError(true);}finally{setBusy(false);}
+ }
+ return {ids,ready,error,busy,toggle};
+}
+export function QuickAccess({items,ids,ready,busy,error,onToggle}:{
+ items:Sellable[];ids:string[];ready:boolean;busy:boolean;error:boolean;onToggle:(id:string)=>void
+}){
+ const [open,setOpen]=useState(false);
+ const [query,setQuery]=useState('');
+ const filtered=items.filter(x=>ids.includes(x.variantId)||!query||x.name.toLowerCase().includes(query.toLowerCase())||x.sku.toLowerCase().includes(query.toLowerCase())).slice(0,100);
+ return <>
+  <Button variant="ghost" icon={<Star size={16} aria-hidden/>} onClick={()=>{setQuery('');setOpen(true);}}>Manage favorites</Button>
+  <Dialog open={open} onClose={()=>setOpen(false)} title="Register favorites" description="Pin frequently sold products for this register on this device. Prices and stock always come from the current catalog." footer={<Button onClick={()=>setOpen(false)}>Done</Button>}>
+   <div className="stack">
+    <Input aria-label="Find a product to pin" placeholder="Search products or SKUs" value={query} onChange={e=>setQuery(e.target.value)} data-autofocus/>
+    <small role="status">{ids.length} / 50 pinned{!ready?' · Loading preferences':error?' · Could not save preferences':''}</small>
+    <ul className="list">{filtered.map(p=><li key={p.variantId}><div><strong>{p.name}</strong><small style={{display:'block'}}>{p.sku}</small></div><Button size="sm" variant="secondary" disabled={!ready||busy||(ids.length>=50&&!ids.includes(p.variantId))} aria-pressed={ids.includes(p.variantId)} onClick={()=>onToggle(p.variantId)}>{ids.includes(p.variantId)?'Unpin':'Pin'}</Button></li>)}</ul>
+    {!filtered.length?<p>No matching products.</p>:null}
+   </div>
+  </Dialog>
+ </>;
+}

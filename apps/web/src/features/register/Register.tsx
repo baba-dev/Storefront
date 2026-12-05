@@ -23,11 +23,16 @@ import { ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
 import { useScanner } from './useScanner';
+import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen } from './interaction';
+import { QuickAccess, useRegisterFavorites } from './QuickAccess';
 import type { Receipt } from '../../api';
 
-const isEditableTarget = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
-
 export function Register() {
+  const {accountId,organizationId,workspace}=useSession();
+  return <RegisterWorkspace key={JSON.stringify([accountId,organizationId,workspace.storeId,workspace.registerId])}/>;
+}
+
+function RegisterWorkspace() {
   const { api, me, workspace, setRegister, accountId, organizationId, can } = useSession();
   const { fmt } = useMoney();
   const toast = useToast();
@@ -81,26 +86,35 @@ export function Register() {
 
   /* ---- cart persistence (per account/org/store/register) ---- */
   const key = scope ? scopeKeyOf(scope) : null;
-  const hydrated = useRef<string | null>(null);
+  const [hydrated, setHydrated] = useState<string | null>(null);
+  const [hydrateError,setHydrateError]=useState(false);
+  const [hydrateRetry,setHydrateRetry]=useState(0);
+  const activeScope=useRef<string|null>(null);
+  const pendingLookup=useRef(false);
+  const ready=!!key && hydrated===key && cart.scopeKey===key;
+  const favorites=useRegisterFavorites(scope,key);
+  useEffect(()=>()=>{activeScope.current=null;},[]);
   useEffect(() => {
     if (!scope || !key) return;
     let live = true;
-    void loadCurrentCart<CartState>(scope).then((saved) => { if (live) { cart.hydrate(key, saved); hydrated.current = key; } });
-    return () => { live = false; hydrated.current = null; };
+    setHydrateError(false);setHydrated(null);
+    void loadCurrentCart<CartState>(scope).then((saved) => { if (live) { cart.hydrate(key, saved); setHydrated(key); } }).catch(()=>{if(live)setHydrateError(true);});
+    return () => { live = false; activeScope.current=null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key,hydrateRetry]);
   useEffect(() => {
-    if (!scope || !key || hydrated.current !== key) return;
+    if (!scope || !key || !ready) return;
     // Persist immediately (IndexedDB writes are cheap and ordered) so leaving the screen can never lose a cart.
-    void (cart.lines.length ? saveCurrentCart(scope, { lines: cart.lines, orderDiscount: cart.orderDiscount, customer: cart.customer }) : deleteCurrentCart(scope));
+    void (cart.lines.length ? saveCurrentCart(scope, { lines: cart.lines, orderDiscount: cart.orderDiscount, customer: cart.customer }) : deleteCurrentCart(scope)).catch(()=>{toast.show('Cart could not be saved on this device. Do not reload or leave this register until storage is available.','danger');});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart.lines, cart.orderDiscount, cart.customer, key]);
+  }, [cart.lines, cart.orderDiscount, cart.customer, key, ready]);
   // Never leave another register's / account's cart in memory.
   useEffect(() => () => { useCart.getState().clear(); }, []);
 
   /* ---- search, categories, scanning ---- */
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string | null>(null);
+  const [onlyFavorites,setOnlyFavorites]=useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const categoriesQ = useQuery({
     queryKey: ['categories'], retry: false, staleTime: 5 * 60_000,
@@ -111,46 +125,52 @@ export function Register() {
     },
   });
   const visible = useMemo(() => {
-    const inCat = category ? catalog.filter((c) => c.categoryId === category) : catalog;
+    const inCat = onlyFavorites ? catalog.filter(c=>favorites.ids.includes(c.variantId)) : category ? catalog.filter((c) => c.categoryId === category) : catalog;
     return fuzzySearch(inCat, search.trim(), 200);
-  }, [catalog, category, search]);
+  }, [catalog, category, search, onlyFavorites, favorites.ids]);
 
   const addItem = useCallback((item: Sellable) => {
+    if(!canAcceptRegisterInput(key,activeScope.current))return;
     const avail = stockQ.data?.get(item.variantId);
-    if (item.trackStock && !item.allowBackorder && avail !== undefined && avail <= 0) { toast.show(`${item.name} is out of stock at this store.`, 'danger'); announce(`${item.name} is out of stock`, true); return; }
+    const inCart=useCart.getState().lines.find(l=>l.variantId===item.variantId)?.quantity??0;
+    if (item.trackStock && !item.allowBackorder && avail !== undefined && avail <= inCart) { toast.show(`${item.name}: available stock is already in the cart or sold out.`, 'danger'); announce(`${item.name} is out of stock`, true); return; }
     cart.add({ variantId: item.variantId, name: item.name, sku: item.sku, unitPriceMinor: item.priceMinor, taxRateBps: item.taxRateBps, taxMode:item.taxMode??'exclusive', trackStock: item.trackStock });
     const qty = (useCart.getState().lines.find((l) => l.variantId === item.variantId)?.quantity ?? 1);
     announce(`${item.name} added. Quantity ${qty}.`);
-  }, [cart, stockQ.data, toast, announce]);
+  }, [cart, stockQ.data, toast, announce,key]);
 
   const handleCode = useCallback(async (raw: string, manualNameCandidate?: Sellable) => {
     const code = raw.trim();
-    if (!code) return;
+    if (!code || !canAcceptRegisterInput(key,activeScope.current) || pendingLookup.current) return;
     const hits=exactMatches(catalog,code);
     if(hits.length>1){toast.show('Ambiguous barcode or SKU. Ask a manager to resolve it.','danger');announce('Ambiguous barcode',true);return;}
     if(hits[0]){addItem(hits[0]);setSearch('');return;}
     if (online) {
+      pendingLookup.current=true;
       try {
         const v = await api.findVariantByCode(code);
+        if(!canAcceptRegisterInput(key,activeScope.current))return;
         if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder }); setSearch(''); return; }
-      } catch { toast.show('Unable to verify the code. Try again or select the product directly.', 'danger'); announce('Code lookup unavailable', true); return; }
+      } catch { if(canAcceptRegisterInput(key,activeScope.current)){toast.show('Unable to verify the code. Try again or select the product directly.', 'danger'); announce('Code lookup unavailable', true);} return; }
+      finally{pendingLookup.current=false;}
     }
     if (manualNameCandidate) { addItem(manualNameCandidate); setSearch(''); return; }
     toast.show(`No product found for “${code}”.`, 'danger'); announce(`No product found for ${code}`, true);
-  }, [catalog, addItem, online, api, me, toast, announce]);
-
-  useScanner({ enabled: scannerMode && !!session, onScan: (c) => void handleCode(c) });
+  }, [catalog, addItem, online, api, me, toast, announce,key]);
 
   /* ---- hold / resume ---- */
   const held = useLiveQuery(() => (scope ? listHeldCarts(scope) : Promise.resolve([] as CartDraftRecord[])), [key], [] as CartDraftRecord[]);
   const [heldOpen, setHeldOpen] = useState(false);
   const holdCurrent = useCallback(async () => {
-    if (!scope || cart.lines.length === 0) return;
+    if (!scope || !ready || cart.lines.length === 0) return;
     const state: CartState = { lines: cart.lines, orderDiscount: cart.orderDiscount, customer: cart.customer };
     const label = `${cart.customer?.name ?? 'Walk-in'} · ${cartItemCount(cart.lines)} item${cartItemCount(cart.lines) === 1 ? '' : 's'} · ${fmt(estimateTotals(state).totalMinor)}`;
-    await holdCart(scope, newId(), label, state);
+    try{await holdCart(scope, newId(), label, state);
+    if(activeScope.current!==key)return;
+    if(useCart.getState().lines!==state.lines){toast.show('Cart changed while saving the held sale. Review both drafts before continuing.','danger');return;}
     cart.clear(); toast.show('Sale held. Resume it from “Held”.'); announce('Sale held');
-  }, [scope, cart, fmt, toast, announce]);
+    }catch{toast.show('Unable to hold sale. Your current cart has been kept.','danger');}
+  }, [scope, cart, fmt, toast, announce,ready,key]);
   const resume = async (rec: CartDraftRecord) => {
     if (cart.lines.length) await holdCurrent();
     cart.replace(JSON.parse(rec.dataJson) as CartState);
@@ -169,19 +189,22 @@ export function Register() {
   const [cartOpen, setCartOpen] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [stockConflict, setStockConflict] = useState<unknown>(null);
-  const totals = estimateTotals(cart);
+  const modalBusy=payOpen||clearOpen||closeOpen||cashOpen||drawerOpen||reportSessionId!==null||historyOpen||locked||heldOpen||receipt!==null||stockConflict!==null;
+  activeScope.current=ready&&session&&!modalBusy?key:null;
+  useScanner({ enabled: scannerMode && !!session && ready && !modalBusy, onScan: (c) => void handleCode(c) });
+  const totals = ready?estimateTotals(cart):estimateTotals({lines:[],orderDiscount:null,customer:null});
   const count = cartItemCount(cart.lines);
 
   // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!session) return;
-      if (e.key === '/' && !isEditableTarget(e.target)) { e.preventDefault(); searchRef.current?.focus(); }
+      if (!session || !ready || modalBusy || registerOverlayOpen() || e.defaultPrevented || e.repeat || e.isComposing) return;
+      if (e.key === '/' && !isRegisterEditable(e.target)) { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === 'F2') { e.preventDefault(); void holdCurrent(); }
       else if (e.key === 'F4' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); if (cart.lines.length && !payOpen) setPayOpen(true); }
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
-  }, [session, holdCurrent, cart.lines.length, payOpen]);
+  }, [session, holdCurrent, cart.lines.length, payOpen,ready,modalBusy]);
 
   /* ---- gating screens ---- */
   if (registersQ.isPending) return <div className="page"><LoadingBlock rows={5} label="Loading registers" /></div>;
@@ -193,6 +216,8 @@ export function Register() {
   if (sessionQ.isPending) return <div className="page"><LoadingBlock rows={4} label="Checking your shift" /></div>;
   if (sessionQ.isError || !session) return <div className="page"><ErrorPanel error={sessionQ.error} onRetry={() => void sessionQ.refetch()} /></div>;
 
+  if(hydrateError)return <div className="page"><Banner tone="danger" title="Unable to restore this register's cart">Local storage is unavailable. Sales are blocked to avoid replacing an existing cart.</Banner><Button onClick={()=>setHydrateRetry(x=>x+1)}>Retry cart restore</Button></div>;
+  if(!ready)return <div className="page"><LoadingBlock rows={4} label="Restoring register cart" /></div>;
   const registerName = storeRegisters.find((r) => r.id === validRegisterId)?.name ?? 'Register';
   const blocked = !scope ? 'Select a register' : undefined;
   const stockRows = Array.isArray(stockConflict) ? (stockConflict as { variantId?: string; name?: string; available?: number }[]) : [];
@@ -204,7 +229,7 @@ export function Register() {
         <div className="pos-bar">
           <SearchInput ref={searchRef} className="pos-search" icon={<Search size={18} aria-hidden />} shortcut="/" aria-label="Search products by name, SKU or barcode" placeholder="Search or scan (name, SKU, barcode)"
             value={search} onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (search.trim()) void handleCode(search, uniqueNameMatch(category ? catalog.filter(item => item.categoryId === category) : catalog, search)); } if (e.key === 'Escape') setSearch(''); }} />
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (search.trim()) void handleCode(search, uniqueNameMatch(onlyFavorites ? catalog.filter(item=>favorites.ids.includes(item.variantId)) : category ? catalog.filter(item => item.categoryId === category) : catalog, search)); } if (e.key === 'Escape') setSearch(''); }} />
           <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
           <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => setHeldOpen(true)}>Held{held.length ? ` (${held.length})` : ''}</Button>
           {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
@@ -223,13 +248,15 @@ export function Register() {
         {catalogQ.data?.fromCache ? <Banner tone="warn" title="Offline catalog.">Showing products saved {catalogQ.data.cachedAt ? formatDateTime(new Date(catalogQ.data.cachedAt).toISOString()) : 'earlier'}. Prices and stock may be out of date.</Banner> : null}
         <UnsyncedSales catalog={catalog} scope={scope!} onReceipt={(r) => setReceipt(r)} />
         <div className="chips" role="group" aria-label="Categories">
-          <button type="button" className="chip" aria-pressed={category === null} onClick={() => setCategory(null)}>All products</button>
-          {(categoriesQ.data ?? []).map((c) => <button key={c.id} type="button" className="chip" aria-pressed={category === c.id} onClick={() => setCategory(c.id)}>{c.name}</button>)}
+          <button type="button" className="chip" aria-pressed={category === null&&!onlyFavorites} onClick={() => {setCategory(null);setOnlyFavorites(false);}}>All products</button>
+          <button type="button" className="chip" aria-pressed={onlyFavorites} onClick={()=>{setOnlyFavorites(true);setCategory(null);}}>Favorites ({favorites.ids.length})</button>
+          <QuickAccess items={catalog} ids={favorites.ids} ready={favorites.ready} busy={favorites.busy} error={favorites.error} onToggle={id=>void favorites.toggle(id)}/>
+          {(categoriesQ.data ?? []).map((c) => <button key={c.id} type="button" className="chip" aria-pressed={category === c.id&&!onlyFavorites} onClick={() => {setCategory(c.id);setOnlyFavorites(false);}}>{c.name}</button>)}
         </div>
         <div className="pos-scroll">
           {catalogQ.isPending ? <LoadingBlock rows={6} label="Loading products" /> : catalogQ.isError ? <ErrorPanel error={catalogQ.error} onRetry={() => void catalogQ.refetch()} /> : visible.length === 0 ? (
-            <EmptyState icon={PackageSearch} title={search ? 'No matching products' : 'No products yet'} actions={!search ? <Link to="/products" className="sf-btn sf-btn-secondary">Add products</Link> : undefined}>
-              {search ? `Nothing matches “${search}”. Press Enter to look up an exact barcode or SKU.` : 'Add products in the catalog to start selling.'}
+            <EmptyState icon={PackageSearch} title={search ? 'No matching products' : onlyFavorites ? 'No favorites yet' : 'No products yet'} actions={!search&&!onlyFavorites ? <Link to="/products" className="sf-btn sf-btn-secondary">Add products</Link> : undefined}>
+              {search ? `Nothing matches “${search}”. Press Enter to look up an exact barcode or SKU.` : onlyFavorites ? 'Use Manage favorites to pin frequently sold products.' : 'Add products in the catalog to start selling.'}
             </EmptyState>
           ) : (
             <ul className="product-grid" style={{ listStyle: 'none', margin: 0, padding: 0 }} aria-label="Products">
