@@ -25,7 +25,7 @@ is performed by the L1 workflow. Passing local CI does NOT prove live D1 readine
    credentials in workflow inputs.
 4. The workflow refuses non-main or stale SHAs. It verifies remote
    `d1_migrations` is an exact prefix of the reviewed migration history,
-   requires the migration `0028` schema or newer, then executes 16 fixed
+   requires the migration `0028` schema or newer, then executes 17 fixed
    **read-only, 0/1 aggregate** D1 checks.
 5. Read the Actions job summary and sanitized
    `staging-l1-read-only-evidence` artifact. Only check statuses, reviewed
@@ -40,6 +40,7 @@ is performed by the L1 workflow. Passing local CI does NOT prove live D1 readine
 | Check | Severity | Investigates |
 | --- | --- | --- |
 | open_registers | blocker | Open shifts or an unsafe maintenance window |
+| scan_code_conflicts | blocker | Cross-variant canonical SKU/barcode collisions (0037 registry) |
 | duplicate_skus | blocker | Conflicts with migration 0034 normalized SKU uniqueness |
 | duplicate_categories | blocker | Conflicts with 0034 normalized category uniqueness |
 | transfer_movement_duplicates | blocker | Conflicts with 0031 transfer movement index |
@@ -67,7 +68,7 @@ populated restored data after the complete migration rehearsal.
   is unsupported, or remote results fail validation.
 - **REVIEW_REQUIRED:** blocker checks clean, but at least one Woo or historical
   shift-audit anomaly exists. The workflow still fails to request human action.
-- **DATA_PREFLIGHT_CLEAN:** all 16 checks pass. This is only **data readiness**;
+- **DATA_PREFLIGHT_CLEAN:** all 17 checks pass. This is only **data readiness**;
   it does not certify private R2 backups, restore success, live throughput,
   production merchant money integrity, or release approval.
 

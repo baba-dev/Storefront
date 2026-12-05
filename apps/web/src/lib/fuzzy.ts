@@ -47,3 +47,13 @@ export function exactMatches<T extends Searchable>(items:readonly T[],code:strin
 export function exactMatch<T extends Searchable>(items:readonly T[],code:string):T|undefined{
  const hits=exactMatches(items,code);return hits.length===1?hits[0]:undefined;
 }
+
+/** Manual name search only. Never apply fuzzy matches to a scanner event,
+ * or choose a name result when the full catalog has a matching scan identity.
+ */
+export function uniqueNameMatch<T extends Searchable>(items:readonly T[],query:string):T|undefined {
+ const q=norm(query).trim();
+ if(!q||!/[\p{L}]/u.test(q)||!/^[\p{L}\p{N} ]+$/u.test(q))return undefined;
+ const hits=items.filter(item=>norm(item.name).includes(q));
+ return hits.length===1?hits[0]:undefined;
+}

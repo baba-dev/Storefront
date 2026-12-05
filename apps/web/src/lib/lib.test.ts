@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { StorefrontApiError } from './api';
 import { describeError } from './errors';
-import { exactMatch, fuzzySearch } from './fuzzy';
+import { exactMatch, fuzzySearch, uniqueNameMatch } from './fuzzy';
 import { formatMoney, minorDigits, parseMajor, roundCash } from './money';
 import { buildDrawerKickEscPos, buildReceiptEscPos } from './escpos';
 import type { Receipt } from '../api';
@@ -126,4 +126,16 @@ describe('ESC/POS encoder', () => {
   it('emits standalone cash drawer kick pulse', () => {
     expect(Array.from(buildDrawerKickEscPos())).toEqual([0x1b, 0x40, 0x1b, 0x70, 0, 25, 250]);
   });
+});
+
+describe('manual register name matching',()=>{
+ const items=[{name:'Wireless earbuds',sku:'EAR-001'},{name:'Ceramic mug',sku:'MUG-007'},{name:'Travel mug',sku:'MUG-008'}];
+ it('supports a unique literal name result but never a fuzzy or code-shaped guess',()=>{
+  expect(uniqueNameMatch(items,'earbuds')).toBe(items[0]);
+  expect(uniqueNameMatch(items,'EARBUDS')).toBe(items[0]);
+  expect(uniqueNameMatch(items,'mug')).toBeUndefined();
+  expect(uniqueNameMatch(items,'erbuds')).toBeUndefined();
+  expect(uniqueNameMatch(items,'EAR-001')).toBeUndefined();
+  expect(uniqueNameMatch(items,'12345')).toBeUndefined();
+ });
 });

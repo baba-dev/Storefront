@@ -21,9 +21,9 @@ Create a **private, unexposed R2 bucket** exclusively for D1 backups. Deny publi
 ## PR-L1: preflight before migration
 
 The read-only, pinned-main-SHA **Staging L1 preflight** workflow is documented in
-[staging-l1-preflight.md](staging-l1-preflight.md). It evaluates 16 no-PII
+[staging-l1-preflight.md](staging-l1-preflight.md). It evaluates 17 no-PII
 aggregate checks on the live staging D1 database: 0034 catalog uniqueness,
-0035 tracking invariants, 0032 WAC backfill safety, 0031 transfer uniqueness,
+0035 tracking invariants, 0037 scan-code uniqueness, 0032 WAC backfill safety, 0031 transfer uniqueness,
 stock/ledger tenant scope, refunds, Woo sync integrity and register closure.
 A **NO_GO** or **REVIEW_REQUIRED** response fails the preflight without database
 writes. The protected staging migration workflow also runs L1 after its
