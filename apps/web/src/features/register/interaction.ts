@@ -14,3 +14,14 @@ export function normalizeFavorites(value: unknown): string[] {
 export function toggleFavorite(ids: readonly string[], id: string): string[] {
  return normalizeFavorites(ids.includes(id)?ids.filter(x=>x!==id):[id,...ids]);
 }
+
+/** Ordered, device-local preferences; moving an unknown or boundary ID is a no-op. */
+export function moveFavorite(ids:readonly string[],id:string,direction:-1|1):string[]{
+ const next=normalizeFavorites(ids);const from=next.indexOf(id),to=from+direction;
+ if(from<0||to<0||to>=next.length)return next;
+ const other=next[to]!;next[to]=id;next[from]=other;return next;
+}
+export function orderedFavorites<T extends {variantId:string}>(items:readonly T[],ids:readonly string[]):T[]{
+ const map=new Map(items.map(item=>[item.variantId,item]));
+ return normalizeFavorites(ids).flatMap(id=>{const item=map.get(id);return item?[item]:[];});
+}

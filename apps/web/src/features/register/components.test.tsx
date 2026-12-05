@@ -8,7 +8,7 @@ import { receiptText } from '../../lib/receipt-text';
 import { useCart } from '../../state/cart';
 import { cashSuggestions } from './PayDialog';
 import { useScanner } from './useScanner';
-import {normalizeFavorites,toggleFavorite,canAcceptRegisterInput} from './interaction';
+import {normalizeFavorites,toggleFavorite,canAcceptRegisterInput,moveFavorite,orderedFavorites} from './interaction';
 import type { Receipt } from '../../api';
 
 function ScannerHarness({ onScan }: { onScan: (c: string) => void }) {
@@ -95,4 +95,15 @@ describe('receipt text', () => {
 describe('register input and favorites',()=>{
  it('refuses stale scopes and overlays',()=>{expect(canAcceptRegisterInput('a','a',false)).toBe(true);expect(canAcceptRegisterInput('a','b',false)).toBe(false);expect(canAcceptRegisterInput('a','a',true)).toBe(false);expect(canAcceptRegisterInput(null,null,false)).toBe(false);});
  it('normalizes bounded favorite ids',()=>{expect(normalizeFavorites(['a','a',null,'','b'])).toEqual(['a','b']);expect(toggleFavorite(['a','b'],'a')).toEqual(['b']);expect(toggleFavorite(['b'],'a')).toEqual(['a','b']);expect(normalizeFavorites(Array.from({length:60},(_,i)=>String(i)))).toHaveLength(50);});
+});
+
+ describe('ordered register favorites',()=>{
+  it('preserves merchant tile ordering and ignores missing IDs',()=>{
+    const items=[{variantId:'a'},{variantId:'b'},{variantId:'c'}];
+    expect(orderedFavorites(items,['b','missing','a','b'])).toEqual([items[1],items[0]]);
+    expect(moveFavorite(['a','b','c'],'b',-1)).toEqual(['b','a','c']);
+    expect(moveFavorite(['a','b','c'],'b',1)).toEqual(['a','c','b']);
+    expect(moveFavorite(['a','b'],'a',-1)).toEqual(['a','b']);
+    expect(moveFavorite(['a','b'],'x',1)).toEqual(['a','b']);
+  });
 });
