@@ -105,7 +105,7 @@ test.describe('keyboard-only operation', () => {
     await enterDemo(page);
     await page.goto('/settings');
     await page.getByRole('tab', { name: 'Appearance & device' }).click();
-    await page.getByRole('button', { name: 'Dark' }).click();
+    await page.getByRole('button', { name: 'Dark', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(bg).toBe('rgb(5, 5, 5)');
@@ -114,4 +114,15 @@ test.describe('keyboard-only operation', () => {
     await page.reload();
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('dark');
   });
+});
+
+test('system theme follows OS changes and reduced motion suppresses decorative animation', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await enterDemo(page); await openShift(page);
+  await expect(page.getByRole('button', { name: 'Switch to dark mode', exact: true })).toBeVisible();
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const toggle = page.getByRole('button', { name: 'Switch to light mode', exact: true });
+  await expect(toggle).toBeVisible();
+  expect(await toggle.locator('svg').evaluate(el => getComputedStyle(el).animationName)).toBe('none');
 });

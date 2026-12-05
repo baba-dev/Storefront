@@ -14,7 +14,12 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: /Wireless earbuds/ }).click();
       await page.getByRole('button', { name: /Ceramic mug/ }).click();
       await page.locator('.pos-scroll').evaluate((el) => { el.scrollTop = 0; });
-      await page.screenshot({ path: `${OUT}/register-${sz.n}-${theme}.png` });
+      await page.screenshot({ path: `${OUT}/register-${sz.n}-${theme}.png`, animations: 'disabled' });
+      await page.getByRole('button', { name: 'Compact product layout' }).click();
+      await page.screenshot({ path: `${OUT}/register-compact-${sz.n}-${theme}.png`, animations: 'disabled' });
+      await page.goto('/signin');
+      // Sign-in may redirect for a signed-in demo session; dedicated artwork tests capture entry.
+      await page.goto('/pos');
       if (sz.w >= 1024) {
         for (const [path, name] of [['/', 'overview'], ['/products', 'products'], ['/orders', 'orders'], ['/inventory', 'inventory']] as const) { await page.goto(path); await page.waitForTimeout(400); await page.screenshot({ path: `${OUT}/${name}-${sz.n}-${theme}.png` }); }
       }

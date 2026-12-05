@@ -3,6 +3,7 @@ import { create } from 'zustand';
 export type ThemePref = 'light' | 'dark' | 'system';
 export type PrinterTransport = 'browser' | 'serial' | 'usb';
 const THEME_KEY = 'storefront-theme';
+const REGISTER_DENSITY_KEY = 'storefront-register-density';
 const SCANNER_KEY = 'storefront-scanner-mode';
 const PRINTER_TRANSPORT_KEY = 'storefront-printer-transport';
 const PRINTER_COLS_KEY = 'storefront-printer-cols';
@@ -25,12 +26,14 @@ export function applyTheme(pref: ThemePref) {
 type Prefs = {
   theme: ThemePref;
   scannerMode: boolean;
+  registerDensity: 'compact' | 'comfortable';
   printerTransport: PrinterTransport;
   printerCols: 32 | 48;
   autoPrintReceipt: boolean;
   autoKickDrawer: boolean;
   setTheme: (t: ThemePref) => void;
   setScannerMode: (v: boolean) => void;
+  setRegisterDensity: (density: 'compact' | 'comfortable') => void;
   setPrinterTransport: (t: PrinterTransport) => void;
   setPrinterCols: (c: 32 | 48) => void;
   setAutoPrintReceipt: (v: boolean) => void;
@@ -43,13 +46,15 @@ const readTransport = (): PrinterTransport => {
 };
 
 export const usePrefs = create<Prefs>((set) => ({
-  theme: ((read(THEME_KEY) as ThemePref | null) ?? 'system'),
+  theme: (() => { const value = read(THEME_KEY); return value === 'light' || value === 'dark' ? value : 'system'; })(),
   scannerMode: read(SCANNER_KEY) !== 'off',
+  registerDensity: read(REGISTER_DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable',
   printerTransport: readTransport(),
   printerCols: read(PRINTER_COLS_KEY) === '32' ? 32 : 48,
   autoPrintReceipt: read(AUTO_PRINT_KEY) === 'on',
   autoKickDrawer: read(AUTO_KICK_KEY) !== 'off',
   setTheme: (theme) => { write(THEME_KEY, theme); applyTheme(theme); set({ theme }); },
+  setRegisterDensity: (registerDensity) => { write(REGISTER_DENSITY_KEY, registerDensity); set({ registerDensity }); },
   setScannerMode: (scannerMode) => { write(SCANNER_KEY, scannerMode ? 'on' : 'off'); set({ scannerMode }); },
   setPrinterTransport: (printerTransport) => { write(PRINTER_TRANSPORT_KEY, printerTransport); set({ printerTransport }); },
   setPrinterCols: (printerCols) => { write(PRINTER_COLS_KEY, String(printerCols)); set({ printerCols }); },

@@ -10,7 +10,7 @@ import { liveApi } from '../../api';
 import { describeError } from '../../lib/errors';
 import { canAccess, type RouteKey } from '../../state/permissions';
 import { useConnectivity } from '../../state/connectivity';
-import { resolveTheme, usePrefs, type ThemePref } from '../../state/prefs';
+import { usePrefs, type ThemePref } from '../../state/prefs';
 import { listPendingSales, useLiveQuery } from '../../lib/offline-db';
 import { applyUpdate, onUpdateAvailable } from '../../pwa/register';
 import { Brand } from '../auth/Auth';
@@ -127,6 +127,14 @@ export function AppShell() {
   const toast = useToast();
   const announce = useAnnounce();
   const { theme, setTheme } = usePrefs();
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setSystemDark(query.matches);
+    query.addEventListener('change', sync); sync();
+    return () => query.removeEventListener('change', sync);
+  }, []);
+  const effectiveDark = theme === 'system' ? systemDark : theme === 'dark';
   const [navOpen, setNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [signOutBlocked, setSignOutBlocked] = useState(0);
@@ -192,7 +200,7 @@ export function AppShell() {
             </div>
             <div className="topbar-right">
               <ConnectivityIndicator />
-              <IconButton label={resolveTheme(theme) === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} className="theme-quick-toggle" onClick={() => setTheme(resolveTheme(theme) === 'dark' ? 'light' : 'dark')}>{resolveTheme(theme) === 'dark' ? <Sun size={20} /> : <Moon size={20} />}</IconButton>
+              <IconButton label={effectiveDark ? 'Switch to light mode' : 'Switch to dark mode'} className="theme-quick-toggle" onClick={() => setTheme(effectiveDark ? 'light' : 'dark')}>{effectiveDark ? <Sun size={20} /> : <Moon size={20} />}</IconButton>
               <IconButton label="Search screens (Ctrl+K)" onClick={() => setPaletteOpen(true)} className="hide-sm"><Search size={20} /></IconButton>
               <Dropdown triggerClassName="sf-icon-btn" trigger={<><span className="avatar" aria-hidden="true">{initials || '?'}</span><span className="sf-sr-only">Account menu</span></>} entries={userEntries} />
             </div>

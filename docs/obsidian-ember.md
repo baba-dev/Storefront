@@ -1,12 +1,10 @@
 # Storefront UI1 — Obsidian Ember
 
-Design direction: neutral glossy black, pure-white primary text, BabaBuilds ERP orange accents, compact register and restrained motion. Shared tokens and existing layouts are retained; no transactional logic changes. The dark primary action is contrast-adjusted orange rather than the lighter ERP primitive. Semantic success, warning, error, information and demo states remain distinct. Preserve true product photography; never recolor merchant images. Existing authentication artwork may still contain green pixels; replacement artwork is a separate visual acceptance item.
+Neutral glossy black, pure-white primary text, BabaBuilds ERP orange accents, comfortable and compact register layouts and restrained motion. The dark primary action is contrast-adjusted orange. Success, warning, error, information and demo states remain distinct. The original decorative artwork is replaced by an authored local vector; merchant product photos remain unmodified. Payment animation appears only when a server-confirmed receipt exists. Device preferences persist without affecting the sale. Optional audio feedback is deliberately deferred until hardware/autoplay acceptance.
 
-## Acceptance checklist
+## Release gates
 
-- Verify desktop, tablet and phone in both themes, including overflow, keyboard focus, scanner and cart operation.
-- Review `/gallery`, sign-in, setup, overview, POS, payments, returns, products, inventory, purchasing, reports, settings and WooCommerce.
-- Confirm 44px core POS controls, WCAG AA axe checks, reduced-motion behavior, visible demo labels and theme persistence.
-- Verify receipt and label print legibility; confirm no financial, stock, payment or sync behavior changed.
-- Capture screenshots via `pnpm --filter @storefront/web e2e:screenshots` and review actual render before merging.
-- Follow-up: dedicated original orange/neutral auth artwork and PWA icon asset replacement; density selector, optional scanner sound, payment success animation and richer chart/icon polish after review.
+- General CI and real Worker browser gate must pass on the final head, including the existing axe AA, scanner, money, offline, return and receipt tests.
+- New tests verify exact palette, persisted density, cart preservation, OS theme changes and reduced motion.
+- PR workflow captures and uploads light/dark screenshots across desktop, tablet and phone for human visual review. Inspect sign-in, overview, register, payment and management workspaces; screenshots are evidence, not automatic visual approval.
+- Receipt and label print paths remain unchanged. No API, migration or payment state changes.

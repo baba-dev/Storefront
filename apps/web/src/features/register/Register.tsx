@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Clock, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
+import { Check, Clock, LayoutGrid, List, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
 import { Banner, Button, Dialog, Dropdown, EmptyState, LoadingBlock, SearchInput, StatusBadge, useAnnounce, useToast } from '@storefront/ui';
 import { StorefrontApiError } from '../../lib/api';
 import { useSession } from '../../state/session';
@@ -34,6 +34,8 @@ export function Register() {
   const announce = useAnnounce();
   const qc = useQueryClient();
   const scannerMode = usePrefs((s) => s.scannerMode);
+  const registerDensity = usePrefs((s) => s.registerDensity);
+  const setRegisterDensity = usePrefs((s) => s.setRegisterDensity);
   const setScannerMode = usePrefs((s) => s.setScannerMode);
   const online = useConnectivity((s) => s.browserOnline && s.serviceReachable);
   const cart = useCart();
@@ -199,7 +201,7 @@ export function Register() {
   const stockRows = Array.isArray(stockConflict) ? (stockConflict as { variantId?: string; name?: string; available?: number }[]) : [];
 
   return (
-    <div className="pos">
+    <div className="pos" data-density={registerDensity}>
       <h1 className="sf-sr-only">Point of sale</h1>
       <section className="pos-main" aria-label="Products">
         <div className="pos-bar">
@@ -223,9 +225,11 @@ export function Register() {
         {sessionQ.data?.cached ? <Banner tone="warn" title="Using your last known open shift.">We could not reach the server to verify it. It will be checked when you reconnect.</Banner> : null}
         {catalogQ.data?.fromCache ? <Banner tone="warn" title="Offline catalog.">Showing products saved {catalogQ.data.cachedAt ? formatDateTime(new Date(catalogQ.data.cachedAt).toISOString()) : 'earlier'}. Prices and stock may be out of date.</Banner> : null}
         <UnsyncedSales catalog={catalog} scope={scope!} onReceipt={(r) => setReceipt(r)} />
-        <div className="chips" role="group" aria-label="Categories">
+        <div className="pos-categories"><div className="chips" role="group" aria-label="Categories">
           <button type="button" className="chip" aria-pressed={category === null} onClick={() => setCategory(null)}>All products</button>
           {(categoriesQ.data ?? []).map((c) => <button key={c.id} type="button" className="chip" aria-pressed={category === c.id} onClick={() => setCategory(c.id)}>{c.name}</button>)}
+        </div>
+          <div className="register-density" role="group" aria-label="Product layout"><Button variant="secondary" aria-label="Comfortable product layout" title="Comfortable product layout" aria-pressed={registerDensity === 'comfortable'} onClick={() => setRegisterDensity('comfortable')} icon={<LayoutGrid size={18} aria-hidden />} /><Button variant="secondary" aria-label="Compact product layout" title="Compact product layout" aria-pressed={registerDensity === 'compact'} onClick={() => setRegisterDensity('compact')} icon={<List size={18} aria-hidden />} /></div>
         </div>
         <div className="pos-scroll">
           {catalogQ.isPending ? <LoadingBlock rows={6} label="Loading products" /> : catalogQ.isError ? <ErrorPanel error={catalogQ.error} onRetry={() => void catalogQ.refetch()} /> : visible.length === 0 ? (

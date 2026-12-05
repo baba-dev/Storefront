@@ -142,7 +142,7 @@ test.describe('demo sandbox + register', () => {
 
  test('Obsidian Ember cart indicator follows actual quantity and theme toggle preserves the sale', async ({ page }) => {
   await enterDemo(page); await openShift(page);
-  const product = page.getByRole('button', { name: /Wireless earbuds/ });
+  const product = page.getByRole('list', { name: 'Products' }).getByRole('button', { name: /Wireless earbuds/ });
   await product.click();
   await expect(product).toHaveAttribute('data-in-cart', 'true');
   await expect(product.locator('.product-cart-count')).toHaveText('1 in cart');
@@ -158,3 +158,17 @@ test.describe('demo sandbox + register', () => {
   await page.getByRole('button', { name: /Remove Wireless earbuds/ }).click();
   await expect(product).toHaveAttribute('data-in-cart', 'false');
  });
+
+test('register density persists and preserves the cart', async ({ page }) => {
+  await enterDemo(page); await openShift(page);
+  await page.getByRole('list', { name: 'Products' }).getByRole('button', { name: /Wireless earbuds/ }).click();
+  const total = await cartTotal(page).innerText();
+  await page.getByRole('button', { name: 'Compact product layout' }).click();
+  await expect(page.locator('.pos')).toHaveAttribute('data-density', 'compact');
+  await expect(cartTotal(page)).toHaveText(total);
+  await page.reload();
+  await expect(page.locator('.pos')).toHaveAttribute('data-density', 'compact');
+  await expect(cartTotal(page)).toHaveText(total);
+  await page.getByRole('button', { name: 'Comfortable product layout' }).click();
+  await expect(page.locator('.pos')).toHaveAttribute('data-density', 'comfortable');
+});
