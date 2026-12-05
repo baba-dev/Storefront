@@ -86,3 +86,19 @@ test('manual migration captures D1 Time Travel recovery bookmark before mutation
  assert.match(file,/Pre-change D1 Time Travel bookmark/);
  assert.match(file,/time-travel info storefront-staging \\\n\s*--config wrangler\.staging\.jsonc/);
 });
+
+test('L3 verifies exact release and rechecks the migration plan after backup',()=>{
+ const d=read('deploy-staging.yml');assert.match(d,/RELEASE_SHA:\$GITHUB_SHA/);assert.match(d,/--expected-release/);
+ const m=read('staging-d1-migrate.yml');assert.match(m,/cmp .*migration-plan\.json.*final-plan\.json/);assert.match(m,/--require-commerce/);
+ assert.ok(m.indexOf('staging-post-migration.mjs')>m.indexOf('wrangler d1 migrations apply'));
+ assert.match(read('staging-acceptance.yml'),/--expected-release/);
+});
+
+test('remote backup gates verify private dedicated destination before export and upload',()=>{
+ for(const path of ['staging-d1-migrate.yml','deploy-d1-backup.yml']){
+  const content=read(path);const first=content.indexOf('node tests/staging-backup-privacy.mjs');
+  assert.ok(first>=0&&first<content.indexOf('wrangler d1 export'));
+  const second=content.indexOf('node tests/staging-backup-privacy.mjs',first+1);
+  assert.ok(second>first&&second<content.indexOf('wrangler r2 object put'));
+ }
+});

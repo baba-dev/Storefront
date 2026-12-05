@@ -49,7 +49,7 @@ jobs:
             .github/workflows/staging-ops-monitor.yml
       - name: Staging operation gates, fault injection and workflow safety
         run: |
-          node --test tests/d1-ops.test.mjs tests/staging-health.test.mjs tests/ops-metrics.test.mjs tests/staging-workflows.test.mjs tests/migration-immutability.test.mjs tests/staging-quiescence.test.mjs tests/staging-l1.test.mjs
+          node --test tests/d1-ops.test.mjs tests/staging-health.test.mjs tests/ops-metrics.test.mjs tests/staging-workflows.test.mjs tests/migration-immutability.test.mjs tests/staging-quiescence.test.mjs tests/staging-l1.test.mjs tests/staging-backup-privacy.test.mjs
           python3 -m unittest discover -s tests -p 'test_d1_restore_drill.py'
           python3 -m unittest discover -s tests -p 'test_stock_tracking_guard.py'
           python3 -m unittest discover -s tests -p 'test_staging_l1_sql.py'
@@ -71,7 +71,7 @@ jobs:
           umask 077
           pnpm --filter @storefront/api exec wrangler d1 export storefront-dev \
             --local --output "$RUNNER_TEMP/storefront-local-d1.sql"
-          python3 tests/d1-restore-drill.py --sql "$RUNNER_TEMP/storefront-local-d1.sql"
+          python3 tests/d1-restore-drill.py --sql "$RUNNER_TEMP/storefront-local-d1.sql" --require-commerce
       - name: Populated WooCommerce 1.x migration rehearsal
         run: node tests/woo-migration-smoke.mjs
       - name: Runtime commerce API smoke + Workers Free CPU budget (local Wrangler + D1)

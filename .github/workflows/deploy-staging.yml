@@ -75,7 +75,7 @@ jobs:
           set -euo pipefail
           CURRENT_MAIN="$(git ls-remote origin refs/heads/main | cut -f1)"
           test "$CURRENT_MAIN" = "$GITHUB_SHA"
-          pnpm --filter @storefront/api exec wrangler deploy --config wrangler.staging.jsonc
+          pnpm --filter @storefront/api exec wrangler deploy --config wrangler.staging.jsonc --var "RELEASE_SHA:$GITHUB_SHA"
       - name: Sync Worker secrets
         env:
           SESSION_PEPPER: ${{ secrets.SESSION_PEPPER }}
@@ -88,4 +88,4 @@ jobs:
             if [ -n "${!v}" ]; then printf '%s' "${!v}" | pnpm exec wrangler secret put "$v" --config wrangler.staging.jsonc; fi
           done
       - name: Read-only smoke and bounded latency budget
-        run: node tests/staging-health.mjs --requests 12 --concurrency 3 --p95 5000
+        run: node tests/staging-health.mjs --requests 12 --concurrency 3 --p95 5000 --expected-release "$GITHUB_SHA"

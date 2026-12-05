@@ -45,6 +45,8 @@ jobs:
             --remote --config wrangler.staging.jsonc --json \
             --command 'SELECT COUNT(*) AS openSessions FROM register_sessions WHERE closed_at IS NULL' > "$RUNNER_TEMP/active-registers.json"
           node tests/staging-quiescence.mjs "$RUNNER_TEMP/active-registers.json"
+      - name: Verify dedicated private R2 destination before export
+        run: node tests/staging-backup-privacy.mjs
       - name: Export and verify a disposable full restore
         shell: bash
         run: |
@@ -53,12 +55,13 @@ jobs:
           pnpm --filter @storefront/api exec wrangler d1 export storefront-staging \
             --remote --config wrangler.staging.jsonc --output "$RUNNER_TEMP/staging.sql"
           python3 tests/d1-restore-drill.py --sql "$RUNNER_TEMP/staging.sql" \
-            --evidence "$RUNNER_TEMP/backup-evidence.json"
+            --require-commerce --evidence "$RUNNER_TEMP/backup-evidence.json"
       - name: Upload to private R2 and verify checksum through readback
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          node tests/staging-backup-privacy.mjs
           OBJECT="${STAGING_BACKUP_BUCKET}/staging-d1/scheduled-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.sql"
           pnpm --filter @storefront/api exec wrangler r2 object put "$OBJECT" \
             --remote --file "$RUNNER_TEMP/staging.sql" --content-type application/sql

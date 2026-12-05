@@ -2,7 +2,7 @@
 
 A standalone retail POS SaaS powered by Cloudflare Workers, D1 and R2, with optional WooCommerce integration.
 
-> **Development preview:** Interactive register data is illustrative only. It does not post actual orders, take payments, authorize merchants or deduct stock. Never use this bootstrap for a live retail operation.
+> **Staging release:** The live API supports authenticated merchants, local cash-attested transactions, inventory and ledger operations. Demo mode is separate and illustrative. Production merchant use remains NO-GO until the protected migration, backup, exact-release and operational acceptance gates pass.
 
 ## Stack
 
@@ -20,7 +20,7 @@ A standalone retail POS SaaS powered by Cloudflare Workers, D1 and R2, with opti
 4. In another terminal: \`pnpm db:local\` once, then \`pnpm dev:web\`.
 5. Open http://localhost:5173. Health endpoint: http://localhost:5173/api/health.
 
-Local D1 is provisioned automatically by Wrangler. For remote deployment, create a real D1 database, replace the placeholder database_id in \`apps/api/wrangler.jsonc\`, apply migrations remotely, build the frontend and deploy the API Worker.
+Local D1 is provisioned automatically by Wrangler. For remote deployment, create a real D1 database, replace the placeholder database_id in \`apps/api/wrangler.jsonc\`, follow the protected schema change and deployment workflows in docs/operations/staging-l3-acceptance.md; never bypass the migration gate.
 
 See \`docs/architecture.md\` for safety boundaries, \`docs/parallel-delivery.md\` for PR ownership, \`docs/deployment.md\` for deployment instructions, and \`docs/operations/staging-readiness.md\` for staging migration approval and monitored acceptance.
 

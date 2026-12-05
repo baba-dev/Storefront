@@ -98,6 +98,8 @@ jobs:
           node tests/staging-l1.mjs evaluate \
             "$RUNNER_TEMP/remote-history.json" "$RUNNER_TEMP/l1-checks" \
             "$GITHUB_SHA" "$RUNNER_TEMP/l1-safe-report.json"
+      - name: Verify dedicated private R2 destination before export
+        run: node tests/staging-backup-privacy.mjs
       - name: Export remote staging D1 and rehearse restoring all data
         shell: bash
         run: |
@@ -106,12 +108,13 @@ jobs:
           pnpm --filter @storefront/api exec wrangler d1 export storefront-staging \
             --remote --config wrangler.staging.jsonc --output "$RUNNER_TEMP/staging-before.sql"
           python3 tests/d1-restore-drill.py --sql "$RUNNER_TEMP/staging-before.sql" \
-            --plan "$RUNNER_TEMP/migration-plan.json" --evidence "$RUNNER_TEMP/restore-evidence.json"
+            --plan "$RUNNER_TEMP/migration-plan.json" --require-commerce --evidence "$RUNNER_TEMP/restore-evidence.json"
       - name: Persist backup to private remote R2 and verify downloaded bytes
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          node tests/staging-backup-privacy.mjs
           KEY="staging-d1/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA}.sql"
           OBJECT="${STAGING_BACKUP_BUCKET}/${KEY}"
           pnpm --filter @storefront/api exec wrangler r2 object put "$OBJECT" \
@@ -147,7 +150,17 @@ jobs:
           pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
             --remote --config wrangler.staging.jsonc --json \
             --command 'SELECT name FROM d1_migrations ORDER BY id' > "$RUNNER_TEMP/history-final.json"
-          node tests/d1-ops.mjs check "$RUNNER_TEMP/history-final.json" --allow-pending
+          node tests/d1-ops.mjs check "$RUNNER_TEMP/history-final.json" --allow-pending --out "$RUNNER_TEMP/final-plan.json"
+          cmp "$RUNNER_TEMP/migration-plan.json" "$RUNNER_TEMP/final-plan.json"
+          # Repeat every read-only check after backup; history equality alone is not quiescence.
+          while IFS= read -r id; do
+            [[ "$id" =~ ^[a-z][a-z0-9_]*$ ]]
+            query="$(node tests/staging-l1.mjs sql "$id")"
+            pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+              --remote --config wrangler.staging.jsonc --json \
+              --command "$query" > "$RUNNER_TEMP/l1-checks/$id.json"
+          done < <(node tests/staging-l1.mjs ids)
+          node tests/staging-l1.mjs evaluate "$RUNNER_TEMP/history-final.json" "$RUNNER_TEMP/l1-checks" "$GITHUB_SHA" "$RUNNER_TEMP/l1-safe-report.json"
       - name: Apply reviewed migrations to remote staging D1
         shell: bash
         run: |
@@ -165,7 +178,11 @@ jobs:
             --remote --config wrangler.staging.jsonc --json \
             --command 'SELECT name FROM d1_migrations ORDER BY id' > "$RUNNER_TEMP/post-migration.json"
           node tests/d1-ops.mjs check "$RUNNER_TEMP/post-migration.json"
-          echo 'D1 migration completed; rerun Deploy staging (pos.bababuilds.com) from main.' >> "$GITHUB_STEP_SUMMARY"
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
+            --remote --config wrangler.staging.jsonc --json \
+            --command "$(cat tests/staging-post-migration.sql)" > "$RUNNER_TEMP/post-integrity.json"
+          node tests/staging-post-migration.mjs "$RUNNER_TEMP/post-integrity.json"
+          echo 'D1 migration and integrity checks completed; rerun Deploy staging from the same main SHA.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload NON-SENSITIVE L1 preflight evidence only
         if: always()
         uses: actions/upload-artifact@v4

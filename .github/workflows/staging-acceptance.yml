@@ -10,8 +10,8 @@ on:
           - health
           - financial
       expected_main_sha:
-        description: Current exact main SHA (mandatory for financial mode)
-        required: false
+        description: Current exact main SHA for both acceptance modes
+        required: true
         type: string
       approval:
         description: For financial mode type EXPLICIT_SYNTHETIC_STAGING_CASH_ONLY
@@ -31,8 +31,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Bounded, read-only latency and health check
-        run: node tests/staging-health.mjs --requests 30 --concurrency 4 --p95 5000
+      - name: Bounded, read-only latency and exact release check
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_main_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          node tests/staging-health.mjs --requests 30 --concurrency 4 --p95 5000 --expected-release "$EXPECTED_SHA"
   financial:
     if: inputs.mode == 'financial'
     needs: health

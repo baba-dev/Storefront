@@ -17,3 +17,11 @@ test('bounded probe accepts expected responses and rejects unhealthy database',a
  await assert.rejects(probe({requests:2,concurrency:1,maxP95Ms:2000,
   fetcher:async()=>({ok:true,json:async()=>({status:'degraded'})})}));
 });
+
+test('exact release verification refuses old or missing releases',async()=>{
+ const sha='a'.repeat(40);
+ const response=releaseSha=>async url=>({ok:true,json:async()=>url.endsWith('/api/health')?{status:'ok',database:'connected'}:{data:{service:'storefront',runtimeEnvironment:'staging',productionReady:false,integratedPaymentsEnabled:false,releaseSha}}});
+ await probe({requests:2,expectedRelease:sha,fetcher:response(sha)});
+ for(const release of [undefined,'b'.repeat(40)])await assert.rejects(probe({requests:2,expectedRelease:sha,fetcher:response(release)}));
+ await assert.rejects(probe({expectedRelease:'main',fetcher:response(sha)}));
+});

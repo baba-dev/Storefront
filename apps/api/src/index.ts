@@ -28,6 +28,7 @@ app.get('/api/health',async c=>{
 });
 app.get('/api/v1/meta',c=>c.json({data:{service:'storefront',version:'0.2.0',stage:'implementation',
   runtimeEnvironment:c.env.APP_ENV==='staging'?'staging':c.env.APP_ENV==='development'?'development':'production',
+  releaseSha:/^[0-9a-f]{40}$/.test(c.env.RELEASE_SHA??'')?c.env.RELEASE_SHA:null,
   productionReady:false,commerceEnabled:true,integratedPaymentsEnabled:false}}));
 
 app.route('/api/v1',auth);
