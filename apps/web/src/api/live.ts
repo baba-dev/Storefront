@@ -530,8 +530,8 @@ export const liveApi: Api = {
   },
   checkout: async (body: CheckoutBody) => {
     const payload = body.tenders?.length
-      ? { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tenders: body.tenders }
-      : { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tender: body.tender };
+      ? { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tenders: body.tenders, expectedPayableMinor: body.expectedPayableMinor }
+      : { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tender: body.tender, expectedPayableMinor: body.expectedPayableMinor };
     checkoutRequestSchema.parse(payload);
     const result = await one<ServerReceipt>('/api/v1/checkout', {
       method: 'POST', json: payload, idempotencyKey: body.idempotencyKey,

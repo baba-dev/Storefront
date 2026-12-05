@@ -43,13 +43,24 @@ test.describe('commerce money and register race gates',()=>{
    tender:{method:'cash',amountMinor:0}
   },owner,422,oversized);
   expect(wrong.error.code).toBe('INVALID_CHECKOUT');
+  // Cash received is enough for the server amount, but the cashier's displayed amount differs.
+  // Never silently commit a repriced sale or change cash, stock, or order records.
+  const staleKey=crypto.randomUUID();
+  const stale={...checkoutPayload(shift,variant),idempotencyKey:staleKey,expectedPayableMinor:3000,tender:{method:'cash',amountMinor:3000}};
+  const staleResult=await post<{error:{code:string}}>(request,'/checkout',stale,owner,409,staleKey);
+  expect(staleResult.error.code).toBe('PAYABLE_CHANGED');
+  const untouched=await get<{data:Array<{variantId:string;quantity:number}>}>(request,'/inventory?storeId='+owner.storeId);
+  expect(untouched.data.find(x=>x.variantId===variant)?.quantity).toBe(1);
+  expect((await get<{data:{orderCount:number}}>(request,'/reports/summary')).data.orderCount).toBe(0);
   const correctKey=crypto.randomUUID();
   const success=await post<{data:{id:string;subtotalMinor:number;discountMinor:number;totalMinor:number;taxMinor:number}}>(request,'/checkout',{
-   registerSessionId:shift,idempotencyKey:correctKey,
+   registerSessionId:shift,idempotencyKey:correctKey,expectedPayableMinor:0,
    lines:[{variantId:variant,quantity:1,discountMinor:2500}],
    tender:{method:'cash',amountMinor:0}
   },owner,201,correctKey);
   expect(success.data).toMatchObject({subtotalMinor:2500,discountMinor:2500,totalMinor:0,taxMinor:0});
+  const replay=await post<{data:{id:string}}>(request,'/checkout',{registerSessionId:shift,idempotencyKey:correctKey,expectedPayableMinor:0,lines:[{variantId:variant,quantity:1,discountMinor:2500}],tender:{method:'cash',amountMinor:0}},owner,200,correctKey);
+  expect(replay.data.id).toBe(success.data.id);
   const stock=await get<{data:Array<{variantId:string;quantity:number}>}>(request,'/inventory?storeId='+owner.storeId);
   expect(stock.data.find(x=>x.variantId===variant)?.quantity).toBe(0);
   const report=await get<{data:{orderCount:number;grossSalesMinor:number}}>(request,'/reports/summary');
