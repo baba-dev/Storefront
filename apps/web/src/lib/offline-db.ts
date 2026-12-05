@@ -118,6 +118,7 @@ export const deleteHeldCart = (key: string): Promise<void> => offlineDB.drafts.d
 export async function transitionCartDraft<T>(scope: Required<Scope>, input:{
  previous?: {id:string;label:string;data:T}; resumeKey?:string;
 }):Promise<T|null>{
+ if(!input.previous&&!input.resumeKey)throw Error('EMPTY_DRAFT_TRANSITION');
  return offlineDB.transaction('rw',offlineDB.drafts,async()=>{
   let resumed:T|null=null;
   if(input.resumeKey){

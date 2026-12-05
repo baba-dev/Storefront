@@ -27,6 +27,11 @@ describe('atomic scoped cart drafts',()=>{
   await expect(transitionCartDraft(scope,{resumeKey:'missing'})).rejects.toThrow();
   expect(await loadCurrentCart(scope)).toEqual(a);
  });
+ it('refuses empty transitions without deleting the current draft',async()=>{
+  await saveCurrentCart(scope,a);
+  await expect(transitionCartDraft(scope,{})).rejects.toThrow('EMPTY_DRAFT_TRANSITION');
+  expect(await loadCurrentCart(scope)).toEqual(a);
+ });
  it('does not overwrite existing held drafts on duplicate keys',async()=>{
   await transitionCartDraft(scope,{previous:{id:'same',label:'a',data:a}});
   await saveCurrentCart(scope,b);
