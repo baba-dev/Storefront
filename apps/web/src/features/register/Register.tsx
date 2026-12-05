@@ -24,7 +24,7 @@ import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
 import { useScanner } from './useScanner';
 import { playScanSound } from '../../lib/scan-sound';
-import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen } from './interaction';
+import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen, orderedFavorites } from './interaction';
 import { QuickAccess, useRegisterFavorites } from './QuickAccess';
 import type { Receipt } from '../../api';
 
@@ -133,7 +133,7 @@ function RegisterWorkspace() {
     },
   });
   const visible = useMemo(() => {
-    const inCat = onlyFavorites ? catalog.filter(c=>favorites.ids.includes(c.variantId)) : category ? catalog.filter((c) => c.categoryId === category) : catalog;
+    const inCat = onlyFavorites ? orderedFavorites(catalog,favorites.ids) : category ? catalog.filter((c) => c.categoryId === category) : catalog;
     return fuzzySearch(inCat, search.trim(), 200);
   }, [catalog, category, search, onlyFavorites, favorites.ids]);
 
@@ -269,7 +269,7 @@ function RegisterWorkspace() {
         <div className="pos-categories"><div className="chips" role="group" aria-label="Categories">
           <button type="button" className="chip" aria-pressed={category === null&&!onlyFavorites} onClick={() => {setCategory(null);setOnlyFavorites(false);}}>All products</button>
           <button type="button" className="chip" aria-pressed={onlyFavorites} onClick={()=>{setOnlyFavorites(true);setCategory(null);}}>Favorites ({favorites.ids.length})</button>
-          <QuickAccess items={catalog} ids={favorites.ids} ready={favorites.ready} busy={favorites.busy} error={favorites.error} onToggle={id=>void favorites.toggle(id)}/>
+          <QuickAccess items={catalog} ids={favorites.ids} ready={favorites.ready} busy={favorites.busy} error={favorites.error} onToggle={id=>void favorites.toggle(id)} onMove={(id,direction)=>void favorites.move(id,direction)}/>
           {(categoriesQ.data ?? []).map((c) => <button key={c.id} type="button" className="chip" aria-pressed={category === c.id&&!onlyFavorites} onClick={() => {setCategory(c.id);setOnlyFavorites(false);}}>{c.name}</button>)}
         </div>
           <div className="register-density" role="group" aria-label="Product layout"><Button variant="secondary" aria-label="Comfortable product layout" title="Comfortable product layout" aria-pressed={registerDensity === 'comfortable'} onClick={() => setRegisterDensity('comfortable')} icon={<LayoutGrid size={18} aria-hidden />} /><Button variant="secondary" aria-label="Compact product layout" title="Compact product layout" aria-pressed={registerDensity === 'compact'} onClick={() => setRegisterDensity('compact')} icon={<List size={18} aria-hidden />} /></div>
