@@ -8,7 +8,7 @@ import { useSession } from '../../state/session';
 import { cartItemCount, estimateTotals, scopeKeyOf, useCart, type CartState } from '../../state/cart';
 import { useConnectivity } from '../../state/connectivity';
 import { usePrefs } from '../../state/prefs';
-import { cacheSession, getJsonCache, putJsonCache, deleteCurrentCart, deleteHeldCart, holdCart, listHeldCarts, loadCurrentCart, readCachedSession, saveCurrentCart, useLiveQuery, type CartDraftRecord, type Scope } from '../../lib/offline-db';
+import { cacheSession, getJsonCache, putJsonCache, deleteCurrentCart, deleteHeldCart, transitionCartDraft, listHeldCarts, loadCurrentCart, readCachedSession, saveCurrentCart, useLiveQuery, type CartDraftRecord, type Scope } from '../../lib/offline-db';
 import { exactMatches, fuzzySearch, uniqueNameMatch } from '../../lib/fuzzy';
 import { newId, formatDateTime } from '../../lib/format';
 import { useMoney } from '../../components/useMoney';
@@ -91,19 +91,22 @@ function RegisterWorkspace() {
   const [hydrateRetry,setHydrateRetry]=useState(0);
   const activeScope=useRef<string|null>(null);
   const pendingLookup=useRef(false);
+  const mounted=useRef(false);
+  const draftBusy=useRef(false);
+  const [draftMoving,setDraftMoving]=useState(false);
   const ready=!!key && hydrated===key && cart.scopeKey===key;
   const favorites=useRegisterFavorites(scope,key);
-  useEffect(()=>()=>{activeScope.current=null;},[]);
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;activeScope.current=null;};},[]);
   useEffect(() => {
     if (!scope || !key) return;
     let live = true;
     setHydrateError(false);setHydrated(null);
-    void loadCurrentCart<CartState>(scope).then((saved) => { if (live) { cart.hydrate(key, saved); setHydrated(key); } }).catch(()=>{if(live)setHydrateError(true);});
+    void loadCurrentCart<CartState>(scope).then((saved) => { if (live) { if(saved&&!Array.isArray(saved.lines))throw Error('Invalid saved cart');cart.hydrate(key, saved); setHydrated(key); } }).catch(()=>{if(live)setHydrateError(true);});
     return () => { live = false; activeScope.current=null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key,hydrateRetry]);
   useEffect(() => {
-    if (!scope || !key || !ready) return;
+    if (!scope || !key || !ready || draftBusy.current) return;
     // Persist immediately (IndexedDB writes are cheap and ordered) so leaving the screen can never lose a cart.
     void (cart.lines.length ? saveCurrentCart(scope, { lines: cart.lines, orderDiscount: cart.orderDiscount, customer: cart.customer }) : deleteCurrentCart(scope)).catch(()=>{toast.show('Cart could not be saved on this device. Do not reload or leave this register until storage is available.','danger');});
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -141,11 +144,12 @@ function RegisterWorkspace() {
 
   const handleCode = useCallback(async (raw: string, manualNameCandidate?: Sellable) => {
     const code = raw.trim();
-    if (!code || !canAcceptRegisterInput(key,activeScope.current) || pendingLookup.current) return;
+    if (!code || !canAcceptRegisterInput(key,activeScope.current)) return;
     const hits=exactMatches(catalog,code);
     if(hits.length>1){toast.show('Ambiguous barcode or SKU. Ask a manager to resolve it.','danger');announce('Ambiguous barcode',true);return;}
     if(hits[0]){addItem(hits[0]);setSearch('');return;}
     if (online) {
+      if(pendingLookup.current){toast.show('Another code is being verified. Rescan this code after lookup completes.','danger');return;}
       pendingLookup.current=true;
       try {
         const v = await api.findVariantByCode(code);
@@ -161,21 +165,25 @@ function RegisterWorkspace() {
   /* ---- hold / resume ---- */
   const held = useLiveQuery(() => (scope ? listHeldCarts(scope) : Promise.resolve([] as CartDraftRecord[])), [key], [] as CartDraftRecord[]);
   const [heldOpen, setHeldOpen] = useState(false);
-  const holdCurrent = useCallback(async () => {
-    if (!scope || !ready || cart.lines.length === 0) return;
-    const state: CartState = { lines: cart.lines, orderDiscount: cart.orderDiscount, customer: cart.customer };
-    const label = `${cart.customer?.name ?? 'Walk-in'} · ${cartItemCount(cart.lines)} item${cartItemCount(cart.lines) === 1 ? '' : 's'} · ${fmt(estimateTotals(state).totalMinor)}`;
-    try{await holdCart(scope, newId(), label, state);
-    if(activeScope.current!==key)return;
-    if(useCart.getState().lines!==state.lines){toast.show('Cart changed while saving the held sale. Review both drafts before continuing.','danger');return;}
-    cart.clear(); toast.show('Sale held. Resume it from “Held”.'); announce('Sale held');
-    }catch{toast.show('Unable to hold sale. Your current cart has been kept.','danger');}
-  }, [scope, cart, fmt, toast, announce,ready,key]);
-  const resume = async (rec: CartDraftRecord) => {
-    if (cart.lines.length) await holdCurrent();
-    cart.replace(JSON.parse(rec.dataJson) as CartState);
-    await deleteHeldCart(rec.key); setHeldOpen(false); announce('Held sale resumed');
-  };
+  const moveDraft=useCallback(async(resumeKey?:string)=>{
+    if(!scope||!ready||draftBusy.current)return;
+    const current=useCart.getState();
+    if(current.scopeKey!==key||(!resumeKey&&!current.lines.length))return;
+    const state:CartState={lines:current.lines,orderDiscount:current.orderDiscount,customer:current.customer};
+    const previous=state.lines.length?{id:newId(),data:state,label:`${state.customer?.name??'Walk-in'} · ${cartItemCount(state.lines)} items · ${fmt(estimateTotals(state).totalMinor)}`}:undefined;
+    draftBusy.current=true;activeScope.current=null;setDraftMoving(true);
+    try{
+      const next=await transitionCartDraft<CartState>(scope,{previous,resumeKey});
+      if(!mounted.current||useCart.getState().scopeKey!==key)return;
+      cart.hydrate(key!,next);
+      setHeldOpen(false);
+      toast.show(resumeKey?'Held sale resumed':'Sale held. Resume it from “Held”.');
+      announce(resumeKey?'Held sale resumed':'Sale held');
+    }catch{if(mounted.current)toast.show('Unable to move the sale. Existing drafts have been kept.','danger');}
+    finally{draftBusy.current=false;if(mounted.current)setDraftMoving(false);}
+  },[scope,ready,key,cart,fmt,toast,announce]);
+  const holdCurrent=()=>moveDraft();
+  const resume=(rec:CartDraftRecord)=>moveDraft(rec.key);
 
   /* ---- dialogs ---- */
   const [payOpen, setPayOpen] = useState(false);
@@ -189,7 +197,7 @@ function RegisterWorkspace() {
   const [cartOpen, setCartOpen] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [stockConflict, setStockConflict] = useState<unknown>(null);
-  const modalBusy=payOpen||clearOpen||closeOpen||cashOpen||drawerOpen||reportSessionId!==null||historyOpen||locked||heldOpen||receipt!==null||stockConflict!==null;
+  const modalBusy=draftMoving||payOpen||clearOpen||closeOpen||cashOpen||drawerOpen||reportSessionId!==null||historyOpen||locked||heldOpen||receipt!==null||stockConflict!==null;
   activeScope.current=ready&&session&&!modalBusy?key:null;
   useScanner({ enabled: scannerMode && !!session && ready && !modalBusy, onScan: (c) => void handleCode(c) });
   const totals = ready?estimateTotals(cart):estimateTotals({lines:[],orderDiscount:null,customer:null});
@@ -217,7 +225,7 @@ function RegisterWorkspace() {
   if (sessionQ.isError || !session) return <div className="page"><ErrorPanel error={sessionQ.error} onRetry={() => void sessionQ.refetch()} /></div>;
 
   if(hydrateError)return <div className="page"><Banner tone="danger" title="Unable to restore this register's cart">Local storage is unavailable. Sales are blocked to avoid replacing an existing cart.</Banner><Button onClick={()=>setHydrateRetry(x=>x+1)}>Retry cart restore</Button></div>;
-  if(!ready)return <div className="page"><LoadingBlock rows={4} label="Restoring register cart" /></div>;
+  if(!ready||draftMoving)return <div className="page"><LoadingBlock rows={4} label={draftMoving?'Saving sale draft':'Restoring register cart'} /></div>;
   const registerName = storeRegisters.find((r) => r.id === validRegisterId)?.name ?? 'Register';
   const blocked = !scope ? 'Select a register' : undefined;
   const stockRows = Array.isArray(stockConflict) ? (stockConflict as { variantId?: string; name?: string; available?: number }[]) : [];

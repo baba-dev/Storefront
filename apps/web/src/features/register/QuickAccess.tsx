@@ -37,13 +37,13 @@ export function QuickAccess({items,ids,ready,busy,error,onToggle}:{
 }){
  const [open,setOpen]=useState(false);
  const [query,setQuery]=useState('');
- const filtered=items.filter(x=>ids.includes(x.variantId)||!query||x.name.toLowerCase().includes(query.toLowerCase())||x.sku.toLowerCase().includes(query.toLowerCase())).slice(0,100);
+ const filtered=items.filter(x=>ids.includes(x.variantId)||!query||x.name.toLowerCase().includes(query.toLowerCase())||(x.sku??'').toLowerCase().includes(query.toLowerCase())).slice(0,100);
  return <>
   <Button variant="ghost" icon={<Star size={16} aria-hidden/>} onClick={()=>{setQuery('');setOpen(true);}}>Manage favorites</Button>
   <Dialog open={open} onClose={()=>setOpen(false)} title="Register favorites" description="Pin frequently sold products for this register on this device. Prices and stock always come from the current catalog." footer={<Button onClick={()=>setOpen(false)}>Done</Button>}>
    <div className="stack">
     <Input aria-label="Find a product to pin" placeholder="Search products or SKUs" value={query} onChange={e=>setQuery(e.target.value)} data-autofocus/>
-    <small role="status">{ids.length} / 50 pinned{!ready?' · Loading preferences':error?' · Could not save preferences':''}</small>
+    <small role="status">{ids.length} / 50 pinned{error?' · Could not access preferences':!ready?' · Loading preferences':''}</small>
     <ul className="list">{filtered.map(p=><li key={p.variantId}><div><strong>{p.name}</strong><small style={{display:'block'}}>{p.sku}</small></div><Button size="sm" variant="secondary" disabled={!ready||busy||(ids.length>=50&&!ids.includes(p.variantId))} aria-pressed={ids.includes(p.variantId)} onClick={()=>onToggle(p.variantId)}>{ids.includes(p.variantId)?'Unpin':'Pin'}</Button></li>)}</ul>
     {!filtered.length?<p>No matching products.</p>:null}
    </div>
