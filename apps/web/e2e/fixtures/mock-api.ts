@@ -79,6 +79,10 @@ export function createMockApi(opts: MockOptions = {}) {
     if (path === '/team/operators') return json(route, 200, { data: [{ id: user.id, email: user.email, role: 'owner', hasPin: false }] });
     if (path === '/categories') return json(route, 200, { data: [], page: { cursor: null } });
     if (path === '/pos/bootstrap' && method === 'GET') {
+      if(url.searchParams.get('paged')==='1'){
+        const term=(url.searchParams.get('search')??'').toLowerCase();
+        return json(route,200,{data:{categories:[],products:s.products.map(p=>({...p,variants:p.variants.filter(v=>!term||[p.name,v.name,v.sku,v.barcode,...(v.barcodeAliases??[])].some(x=>x?.toLowerCase().includes(term)))})).filter(p=>p.active&&p.variants.length),stock:[],nextCursor:null}});
+      }
       return json(route, 200, {
         data: {
           categories: [],

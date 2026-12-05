@@ -14,7 +14,7 @@ import { newId, formatDateTime } from '../../lib/format';
 import { useMoney } from '../../components/useMoney';
 import { ErrorPanel } from '../../components/QueryBoundary';
 import type { Category, Register, RegisterSession } from '../../api';
-import { useCatalog, useStock, type Sellable } from './catalog';
+import { useCatalog, useRemoteCatalog, useStock, type Sellable } from './catalog';
 import { CartPanel } from './Cart';
 import { CashMovementDialog, CloseShift, NoSaleDrawerDialog, OpenShift, ShiftHistoryDialog, ShiftReportDialog } from './Shift';
 import { PayDialog } from './PayDialog';
@@ -88,7 +88,7 @@ function RegisterWorkspace() {
 
   const catalogQ = useCatalog(storeScope);
   const stockQ = useStock(storeId);
-  const catalog = catalogQ.data?.items ?? [];
+  const baseCatalog = catalogQ.data?.items ?? [];
 
   /* ---- cart persistence (per account/org/store/register) ---- */
   const key = scope ? scopeKeyOf(scope) : null;
@@ -138,6 +138,8 @@ function RegisterWorkspace() {
       catch (e) { if (e instanceof StorefrontApiError && (e.status === 0 || e.status >= 500)) { const cached = await getJsonCache<Category[]>(scopeKey, 'categories'); if (cached) return cached; } throw e; }
     },
   });
+  const remote=useRemoteCatalog(storeScope,search,category,online&&!onlyFavorites&&!scanOnly);
+  const catalog=useMemo(()=>{if(!search.trim()||onlyFavorites||scanOnly||!remote.data)return baseCatalog;const map=new Map(baseCatalog.map(p=>[p.variantId,p]));for(const p of remote.data)map.set(p.variantId,p);return [...map.values()];},[baseCatalog,remote.data,search,onlyFavorites,scanOnly]);
   const scanIndex = useMemo(() => buildScanIndex(catalog), [catalog]);
   const backorderIds = useMemo(() => new Set(catalog.filter(item=>item.allowBackorder).map(item=>item.variantId)), [catalog]);
   const visible = useMemo(() => {
@@ -290,7 +292,7 @@ function RegisterWorkspace() {
           <div className="register-density" role="group" aria-label="Product layout"><Button variant="secondary" aria-label="Comfortable product layout" title="Comfortable product layout" aria-pressed={registerDensity === 'comfortable'} onClick={() => setRegisterDensity('comfortable')} icon={<LayoutGrid size={18} aria-hidden />} /><Button variant="secondary" aria-label="Compact product layout" title="Compact product layout" aria-pressed={registerDensity === 'compact'} onClick={() => setRegisterDensity('compact')} icon={<List size={18} aria-hidden />} /></div>
         </div>
         <div className="pos-scroll">
-          {catalogQ.isPending ? <LoadingBlock rows={6} label="Loading products" /> : catalogQ.isError ? <ErrorPanel error={catalogQ.error} onRetry={() => void catalogQ.refetch()} /> : visible.length === 0 ? (
+          {catalogQ.isPending&&!remote.data?.length ? <LoadingBlock rows={6} label="Loading products" /> : catalogQ.isError ? <ErrorPanel error={catalogQ.error} onRetry={() => void catalogQ.refetch()} /> : visible.length === 0 ? (
             <EmptyState icon={PackageSearch} title={search ? 'No matching products' : onlyFavorites ? 'No favorites yet' : 'No products yet'} actions={!search&&!onlyFavorites ? <Link to="/products" className="sf-btn sf-btn-secondary">Add products</Link> : undefined}>
               {search ? `Nothing matches “${search}”. Press Enter to look up an exact barcode or SKU.` : onlyFavorites ? 'Use Manage favorites to pin frequently sold products.' : 'Add products in the catalog to start selling.'}
             </EmptyState>

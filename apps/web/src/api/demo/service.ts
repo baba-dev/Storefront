@@ -192,11 +192,13 @@ export const demoApi: Api = {
   listAuditLog: () => run(() => ({ data: db.auditLog ?? [], page: { cursor: null } }), 'members:manage'),
   listCategories: () => run(() => db.categories),
   createCategory: (name) => run(() => { const c = { id: uid(), name }; db.categories.push(c); return c; }, 'catalog:write'),
-  posBootstrap: (storeId) => run(() => ({
-    categories: db.categories,
-    products: db.products,
-    stock: storeId ? db.inventory.filter((i) => i.storeId === storeId) : [],
-  }), 'catalog:read'),
+  posBootstrap: (storeId,page) => run(() => {
+    if(!page)return {categories:db.categories,products:db.products,stock:storeId?db.inventory.filter(i=>i.storeId===storeId):[]};
+    const q=page.search?.trim().toLowerCase()??'',limit=Math.max(1,Math.min(100,page.limit??100));
+    const rows=db.products.filter(p=>p.active&&(!page.categoryId||p.categoryId===page.categoryId)).flatMap(p=>p.variants.filter(v=>v.id>(page.cursor??'')&&(!q||[p.name,v.name,v.sku,v.barcode,...(v.barcodeAliases??[])].some(x=>x?.toLowerCase().includes(q)))).map(v=>({p,v}))).sort((a,b)=>a.v.id.localeCompare(b.v.id));
+    const products=new Map<string,Product>();for(const {p,v} of rows.slice(0,limit)){const prior=products.get(p.id);if(prior)prior.variants.push(v);else products.set(p.id,{...p,variants:[v]});}
+    return {categories:[],products:[...products.values()],stock:[],nextCursor:rows.length>limit?rows[limit-1]!.v.id:null};
+  },'catalog:read'),
   listAllProducts: (params) => run(() => db.products.filter((p) => (!params?.categoryId || p.categoryId === params.categoryId) && (!params?.search || p.name.toLowerCase().includes(params.search.toLowerCase()))), 'catalog:read'),
   getProduct: (idv) => run(() => db.products.find((p) => p.id === idv) ?? fail(404, 'NOT_FOUND', 'Product not found'), 'catalog:read'),
   createProduct: (body) => run(() => {

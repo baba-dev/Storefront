@@ -10,3 +10,5 @@ M1.2 first implementation slice: catalog scan index preserves ambiguous codes, k
 - M6: confirmed receipt-only digital share, revocable scoped receipt access, gift receipt redaction, email provider idempotency and retention; never send customer data by default.
 
 All PRs target main independently after prerequisites merge; no feature PR bypasses L3, live payment, offline or WooCommerce gates. Run full CI and real Worker browser suite against exact head and obtain owner review. Keep Obsidian Ember and POS/ERP boundaries; no ledger accounting, expenses or ERP dependencies.
+
+M1.2 follow-up: paged register bootstrap caps each response, supports server-side search by product/variant/SKU/barcode/alias and category, excludes archived products, validates store/cursor, and preserves full offline-cache replacement only after the complete page sequence. Debounced live search can surface new catalog rows without corrupting the offline cache. Full-catalog warmup remains a sequential download; benchmark large catalogs and investigate progressive cache warming before claiming performance SLOs.
