@@ -86,3 +86,10 @@ test('manual migration captures D1 Time Travel recovery bookmark before mutation
  assert.match(file,/Pre-change D1 Time Travel bookmark/);
  assert.match(file,/time-travel info storefront-staging \\\n\s*--config wrangler\.staging\.jsonc/);
 });
+
+test('L3 verifies exact release and rechecks the migration plan after backup',()=>{
+ const d=read('deploy-staging.yml');assert.match(d,/RELEASE_SHA:\$GITHUB_SHA/);assert.match(d,/--expected-release/);
+ const m=read('staging-d1-migrate.yml');assert.match(m,/cmp .*migration-plan\.json.*final-plan\.json/);assert.match(m,/--require-commerce/);
+ assert.ok(m.indexOf('staging-post-migration.mjs')>m.indexOf('wrangler d1 migrations apply'));
+ assert.match(read('staging-acceptance.yml'),/--expected-release/);
+});

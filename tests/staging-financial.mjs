@@ -11,6 +11,8 @@ async function main(){
  assert.equal(process.env.STAGING_FINANCIAL_APPROVAL,expected,
   'Manual financial approval phrase required');
  const email=must('STAGING_PROBE_EMAIL'),passwordKey=must('STAGING_PROBE_PASSWORD_KEY');
+ const release=must('EXPECTED_SHA');
+ assert.match(release,/^[0-9a-f]{40}$/);
  const orgId=must('STAGING_PROBE_ORGANIZATION_ID');
  const registerId=must('STAGING_PROBE_REGISTER_ID');
  assert.match(orgId,/^[0-9a-f-]{36}$/i);
@@ -18,7 +20,7 @@ async function main(){
  assert.match(passwordKey,/^[a-zA-Z0-9_-]{43}$/);
  let cookie='',csrf='';
  async function api(method,path,payload,expectedStatus=200,key){
-  if(!/^\/(api\/health|api\/v1\/[a-z0-9\-\/]+)$/.test(path))
+  if(!/^\/(api\/health|api\/v1\/[a-z0-9\-\/]+)(\?(barcode|storeId)=[a-zA-Z0-9-]+)?$/.test(path))
    throw Error('Unsafe synthetic path');
   const response=await fetch(origin+path,{
    method,redirect:'error',signal:AbortSignal.timeout(12000),
@@ -42,6 +44,7 @@ async function main(){
  const meta=await api('GET','/api/v1/meta');
  assert.equal(meta.service,'storefront');
  assert.equal(meta.runtimeEnvironment,'staging','Synthetic financial writes require staging APP_ENV');
+ assert.equal(meta.releaseSha,release,'Synthetic writes require the exact reviewed deployed release');
  assert.equal(meta.productionReady,false);
  assert.equal(meta.integratedPaymentsEnabled,false);
  const login=await api('POST','/api/v1/auth/login',{email,passwordKey});
@@ -55,19 +58,27 @@ async function main(){
  const registers=await api('GET','/api/v1/registers');
  assert.ok(Array.isArray(registers)&&registers.some(r=>r.id===registerId),
   'Dedicated synthetic register missing');
- const trace=crypto.randomUUID();
- const variant=await api('POST','/api/v1/products',{
-  name:'STAGING TEST - automated financial reconciliation',
-  sku:'OPS-'+trace.slice(0,12),priceMinor:2500,currency:'INR',taxRateBps:0
- },201);
  const stores=await api('GET','/api/v1/stores');
  const testRegister=registers.find(x=>x.id===registerId);
  const storeId=testRegister.storeId;
  assert.ok(stores.some(s=>s.id===storeId&&s.name.startsWith('STAGING SYNTHETIC ')),
   'Probe register must belong to a marked STAGING SYNTHETIC store');
- await api('POST','/api/v1/inventory/adjustments',{
-  storeId,variantId:variant.variantId,delta:1,reason:'Staging synthetic test stock'
+ // Validate every tenant/store boundary before the first catalog or money write.
+ const trace=crypto.randomUUID();
+ const variant=await api('POST','/api/v1/products',{
+  name:'STAGING TEST - automated financial reconciliation',
+  sku:'OPS-'+trace.slice(0,12),priceMinor:2500,costMinor:700,currency:'INR',taxRateBps:0
  },201);
+ const alias='OPS-ALIAS-'+trace;
+ await api('POST','/api/v1/variants/'+variant.variantId+'/barcode-aliases',{barcode:alias,format:'code128'});
+ const lookup=await api('GET','/api/v1/variants?barcode='+alias);
+ assert.equal(lookup.length,1);
+ assert.equal(lookup[0].id,variant.variantId);
+ const stock=async()=>{const rows=await api('GET','/api/v1/inventory?storeId='+storeId);return rows.find(row=>row.variantId===variant.variantId);};
+ await api('POST','/api/v1/inventory/adjustments',{
+  storeId,variantId:variant.variantId,delta:1,unitCostMinor:700,reason:'Staging synthetic test stock'
+ },201);
+ const openingStock=await stock();assert.equal(openingStock.quantity,1);assert.equal(openingStock.totalCostMinor,700);
  const opened=await api('POST','/api/v1/register-sessions/open',{
   registerId,openingCashMinor:5000
  },201);
@@ -86,6 +97,11 @@ async function main(){
  assert.equal(cash.id,same.id);
  const order=await api('GET','/api/v1/orders/'+sale.id);
  assert.equal(order.items.length,1);
+ assert.equal(order.items[0].cogsTotalMinor,700);
+ assert.equal(order.payments.length,1);
+ assert.equal(order.payments[0].amountMinor,2500);
+ assert.equal((await stock()).quantity,0);
+ assert.equal((await stock()).totalCostMinor,0);
  const refundKey=crypto.randomUUID();
  const refund={idempotencyKey:refundKey,registerSessionId:shift,method:'cash',
   reason:'Staging synthetic refund',
@@ -94,6 +110,7 @@ async function main(){
  assert.equal(returned.amountMinor,2500);
  const refundReplay=await api('POST','/api/v1/orders/'+sale.id+'/returns',refund,200,refundKey);
  assert.equal(refundReplay.id,returned.id);
+ const restocked=await stock();assert.equal(restocked.quantity,1);assert.equal(restocked.totalCostMinor,700);
  const closeKey=crypto.randomUUID();
  const closing={closingCashMinor:5100,notes:'Staging synthetic shift',idempotencyKey:closeKey};
  const closed=await api('POST','/api/v1/register-sessions/'+shift+'/close',closing,200,closeKey);
@@ -107,8 +124,7 @@ async function main(){
  const ledger=await api('GET','/api/v1/register-sessions/'+shift+'/cash-movements');
  assert.equal(ledger.data?.length??ledger.length,1);
  console.log('PASS: dedicated staging merchant sale/refund/drawer/close/idempotency/ledger verified');
- console.log('Synthetic identifiers:',{organizationId:orgId,shiftId:shift,
-  orderId:sale.id}); // IDs only; never credentials
+ console.log('PASS: alias lookup, cash tender, stock and COGS round-trip verified on release '+release);
 }
 main().catch(err=>{console.error('STAGING FINANCIAL ACCEPTANCE FAILED:',err.message);
  console.error('Inspect dedicated synthetic tenant; do not blindly retry after an uncertain write.');

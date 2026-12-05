@@ -2,7 +2,7 @@
 
 A standalone retail POS SaaS powered by Cloudflare Workers, D1 and R2, with optional WooCommerce integration.
 
-> **Development preview:** Interactive register data is illustrative only. It does not post actual orders, take payments, authorize merchants or deduct stock. Never use this bootstrap for a live retail operation.
+> **Staging release:** The live API supports authenticated merchants, local cash-attested transactions, inventory and ledger operations. Demo mode is separate and illustrative. Production merchant use remains NO-GO until the protected migration, backup, exact-release and operational acceptance gates pass.
 
 ## Stack
 

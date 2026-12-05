@@ -53,7 +53,7 @@ jobs:
           pnpm --filter @storefront/api exec wrangler d1 export storefront-staging \
             --remote --config wrangler.staging.jsonc --output "$RUNNER_TEMP/staging.sql"
           python3 tests/d1-restore-drill.py --sql "$RUNNER_TEMP/staging.sql" \
-            --evidence "$RUNNER_TEMP/backup-evidence.json"
+            --require-commerce --evidence "$RUNNER_TEMP/backup-evidence.json"
       - name: Upload to private R2 and verify checksum through readback
         shell: bash
         run: |

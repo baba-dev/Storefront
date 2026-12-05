@@ -18,8 +18,9 @@ export function quantile(values,p){
  return sorted[Math.ceil(sorted.length*p)-1];
 }
 export async function probe({origin='https://pos.bababuilds.com',requests=12,concurrency=3,
- maxP95Ms=2500,allowLocal=false,fetcher=fetch}={}){
+ maxP95Ms=2500,expectedRelease,allowLocal=false,fetcher=fetch}={}){
  const base=validateTarget(origin,allowLocal);
+ if(expectedRelease!==undefined&&!/^[0-9a-f]{40}$/.test(expectedRelease))throw Error('Invalid expected release SHA');
  if(!Number.isInteger(requests)||requests<2||requests>100||
     !Number.isInteger(concurrency)||concurrency<1||concurrency>5||
     !Number.isFinite(maxP95Ms)||maxP95Ms<100||maxP95Ms>20000)
@@ -38,6 +39,7 @@ export async function probe({origin='https://pos.bababuilds.com',requests=12,con
    throw Error('Database health not OK');
   if(path==='/api/v1/meta'&&(json.data?.service!=='storefront'
     ||(base==='https://pos.bababuilds.com'&&json.data?.runtimeEnvironment!=='staging')
+    ||(expectedRelease!==undefined&&json.data?.releaseSha!==expectedRelease)
     ||json.data?.productionReady!==false||json.data?.integratedPaymentsEnabled!==false))
    throw Error('Unexpected staging service metadata or runtime environment');
   return ms;
@@ -50,7 +52,9 @@ export async function probe({origin='https://pos.bababuilds.com',requests=12,con
   }
  }));
  const p95=Math.round(quantile(samples,0.95));
+ const p99=Math.round(quantile(samples,0.99));
  const report={requests,failures:failures.length,p95Ms:Number.isFinite(p95)?p95:null,
+  p99Ms:Number.isFinite(p99)?p99:null,expectedRelease:expectedRelease??null,
   maxP95Ms,sampleCount:samples.length};
  console.log(JSON.stringify(report));
  if(failures.length||p95>maxP95Ms)throw Error('Staging probe breached availability/latency gate');
@@ -63,6 +67,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
   requests:Number(get('--requests','12')),
   concurrency:Number(get('--concurrency','3')),
   maxP95Ms:Number(get('--p95','2500')),
+  expectedRelease:get('--expected-release',undefined),
   allowLocal:process.env.STOREFRONT_LOCAL_PROBE==='1'
  }).catch(e=>{console.error('STAGING PROBE FAILED:',e.message);process.exitCode=1;});
 }
