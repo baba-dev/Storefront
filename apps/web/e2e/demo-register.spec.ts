@@ -172,3 +172,18 @@ test('register density persists and preserves the cart', async ({ page }) => {
   await page.getByRole('button', { name: 'Comfortable product layout' }).click();
   await expect(page.locator('.pos')).toHaveAttribute('data-density', 'comfortable');
 });
+
+test('scanner sound preference is opt-in and persists without changing register state', async ({ page }) => {
+  await enterDemo(page);
+  await page.goto('/settings');
+  await page.getByRole('tab', { name: 'Appearance & device' }).click();
+  const sound = page.getByLabel('Play a short sound for accepted barcode scans', { exact: true });
+  await expect(sound).not.toBeChecked();
+  await sound.check();
+  await expect(sound).toBeChecked();
+  await page.reload();
+  await page.getByRole('tab', { name: 'Appearance & device' }).click();
+  await expect(sound).toBeChecked();
+  await sound.uncheck();
+  await expect(sound).not.toBeChecked();
+});

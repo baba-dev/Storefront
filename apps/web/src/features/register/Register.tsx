@@ -23,6 +23,7 @@ import { ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
 import { useScanner } from './useScanner';
+import { playScanSound } from '../../lib/scan-sound';
 import type { Receipt } from '../../api';
 
 const isEditableTarget = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
@@ -117,12 +118,13 @@ export function Register() {
     return fuzzySearch(inCat, search.trim(), 200);
   }, [catalog, category, search]);
 
-  const addItem = useCallback((item: Sellable) => {
+  const addItem = useCallback((item: Sellable, scanned = false) => {
     const avail = stockQ.data?.get(item.variantId);
     if (item.trackStock && !item.allowBackorder && avail !== undefined && avail <= 0) { toast.show(`${item.name} is out of stock at this store.`, 'danger'); announce(`${item.name} is out of stock`, true); return; }
     cart.add({ variantId: item.variantId, name: item.name, sku: item.sku, unitPriceMinor: item.priceMinor, taxRateBps: item.taxRateBps, taxMode:item.taxMode??'exclusive', trackStock: item.trackStock });
     const qty = (useCart.getState().lines.find((l) => l.variantId === item.variantId)?.quantity ?? 1);
     announce(`${item.name} added. Quantity ${qty}.`);
+    if (scanned && usePrefs.getState().scanSound) playScanSound();
   }, [cart, stockQ.data, toast, announce]);
 
   const handleCode = useCallback(async (raw: string, manualNameCandidate?: Sellable) => {
@@ -130,11 +132,11 @@ export function Register() {
     if (!code) return;
     const hits=exactMatches(catalog,code);
     if(hits.length>1){toast.show('Ambiguous barcode or SKU. Ask a manager to resolve it.','danger');announce('Ambiguous barcode',true);return;}
-    if(hits[0]){addItem(hits[0]);setSearch('');return;}
+    if(hits[0]){addItem(hits[0], true);setSearch('');return;}
     if (online) {
       try {
         const v = await api.findVariantByCode(code);
-        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder }); setSearch(''); return; }
+        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder }, true); setSearch(''); return; }
       } catch { toast.show('Unable to verify the code. Try again or select the product directly.', 'danger'); announce('Code lookup unavailable', true); return; }
     }
     if (manualNameCandidate) { addItem(manualNameCandidate); setSearch(''); return; }

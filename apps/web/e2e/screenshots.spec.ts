@@ -10,6 +10,9 @@ for (const theme of ['light', 'dark'] as const) {
     test(`register ${sz.n} ${theme}`, async ({ browser }) => {
       const ctx = await browser.newContext({ viewport: { width: sz.w, height: sz.h }, colorScheme: theme, deviceScaleFactor: 1, hasTouch: sz.w < 1100 });
       const page = await ctx.newPage();
+      await page.goto('/signin');
+      await page.locator('.auth-artwork').waitFor({ state: 'visible' });
+      await page.screenshot({ path: `${OUT}/signin-${sz.n}-${theme}.png`, animations: 'disabled', fullPage: true });
       await enterDemo(page); await openShift(page);
       await page.getByRole('button', { name: /Wireless earbuds/ }).click();
       await page.getByRole('button', { name: /Ceramic mug/ }).click();
@@ -17,9 +20,12 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: `${OUT}/register-${sz.n}-${theme}.png`, animations: 'disabled' });
       await page.getByRole('button', { name: 'Compact product layout' }).click();
       await page.screenshot({ path: `${OUT}/register-compact-${sz.n}-${theme}.png`, animations: 'disabled' });
-      await page.goto('/signin');
-      // Sign-in may redirect for a signed-in demo session; dedicated artwork tests capture entry.
-      await page.goto('/pos');
+      if (sz.w > 800) {
+        await page.getByTestId('pay').click();
+        await page.getByRole('dialog', { name: 'Take payment' }).waitFor({ state: 'visible' });
+        await page.screenshot({ path: `${OUT}/payment-${sz.n}-${theme}.png`, animations: 'disabled' });
+        await page.keyboard.press('Escape');
+      }
       if (sz.w >= 1024) {
         for (const [path, name] of [['/', 'overview'], ['/products', 'products'], ['/orders', 'orders'], ['/inventory', 'inventory']] as const) { await page.goto(path); await page.waitForTimeout(400); await page.screenshot({ path: `${OUT}/${name}-${sz.n}-${theme}.png` }); }
       }
