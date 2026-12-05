@@ -8,7 +8,7 @@ import { giftReceiptText, receiptText } from '../../lib/receipt-text';
 import { useCart } from '../../state/cart';
 import { cashSuggestions } from './PayDialog';
 import { useScanner } from './useScanner';
-import {normalizeFavorites,toggleFavorite,canAcceptRegisterInput} from './interaction';
+import {normalizeFavorites,toggleFavorite,canAcceptRegisterInput,moveFavorite,orderedFavorites} from './interaction';
 import type { Receipt } from '../../api';
 
 function ScannerHarness({ onScan }: { onScan: (c: string) => void }) {
@@ -103,5 +103,16 @@ describe('register input and favorites',()=>{
     const text=giftReceiptText(receipt,{demo:true});
     expect(text).toContain('GIFT RECEIPT — NOT A TAX INVOICE');expect(text).toContain('2 × Product (1 returned)');expect(text).toContain('DEMO');
     for(const secret of ['999999','PRIVATE CUSTOMER','CUSTOMERTAX','PAYMENTPRIVATE','TAXPRIVATE','FOOTERPRIVATE'])expect(text).not.toContain(secret);
+  });
+});
+
+ describe('ordered register favorites',()=>{
+  it('preserves merchant tile ordering and ignores missing IDs',()=>{
+    const items=[{variantId:'a'},{variantId:'b'},{variantId:'c'}];
+    expect(orderedFavorites(items,['b','missing','a','b'])).toEqual([items[1],items[0]]);
+    expect(moveFavorite(['a','b','c'],'b',-1)).toEqual(['b','a','c']);
+    expect(moveFavorite(['a','b','c'],'b',1)).toEqual(['a','c','b']);
+    expect(moveFavorite(['a','b'],'a',-1)).toEqual(['a','b']);
+    expect(moveFavorite(['a','b'],'x',1)).toEqual(['a','b']);
   });
 });

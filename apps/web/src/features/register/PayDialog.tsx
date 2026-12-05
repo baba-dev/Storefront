@@ -193,6 +193,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     const body: CheckoutBody = {
       registerSessionId: sessionId,
       idempotencyKey: key,
+      expectedPayableMinor: payableTotal,
       lines: cart.lines.map((l, i) => ({ variantId: l.variantId, quantity: l.quantity, ...(discounts[i] ? { discountMinor: discounts[i] } : {}) })),
       tender: primary,
       ...(tendersList.length > 1 ? { tenders: tendersList } : {}),
