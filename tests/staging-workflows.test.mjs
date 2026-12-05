@@ -93,3 +93,12 @@ test('L3 verifies exact release and rechecks the migration plan after backup',()
  assert.ok(m.indexOf('staging-post-migration.mjs')>m.indexOf('wrangler d1 migrations apply'));
  assert.match(read('staging-acceptance.yml'),/--expected-release/);
 });
+
+test('remote backup gates verify private dedicated destination before export and upload',()=>{
+ for(const path of ['staging-d1-migrate.yml','deploy-d1-backup.yml']){
+  const content=read(path);const first=content.indexOf('node tests/staging-backup-privacy.mjs');
+  assert.ok(first>=0&&first<content.indexOf('wrangler d1 export'));
+  const second=content.indexOf('node tests/staging-backup-privacy.mjs',first+1);
+  assert.ok(second>first&&second<content.indexOf('wrangler r2 object put'));
+ }
+});

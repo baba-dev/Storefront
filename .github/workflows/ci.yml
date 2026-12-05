@@ -49,7 +49,7 @@ jobs:
             .github/workflows/staging-ops-monitor.yml
       - name: Staging operation gates, fault injection and workflow safety
         run: |
-          node --test tests/d1-ops.test.mjs tests/staging-health.test.mjs tests/ops-metrics.test.mjs tests/staging-workflows.test.mjs tests/migration-immutability.test.mjs tests/staging-quiescence.test.mjs tests/staging-l1.test.mjs
+          node --test tests/d1-ops.test.mjs tests/staging-health.test.mjs tests/ops-metrics.test.mjs tests/staging-workflows.test.mjs tests/migration-immutability.test.mjs tests/staging-quiescence.test.mjs tests/staging-l1.test.mjs tests/staging-backup-privacy.test.mjs
           python3 -m unittest discover -s tests -p 'test_d1_restore_drill.py'
           python3 -m unittest discover -s tests -p 'test_stock_tracking_guard.py'
           python3 -m unittest discover -s tests -p 'test_staging_l1_sql.py'
