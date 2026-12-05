@@ -513,10 +513,10 @@ sales.post('/checkout', async c => {
           AND v.tax_rate_bps=json_extract(j.value,'$.tax') AND v.tax_mode=json_extract(j.value,'$.mode')
           AND v.currency=json_extract(j.value,'$.currency') AND v.track_stock=json_extract(j.value,'$.tracked')
           AND v.name=json_extract(j.value,'$.name') AND v.sku IS json_extract(j.value,'$.sku') AND v.cost_minor=json_extract(j.value,'$.cost')
-          AND COALESCE(sb.version,0)=json_extract(j.value,'$.version') AND COALESCE(sb.quantity,0)=json_extract(j.value,'$.available')
-          AND COALESCE(sb.total_cost_minor,0)=json_extract(j.value,'$.pool') AND COALESCE(sb.avg_cost_minor,0)=json_extract(j.value,'$.avg')))
+          AND (?=0 OR (COALESCE(sb.version,0)=json_extract(j.value,'$.version') AND COALESCE(sb.quantity,0)=json_extract(j.value,'$.available')
+          AND COALESCE(sb.total_cost_minor,0)=json_extract(j.value,'$.pool') AND COALESCE(sb.avg_cost_minor,0)=json_extract(j.value,'$.avg')))))
        THEN 'checkout' ELSE 'stale_quote' END,?)`)
-      .bind(p.organizationId,body.idempotencyKey,p.organizationId,Number(orgRow?.cashRoundingMinor??0),JSON.stringify(snapshot),session.storeId,p.organizationId,timestamp),
+      .bind(p.organizationId,body.idempotencyKey,p.organizationId,Number(orgRow?.cashRoundingMinor??0),JSON.stringify(snapshot),session.storeId,p.organizationId,body.quoteToken?1:0,timestamp),
     c.env.DB.prepare(`INSERT INTO store_counters(organization_id,store_id,fiscal_year_code,next_seq) VALUES(?,?,?,1)
      ON CONFLICT(organization_id,store_id,fiscal_year_code) DO UPDATE SET next_seq=store_counters.next_seq+1`)
       .bind(p.organizationId, session.storeId, fyCode),
