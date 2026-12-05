@@ -8,6 +8,7 @@ import { receiptText } from '../../lib/receipt-text';
 import { useCart } from '../../state/cart';
 import { cashSuggestions } from './PayDialog';
 import { useScanner } from './useScanner';
+import {normalizeFavorites,toggleFavorite,canAcceptRegisterInput} from './interaction';
 import type { Receipt } from '../../api';
 
 function ScannerHarness({ onScan }: { onScan: (c: string) => void }) {
@@ -23,6 +24,14 @@ describe('useScanner', () => {
     for (const c of '8901234') key(c);
     key('Enter');
     expect(onScan).toHaveBeenCalledWith('8901234');
+  });
+  it('does not emit stale buffers or capture modal input',()=>{
+    const onScan=vi.fn();render(<ScannerHarness onScan={onScan}/>);
+    let now=10;const clock=vi.spyOn(performance,'now').mockImplementation(()=>now);
+    try{for(const c of '123456')key(c);now+=1000;key('Enter');expect(onScan).not.toHaveBeenCalled();
+      const modal=document.createElement('div');modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');document.body.append(modal);
+      try{for(const c of '123456')key(c);key('Enter');expect(onScan).not.toHaveBeenCalled();}finally{modal.remove();}
+    }finally{clock.mockRestore();}
   });
   it('ignores short buffers and keystrokes inside inputs', async () => {
     const onScan = vi.fn(); render(<ScannerHarness onScan={onScan} />);
@@ -81,4 +90,9 @@ describe('receipt text', () => {
     expect(t).toContain('TOTAL $11.00');
     expect(t).toContain('change $9.00');
   });
+});
+
+describe('register input and favorites',()=>{
+ it('refuses stale scopes and overlays',()=>{expect(canAcceptRegisterInput('a','a',false)).toBe(true);expect(canAcceptRegisterInput('a','b',false)).toBe(false);expect(canAcceptRegisterInput('a','a',true)).toBe(false);expect(canAcceptRegisterInput(null,null,false)).toBe(false);});
+ it('normalizes bounded favorite ids',()=>{expect(normalizeFavorites(['a','a',null,'','b'])).toEqual(['a','b']);expect(toggleFavorite(['a','b'],'a')).toEqual(['b']);expect(toggleFavorite(['b'],'a')).toEqual(['a','b']);expect(normalizeFavorites(Array.from({length:60},(_,i)=>String(i)))).toHaveLength(50);});
 });

@@ -103,6 +103,26 @@ test.describe('demo sandbox + register', () => {
     await expect(page.getByText('Discount').first()).toBeVisible();
   });
 
+  test('favorites persist across reload and payment dialog owns keyboard input',async({page})=>{
+    await openShift(page);
+    await page.getByRole('button',{name:'Manage favorites'}).click();
+    const dialog=page.getByRole('dialog',{name:'Register favorites'});
+    await dialog.getByRole('textbox',{name:'Find a product to pin'}).fill('earbuds');
+    await dialog.getByRole('button',{name:'Pin',exact:true}).click();
+    await expect(dialog.getByRole('button',{name:'Unpin',exact:true})).toBeVisible();
+    await dialog.getByRole('button',{name:'Done'}).click();
+    await page.reload();
+    await page.getByRole('button',{name:'Favorites (1)'}).click();
+    await expect(page.getByRole('button',{name:/Wireless earbuds/})).toBeVisible();
+    await expect(page.getByRole('button',{name:/Ceramic mug/})).toHaveCount(0);
+    await page.getByRole('button',{name:/Wireless earbuds/}).click();
+    await page.getByTestId('pay').click();
+    await page.keyboard.press('F2');
+    await expect(page.getByRole('dialog',{name:'Take payment'})).toBeVisible();
+    await expect(page.getByTestId('cart-count')).toHaveText('1 item');
+    await page.keyboard.press('Escape');
+  });
+
   test('hold and resume a sale', async ({ page }) => {
     await openShift(page);
     await page.getByRole('button', { name: /Canvas tote bag/ }).click();
@@ -139,6 +159,7 @@ test.describe('demo sandbox + register', () => {
     await expect(page.getByRole('dialog', { name: 'Stock changed' })).toContainText('Nothing was charged');
   });
 });
+
 
  test('Obsidian Ember cart indicator follows actual quantity and theme toggle preserves the sale', async ({ page }) => {
   await enterDemo(page); await openShift(page);
@@ -179,11 +200,13 @@ test('scanner sound preference is opt-in and persists without changing register 
   await page.getByRole('tab', { name: 'Appearance & device' }).click();
   const sound = page.getByLabel('Play a short sound for accepted barcode scans', { exact: true });
   await expect(sound).not.toBeChecked();
-  await sound.check();
+  await sound.focus();
+  await sound.press('Space');
   await expect(sound).toBeChecked();
   await page.reload();
   await page.getByRole('tab', { name: 'Appearance & device' }).click();
   await expect(sound).toBeChecked();
-  await sound.uncheck();
+  await sound.focus();
+  await sound.press('Space');
   await expect(sound).not.toBeChecked();
 });
