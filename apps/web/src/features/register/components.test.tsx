@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StorefrontApiError } from '../../lib/api';
 import { ErrorPanel } from '../../components/QueryBoundary';
-import { receiptText } from '../../lib/receipt-text';
+import { giftReceiptText, receiptText } from '../../lib/receipt-text';
 import { useCart } from '../../state/cart';
 import { cashSuggestions } from './PayDialog';
 import { useScanner } from './useScanner';
@@ -95,6 +95,15 @@ describe('receipt text', () => {
 describe('register input and favorites',()=>{
  it('refuses stale scopes and overlays',()=>{expect(canAcceptRegisterInput('a','a',false)).toBe(true);expect(canAcceptRegisterInput('a','b',false)).toBe(false);expect(canAcceptRegisterInput('a','a',true)).toBe(false);expect(canAcceptRegisterInput(null,null,false)).toBe(false);});
  it('normalizes bounded favorite ids',()=>{expect(normalizeFavorites(['a','a',null,'','b'])).toEqual(['a','b']);expect(toggleFavorite(['a','b'],'a')).toEqual(['b']);expect(toggleFavorite(['b'],'a')).toEqual(['a','b']);expect(normalizeFavorites(Array.from({length:60},(_,i)=>String(i)))).toHaveLength(50);});
+});
+
+ describe('gift receipt privacy',()=>{
+  it('omits prices, payment references and customer identifiers',()=>{
+    const receipt={organization:{name:'Shop',taxId:'TAXPRIVATE',receiptFooter:'FOOTERPRIVATE'},store:{name:'Main'},order:{number:'R-1',createdAt:'2026-01-01T00:00:00Z',customerName:'PRIVATE CUSTOMER',customerTaxId:'CUSTOMERTAX',totalMinor:999999,lines:[{name:'Product',quantity:2,totalMinor:999999,returnedQuantity:1}],payments:[{reference:'PAYMENTPRIVATE',amountMinor:999999}]}} as unknown as Receipt;
+    const text=giftReceiptText(receipt,{demo:true});
+    expect(text).toContain('GIFT RECEIPT — NOT A TAX INVOICE');expect(text).toContain('2 × Product (1 returned)');expect(text).toContain('DEMO');
+    for(const secret of ['999999','PRIVATE CUSTOMER','CUSTOMERTAX','PAYMENTPRIVATE','TAXPRIVATE','FOOTERPRIVATE'])expect(text).not.toContain(secret);
+  });
 });
 
  describe('ordered register favorites',()=>{

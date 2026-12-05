@@ -211,6 +211,18 @@ test('scanner sound preference is opt-in and persists without changing register 
   await expect(sound).not.toBeChecked();
 });
 
+ test('gift receipt preview and print sheet omit prices and retain the demo label',async({page})=>{
+  await enterDemo(page);await openShift(page);
+  await page.getByRole('button',{name:/Wireless earbuds/}).click();await page.getByTestId('pay').click();await page.getByTestId('charge').click();
+  await expect(page.getByTestId('receipt')).toContainText('TOTAL');
+  await page.getByLabel('Receipt type').selectOption('gift');
+  await expect(page.getByTestId('receipt')).toContainText('GIFT RECEIPT — NOT A TAX INVOICE');
+  await expect(page.getByTestId('receipt')).toContainText('DEMO');
+  await expect(page.getByTestId('receipt')).not.toContainText('TOTAL');
+  await expect(page.locator('.receipt-sheet')).toContainText('GIFT RECEIPT — NOT A TAX INVOICE');
+  await page.getByLabel('Receipt type').selectOption('standard');await expect(page.getByTestId('receipt')).toContainText('TOTAL');
+ });
+
  test('local customer display shows only cart estimates and clears on disconnect',async({page})=>{
   await enterDemo(page);await openShift(page);
   const popupPromise=page.waitForEvent('popup');
