@@ -17,3 +17,5 @@ Main 3273394: both CI gates passed. Deployment run 47488612632 failed the schema
 ## Recovery boundaries
 
 Local restore elapsed time is not remote RTO/RPO. D1 Time Travel bookmark is an independent recovery path, not a substitute for private backups. Do not use production data for synthetic writes; no live payment settlement is exercised. Keep productionReady false until separately approved.
+
+Local CI additionally rehearses the populated 0028–0037 upgrade and checks that deleting a primary registry row fails the post-migration gate. Synthetic acceptance checks for a prior open shift before the first catalog write.

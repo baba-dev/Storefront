@@ -104,5 +104,42 @@ class RestoreDrillTests(unittest.TestCase):
         with self.assertRaises(sqlite3.DatabaseError):
             module.run(self.sql)
 
+class PopulatedUpgradeTests(unittest.TestCase):
+    def test_real_0028_to_0037_with_stock_and_barcode(self):
+        import json
+        migrations=sorted(pathlib.Path('apps/api/migrations').glob('*.sql'))
+        before=[p for p in migrations if int(p.name[:4])<=28]
+        pending=[p for p in migrations if 28<int(p.name[:4])<=37]
+        self.assertEqual(len(before),28)
+        self.assertEqual(len(pending),9)
+        source=sqlite3.connect(':memory:')
+        self.addCleanup(source.close)
+        source.execute('PRAGMA foreign_keys=ON')
+        for p in before: source.executescript(p.read_text())
+        source.executescript("""
+          INSERT INTO organizations(id,name,currency,created_at) VALUES('o','Fixture','INR',1);
+          INSERT INTO stores(id,organization_id,name,created_at) VALUES('s','o','Fixture',1);
+          INSERT INTO products(id,organization_id,name,created_at) VALUES('p','o','Fixture',1);
+          INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,price_minor,cost_minor)
+          VALUES('v','o','p','FIX-1','036000291452','Fixture',2500,700);
+          INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,created_at)
+          VALUES('m','o','s','v',4,'adjustment',1);
+        """)
+        self.assertEqual(source.execute('SELECT quantity FROM stock_balances').fetchone()[0],4)
+        with tempfile.TemporaryDirectory() as d:
+            dump=pathlib.Path(d)/'populated.sql'
+            dump.write_text('\n'.join(source.iterdump())+'\n')
+            plan=pathlib.Path(d)/'plan.json'
+            plan.write_text(json.dumps({'pending':[{'name':p.name,'sha256':sha256(p.read_bytes()).hexdigest()} for p in pending]}))
+            result=module.run(dump,plan,require_commerce=True)
+            self.assertTrue(result['commerce_rows_verified'])
+            self.assertEqual(len(result['rehearsed_migrations']),9)
+            for p in pending: source.executescript(p.read_text())
+            check=pathlib.Path('tests/staging-post-migration.sql').read_text()
+            self.assertEqual(source.execute(check).fetchall(),[(0,)])
+            source.execute("DELETE FROM variant_scan_codes WHERE kind='primary'")
+            self.assertEqual(source.execute(check).fetchall(),[(1,)])
+
+
 if __name__=="__main__":
     unittest.main()

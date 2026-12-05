@@ -19,8 +19,8 @@ async function main(){
  assert.match(registerId,/^[0-9a-f-]{36}$/i);
  assert.match(passwordKey,/^[a-zA-Z0-9_-]{43}$/);
  let cookie='',csrf='';
- async function api(method,path,payload,expectedStatus=200,key){
-  if(!/^\/(api\/health|api\/v1\/[a-z0-9\-\/]+)(\?(barcode|storeId)=[a-zA-Z0-9-]+)?$/.test(path))
+ async function api(method,path,payload,expectedStatus=200,key,returnEnvelope=false){
+  if(!/^\/(api\/health|api\/v1\/[a-z0-9\-\/]+)(\?(barcode|storeId|registerId)=[a-zA-Z0-9-]+(&limit=100)?(&cursor=[a-zA-Z0-9-]+)?)?$/.test(path))
    throw Error('Unsafe synthetic path');
   const response=await fetch(origin+path,{
    method,redirect:'error',signal:AbortSignal.timeout(12000),
@@ -37,7 +37,7 @@ async function main(){
   const setCookie=response.headers.get('set-cookie');
   if(setCookie&&setCookie.includes('storefront_session='))
    cookie=setCookie.split(';')[0];
-  return body.data??body;
+  return returnEnvelope?body:('data' in body?body.data:body);
  }
  const health=await api('GET','/api/health');
  assert.equal(health.status,'ok');assert.equal(health.database,'connected');
@@ -56,13 +56,14 @@ async function main(){
  assert.ok(typeof organization.name==='string'&&organization.name.startsWith('STAGING SYNTHETIC '),
   'Not a dedicated STAGING SYNTHETIC test organization; no financial writes permitted');
  const registers=await api('GET','/api/v1/registers');
- assert.ok(Array.isArray(registers)&&registers.some(r=>r.id===registerId),
+ assert.ok(Array.isArray(registers)&&registers.some(r=>r.id===registerId&&Boolean(r.active)),
   'Dedicated synthetic register missing');
  const stores=await api('GET','/api/v1/stores');
  const testRegister=registers.find(x=>x.id===registerId);
  const storeId=testRegister.storeId;
- assert.ok(stores.some(s=>s.id===storeId&&s.name.startsWith('STAGING SYNTHETIC ')),
+ assert.ok(stores.some(s=>s.id===storeId&&Boolean(s.active)&&s.name.startsWith('STAGING SYNTHETIC ')),
   'Probe register must belong to a marked STAGING SYNTHETIC store');
+ assert.equal(await api('GET','/api/v1/register-sessions/active?registerId='+registerId),null,'Previous synthetic shift must be reconciled before rerun');
  // Validate every tenant/store boundary before the first catalog or money write.
  const trace=crypto.randomUUID();
  const variant=await api('POST','/api/v1/products',{
@@ -74,7 +75,16 @@ async function main(){
  const lookup=await api('GET','/api/v1/variants?barcode='+alias);
  assert.equal(lookup.length,1);
  assert.equal(lookup[0].id,variant.variantId);
- const stock=async()=>{const rows=await api('GET','/api/v1/inventory?storeId='+storeId);return rows.find(row=>row.variantId===variant.variantId);};
+ const stock=async()=>{
+  let cursor='';
+  for(let page=0;page<10;page++){
+   const result=await api('GET','/api/v1/inventory?storeId='+storeId+'&limit=100'+(cursor?'&cursor='+cursor:''),undefined,200,undefined,true);
+   const row=result.data.find(row=>row.variantId===variant.variantId);
+   if(row)return row;
+   const next=result.page?.cursor;if(!next||next===cursor)break;cursor=next;
+  }
+  throw Error('Synthetic stock not found within bounded inventory pages');
+ };
  await api('POST','/api/v1/inventory/adjustments',{
   storeId,variantId:variant.variantId,delta:1,unitCostMinor:700,reason:'Staging synthetic test stock'
  },201);
