@@ -153,10 +153,10 @@ test.describe('demo sandbox + register', () => {
     await page.getByRole('tab', { name: 'Demo tools' }).click();
     await page.getByRole('button', { name: 'Simulate last unit sold elsewhere' }).click();
     await page.getByRole('link', { name: 'Point of sale' }).click();
-    await page.getByTestId('pay').click();
-    await page.getByTestId('charge').click();
-    await expect(page.getByRole('dialog', { name: 'Stock changed' })).toBeVisible();
-    await expect(page.getByRole('dialog', { name: 'Stock changed' })).toContainText('Nothing was charged');
+    await expect(page.getByTestId('pay')).toBeDisabled();
+    await expect(page.getByText('Reduce quantities to available stock before payment.')).toBeVisible();
+    await page.keyboard.press('F4');
+    await expect(page.getByRole('dialog', { name: 'Take payment' })).toHaveCount(0);
   });
 });
 
@@ -210,3 +210,13 @@ test('scanner sound preference is opt-in and persists without changing register 
   await sound.press('Space');
   await expect(sound).not.toBeChecked();
 });
+
+ test('focused scanner never turns a name search into a sale',async({page})=>{
+  await enterDemo(page);await openShift(page);
+  await page.getByRole('button',{name:'Focus scanner'}).click();
+  const search=page.getByRole('searchbox',{name:/Search products/});
+  await search.fill('Ceramic mug');await search.press('Enter');
+  await expect(page.getByTestId('cart-line')).toHaveCount(0);
+  await search.fill('8901000000097');await search.press('Enter');
+  await expect(page.getByTestId('cart-line')).toContainText('Ceramic mug');
+ });

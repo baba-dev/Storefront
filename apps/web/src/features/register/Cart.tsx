@@ -153,7 +153,7 @@ export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, b
         {payBlockedReason ? <small role="status">{payBlockedReason}</small> : null}
         <small>Final prices, tax and stock are confirmed by the server at payment.</small>
       </div>
-      <QuantityDialog line={qtyLine ? cart.lines.find(l=>l.variantId===qtyLine.variantId)??null : null} limit={qtyLine?limitFor(qtyLine):undefined} onClose={() => setQtyLine(null)} />
+      <QuantityDialog key={qtyLine?.variantId??'closed'} line={qtyLine ? cart.lines.find(l=>l.variantId===qtyLine.variantId)??null : null} limit={qtyLine?limitFor(qtyLine):undefined} onClose={() => setQtyLine(null)} />
     </aside>
   );
 }

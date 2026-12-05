@@ -125,6 +125,7 @@ function RegisterWorkspace() {
 
   /* ---- search, categories, scanning ---- */
   const [search, setSearch] = useState('');
+  const [scanOnly,setScanOnly]=useState(false);
   const [category, setCategory] = useState<string | null>(null);
   const [onlyFavorites,setOnlyFavorites]=useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -178,6 +179,8 @@ function RegisterWorkspace() {
   /* ---- hold / resume ---- */
   const held = useLiveQuery(() => (scope ? listHeldCarts(scope) : Promise.resolve([] as CartDraftRecord[])), [key], [] as CartDraftRecord[]);
   const [heldOpen, setHeldOpen] = useState(false);
+  const [heldSearch,setHeldSearch]=useState('');
+  const filteredHeld=held.filter(h=>!heldSearch.trim()||(h.label??'').toLowerCase().includes(heldSearch.trim().toLowerCase()));
   const moveDraft=useCallback(async(resumeKey?:string)=>{
     if(!scope||!ready||draftBusy.current)return;
     const current=useCart.getState();
@@ -225,7 +228,7 @@ function RegisterWorkspace() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!session || !ready || modalBusy || registerOverlayOpen() || e.defaultPrevented || e.repeat || e.isComposing) return;
-      if (e.key === '/' && !isRegisterEditable(e.target)) { e.preventDefault(); searchRef.current?.focus(); }
+      if (e.key === '/' && !isRegisterEditable(e.target)) { e.preventDefault(); setScanOnly(false); searchRef.current?.focus(); }
       else if (e.key === 'F2') { e.preventDefault(); void holdCurrent(); }
       else if (e.key === 'F4' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); if (cart.lines.length && !payOpen && !stockBlocked) setPayOpen(true); }
     };
@@ -255,11 +258,12 @@ function RegisterWorkspace() {
       <h1 className="sf-sr-only">Point of sale</h1>
       <section className="pos-main" aria-label="Products">
         <div className="pos-bar">
-          <SearchInput ref={searchRef} className="pos-search" icon={<Search size={18} aria-hidden />} shortcut="/" aria-label="Search products by name, SKU or barcode" placeholder="Search or scan (name, SKU, barcode)"
+          <SearchInput ref={searchRef} className="pos-search" icon={<Search size={18} aria-hidden />} shortcut="/" aria-label="Search products by name, SKU or barcode" placeholder={scanOnly?'Scan barcode or SKU, then Enter':'Search or scan (name, SKU, barcode)'}
             value={search} onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (search.trim()) void handleCode(search, uniqueNameMatch(onlyFavorites ? catalog.filter(item=>favorites.ids.includes(item.variantId)) : category ? catalog.filter(item => item.categoryId === category) : catalog, search)); } if (e.key === 'Escape') setSearch(''); }} />
+            onKeyDown={(e) => { if (e.key === 'Enter'&&!e.nativeEvent.isComposing&&!e.repeat) { e.preventDefault(); if (search.trim()) void handleCode(search, scanOnly?undefined:uniqueNameMatch(onlyFavorites ? catalog.filter(item=>favorites.ids.includes(item.variantId)) : category ? catalog.filter(item => item.categoryId === category) : catalog, search)); } if (e.key === 'Escape') {setSearch('');setScanOnly(false);} }} />
+          <Button variant={scanOnly?'secondary':'ghost'} aria-pressed={scanOnly} onClick={()=>{setScanOnly(!scanOnly);setSearch('');searchRef.current?.focus();}} title="Exact barcode or SKU only">Focus scanner</Button>
           <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
-          <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => setHeldOpen(true)}>Held{held.length ? ` (${held.length})` : ''}</Button>
+          <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => {setHeldSearch('');setHeldOpen(true);}}>Held{held.length ? ` (${held.length})` : ''}</Button>
           {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
           <Button variant="ghost" icon={<LockKeyhole size={18} aria-hidden />} onClick={() => setLocked(true)} title="Lock register or switch cashier">Lock</Button>
           <Dropdown triggerClassName="sf-btn sf-btn-secondary" trigger={<><Clock size={18} aria-hidden />{registerName}<span className="sf-sr-only"> shift options</span></>} entries={[
@@ -335,11 +339,13 @@ function RegisterWorkspace() {
       <Dialog open={clearOpen} onClose={() => setClearOpen(false)} title="Clear this sale?" footer={<><Button variant="secondary" onClick={() => setClearOpen(false)}>Keep</Button><Button variant="danger" onClick={() => { cart.clear(); setClearOpen(false); }} data-autofocus>Clear cart</Button></>}><p>All items will be removed. Use Hold to keep them for later.</p></Dialog>
 
       <Dialog sheet open={heldOpen} onClose={() => setHeldOpen(false)} title="Held sales" description="Resume a sale you set aside. Held sales are stored on this device.">
+        {held.length>0?<SearchInput aria-label="Search held sales" placeholder="Customer, items or total" value={heldSearch} onChange={e=>setHeldSearch(e.target.value)}/>:null}
         {held.length === 0 ? <EmptyState title="Nothing held">Use Hold (F2) to set a sale aside while serving someone else.</EmptyState> : (
-          <ul className="list">{held.map((h) => (
+          <ul className="list">{filteredHeld.map((h) => (
             <li key={h.key}><div><strong>{h.label}</strong><small style={{ display: 'block' }}>{formatDateTime(new Date(h.updatedAt).toISOString())}</small></div>
               <div className="row"><Button size="sm" onClick={() => void resume(h)}>Resume</Button><Button size="sm" variant="danger-quiet" onClick={() => void deleteHeldCart(h.key)}>Delete</Button></div></li>))}
           </ul>)}
+        {held.length>0&&filteredHeld.length===0?<p>No matching held sales.</p>:null}
       </Dialog>
 
       <Dialog wide open={!!receipt} onClose={() => setReceipt(null)} title="Receipt" footer={<Button onClick={() => setReceipt(null)}>Close</Button>}>{receipt ? <ReceiptActions receipt={receipt} /> : null}</Dialog>
