@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Banknote, CheckCircle2, CreditCard, Plus, QrCode, RefreshCw, ShieldCheck, Split, Trash2 } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Banner, Button, Checkbox, Dialog, Field, IconButton, Input, NumericKeypad, Select, StatusBadge, useToast } from '@storefront/ui';
 import { roundCashMinor } from '@storefront/domain';
 import type { CheckoutBody, CheckoutTenderLine, Receipt, TenderMethod } from '../../api';
@@ -18,6 +18,9 @@ import { usePrefs } from '../../state/prefs';
 import { kickCashDrawerHardware, printEscPosReceipt } from '../../lib/printer';
 import { ReceiptActions } from './Receipt';
 import { ManagerOverrideDialog } from './ManagerOverrideDialog';
+import { fetchCheckoutQuote } from '../../api/live';
+import type { CheckoutQuoteRequest } from '@storefront/contracts';
+import { describeError } from '../../lib/errors';
 
 type Phase = 'entry' | 'submitting' | 'receipt' | 'unconfirmed' | 'provisional' | 'conflict';
 const METHODS: { id: TenderMethod; label: string; icon: typeof Banknote; note: string }[] = [
@@ -100,6 +103,24 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  const quoteBody:CheckoutQuoteRequest={registerSessionId:sessionId,idempotencyKey:key,lines:cart.lines.map((l,i)=>({variantId:l.variantId,quantity:l.quantity,...(discounts[i]?{discountMinor:discounts[i]}:{})})),...(cart.customer?{customerId:cart.customer.id}:{})};
+  const quoteQ=useQuery({
+    queryKey:['checkout-quote',accountId,organizationId,quoteBody],queryFn:({signal})=>fetchCheckoutQuote(quoteBody,signal),
+    enabled:open&&phase==='entry'&&mode==='live'&&online&&!offlineSession&&cart.lines.length>0,
+    retry:false,staleTime:Infinity,gcTime:0,refetchOnWindowFocus:false,refetchOnReconnect:false
+  });
+  const quote=quoteQ.data;
+  const [expiredToken,setExpiredToken]=useState<string|null>(null);
+  useEffect(()=>{
+    if(!quote)return;
+    const timer=window.setTimeout(()=>setExpiredToken(quote.quoteToken),Math.max(0,quote.expiresAt*1000-Date.now()));
+    return ()=>window.clearTimeout(timer);
+  },[quote]);
+  const quoteExpired=!!quote&&(expiredToken===quote.quoteToken||quote.expiresAt*1000<=Date.now());
+  const quoteMatches=!!quote&&quote.currency===currency&&quote.cashRoundingMinor===cashRoundingStep&&
+    quote.totalMinor===estimate.totalMinor&&quote.taxMinor===estimate.taxMinor&&quote.subtotalMinor===estimate.subtotalMinor&&quote.discountMinor===estimate.discountMinor&&
+    quote.lines.length===cart.lines.length&&quote.lines.every((l,i)=>l.variantId===cart.lines[i]?.variantId&&l.quantity===cart.lines[i]?.quantity&&l.unitPriceMinor===cart.lines[i]?.unitPriceMinor&&l.discountMinor===(discounts[i]??0)&&l.taxMode===(cart.lines[i]?.taxMode??'exclusive'));
+  const verifiedQuote=mode!=='live'||(!offlineSession&&quoteMatches&&!quoteExpired&&!quoteQ.isFetching&&!quoteQ.isError);
   const rawTotal = estimate.totalMinor;
 
   const splitEval = useMemo(() => {
@@ -141,7 +162,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
   const payableTotal = splitMode ? (splitEval?.finalTotal ?? rawTotal) : (rawTotal + singleRoundingMinor);
   const singleChange = method === 'cash' ? Math.max(0, tenderMinor - payableTotal) : 0;
 
-  const canCharge = cart.lines.length > 0 && (!needsOverride || Boolean(overrideToken)) && (
+  const canCharge = cart.lines.length > 0 && (!online||verifiedQuote) && (!needsOverride || Boolean(overrideToken)) && (
     !online
       ? (!splitMode && provisionalEnabledFor(mode) && method === 'cash' && provisionalAck && tenderMinor >= payableTotal)
       : splitMode
@@ -172,7 +193,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
   };
 
   const charge = async () => {
-    if (!canCharge) return;
+    if (!canCharge || (mode==='live'&&online&&(!quote||quote.expiresAt*1000<=Date.now()))) return;
     setPhase('submitting');
     setError(null);
     const tendersList: CheckoutTenderLine[] = splitMode && splitEval
@@ -194,6 +215,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
       registerSessionId: sessionId,
       idempotencyKey: key,
       expectedPayableMinor: payableTotal,
+      ...(mode==='live'&&online&&quote?{quoteToken:quote.quoteToken}:{}),
       lines: cart.lines.map((l, i) => ({ variantId: l.variantId, quantity: l.quantity, ...(discounts[i] ? { discountMinor: discounts[i] } : {}) })),
       tender: primary,
       ...(tendersList.length > 1 ? { tenders: tendersList } : {}),
@@ -312,10 +334,11 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
             {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
             <div className="pay-amount">
               <span className="muted">
-                Amount due <small>(estimate — server confirms total{singleRoundingMinor || splitEval?.roundingMinor ? ` · cash rounded ${fmt(singleRoundingMinor || splitEval?.roundingMinor || 0)}` : ''})</small>
+                Amount due <small>({mode==='live'&&online&&verifiedQuote?'server quote':'estimate — server confirms total'}{singleRoundingMinor || splitEval?.roundingMinor ? ` · cash rounded ${fmt(singleRoundingMinor || splitEval?.roundingMinor || 0)}` : ''})</small>
               </span>
               <strong data-testid="amount-due">{fmt(payableTotal)}</strong>
             </div>
+            {mode==='live'&&online?<>{verifiedQuote?<Banner tone="success" title="Server quote verified">Price, tax and cart checked. Inventory is not reserved until checkout.</Banner>:<Banner tone="warn" title={quoteQ.isError?'Unable to verify payment quote':quoteExpired?'Payment quote expired':quote&&!quoteMatches?'Cart prices or tax changed':'Verifying payment quote'} actions={quoteQ.isError||quoteExpired?<Button size="sm" variant="secondary" disabled={busy} onClick={()=>{setConfirmed(false);void quoteQ.refetch();}}>Refresh before taking payment</Button>:undefined}>{quoteQ.isError?describeError(quoteQ.error).message:quote&&!quoteMatches?'Return to the cart and reload or re-add changed items before accepting payment.':quoteExpired?'Do not take payment using the old amount. If money was already received, reconcile it before refreshing.':'Do not accept payment until the server quote is verified.'}</Banner>}</>:null}
             {needsOverride ? (
               <Banner
                 tone={overrideToken ? 'success' : 'warn'}
@@ -379,14 +402,14 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
                 <div className="row-between"><span className="muted">Remaining due</span><strong className="mono">{fmt(splitEval?.shortBy ?? rawTotal)}</strong></div>
                 {splitEval?.hasCash ? <div className="row-between"><span className="muted">Cash change due</span><strong className="mono">{fmt(splitEval.change)}</strong></div> : null}
                 {splitEval && splitEval.nonCashRows.length > 0 ? (
-                  <Checkbox checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} label="I confirm the card/UPI amounts above were confirmed on the external terminal or UPI app." />
+                  <Checkbox checked={confirmed} disabled={busy||!verifiedQuote} onChange={(e) => setConfirmed(e.target.checked)} label="I confirm the card/UPI amounts above were confirmed on the external terminal or UPI app." />
                 ) : null}
               </div>
             ) : (
               <>
                 <div role="radiogroup" aria-label="Payment method" className="method-tabs">
                   {METHODS.map((m) => (
-                    <button key={m.id} type="button" role="radio" aria-checked={method === m.id} className="method" onClick={() => setMethod(m.id)} disabled={busy || (!online && m.id !== 'cash')}>
+                    <button key={m.id} type="button" role="radio" aria-checked={method === m.id} className="method" onClick={() => setMethod(m.id)} disabled={busy || (online&&!verifiedQuote) || (!online && m.id !== 'cash')}>
                       <m.icon size={22} aria-hidden />{m.label}
                     </button>
                   ))}
@@ -412,7 +435,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
                     <Field label="Reference / UTR / Auth code (optional)">
                       <Input value={reference} maxLength={80} placeholder="e.g. UTR or terminal approval #" onChange={(e) => setReference(e.target.value)} />
                     </Field>
-                    <Checkbox checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} label={`I confirm ${fmt(rawTotal)} was received by ${tenderLabel[method].toLowerCase()}`} data-autofocus />
+                    <Checkbox checked={confirmed} disabled={busy||!verifiedQuote} onChange={(e) => setConfirmed(e.target.checked)} label={`I confirm ${fmt(rawTotal)} was received by ${tenderLabel[method].toLowerCase()}`} data-autofocus />
                   </div>
                 )}
               </>

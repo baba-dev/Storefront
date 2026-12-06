@@ -39,10 +39,18 @@ export const checkoutRequestSchema = z.object({
   tenders: z.array(tenderLineSchema).min(1).max(5).optional(),
   // A client assertion only. Never used as a price or payment authorization.
   expectedPayableMinor: z.number().int().nonnegative().safe().optional(),
+  quoteToken: z.string().regex(/^\d{10}\.[a-f0-9]{64}$/).optional(),
 }).refine(
   (v) => (v.tender !== undefined) !== (v.tenders !== undefined),
   { message: 'Provide either tender or tenders.' }
 );
+
+export const checkoutQuoteRequestSchema=z.object({
+  registerSessionId:idSchema,idempotencyKey:idSchema,customerId:idSchema.optional(),
+  lines:z.array(checkoutLineSchema).min(1).max(200),
+});
+export type CheckoutQuoteRequest=z.infer<typeof checkoutQuoteRequestSchema>;
+export type CheckoutQuote={quoteToken:string;expiresAt:number;currency:string;cashRoundingMinor:number;subtotalMinor:number;discountMinor:number;taxMinor:number;totalMinor:number;lines:{variantId:string;quantity:number;unitPriceMinor:number;discountMinor:number;taxMinor:number;taxMode:'inclusive'|'exclusive';totalMinor:number}[]};
 
 export type ProductInput = z.infer<typeof productInputSchema>;
 export type TenderLineInput = z.infer<typeof tenderLineSchema>;

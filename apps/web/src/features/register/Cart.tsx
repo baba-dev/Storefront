@@ -8,6 +8,7 @@ import { parseMajor } from '../../lib/money';
 import { useSession } from '../../state/session';
 import { describeError } from '../../lib/errors';
 import { knownQuantityLimit, quantityAllowed } from './quantity';
+import { shortcutKeys, usePrefs } from '../../state/prefs';
 
 function QuantityDialog({ line, limit, onClose }: { line: CartLine | null; limit?: number; onClose: () => void }) {
   const setQty = useCart((s) => s.setQty);
@@ -100,6 +101,7 @@ export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, b
 }) {
   const cart = useCart();
   const { fmt } = useMoney();
+  const keys=shortcutKeys(usePrefs(s=>s.registerShortcuts));
   const [qtyLine, setQtyLine] = useState<CartLine | null>(null);
   const limitFor = (line: CartLine) => knownQuantityLimit(line.trackStock, backorderIds?.has(line.variantId) ?? false, stock?.get(line.variantId));
   const totals = estimateTotals(cart);
@@ -109,7 +111,7 @@ export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, b
       <div className="cart-head">
         <div><h2>Current sale</h2><small data-testid="cart-count">{count} item{count === 1 ? '' : 's'}</small></div>
         <div className="row" style={{ gap: 4 }}>
-          <IconButton label="Hold sale (F2)" onClick={onHold} disabled={cart.lines.length === 0}><Pause size={20} /></IconButton>
+          <IconButton label={keys ? `Hold sale (${keys.hold})` : "Hold sale"} onClick={onHold} disabled={cart.lines.length === 0}><Pause size={20} /></IconButton>
           <IconButton label="Clear cart" onClick={onClear} disabled={cart.lines.length === 0}><Trash2 size={20} /></IconButton>
           <IconButton label="Close cart" className="cart-close" onClick={onCloseSheet} style={{ display: open ? undefined : 'none' }}><X size={20} /></IconButton>
         </div>
