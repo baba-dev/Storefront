@@ -59,7 +59,7 @@ export function InventoryCounts({storeId,items}:{storeId:string;items:CountItem[
       </Panel>
       <Panel flush><DataGrid caption="Count lines" rows={count.lines??[]} rowKey={l=>l.variantId} columns={[
         {key:'i',header:'Item',render:l=><><span className="cell-strong">{l.productName}{l.variantName!=='Default'?` — ${l.variantName}`:''}</span><span className="cell-sub">{l.sku??'—'}</span></>},
-        {key:'e',header:'Opening snapshot',align:'right',render:l=>count.status==='draft'?<span className="muted">Hidden while counting</span>:`${l.expectedQuantity/(l.quantityScale??1)}${(l.quantityScale??1)>1?` ${l.unit??''}`:''}`},
+        {key:'e',header:'Opening snapshot',align:'right',render:l=>count.status==='draft'?<span className="muted">Hidden while counting</span>:`${(l.expectedQuantity??0)/(l.quantityScale??1)}${(l.quantityScale??1)>1?` ${l.unit??''}`:''}`},
         {key:'c',header:'Counted',align:'right',render:l=>count.status==='draft'?<Input aria-label={`Counted quantity for ${l.productName}`} inputMode={(l.quantityScale??1)>1?'decimal':'numeric'} style={{width:110,textAlign:'right'}} value={values[l.variantId]??''} onChange={e=>setValues({...values,[l.variantId]:e.target.value})}/>:`${Number(l.countedQuantity)/(l.quantityScale??1)}${(l.quantityScale??1)>1?` ${l.unit??''}`:''}`},
         {key:'d',header:'Discrepancy',align:'right',render:l=>{const n=count.status==='draft'?null:l.discrepancyQuantity;return n===null?<span className="muted">Blind</span>:<strong style={{color:n===0?undefined:n<0?'var(--danger)':'var(--success)'}}>{n>0?'+':''}{n/(l.quantityScale??1)}{(l.quantityScale??1)>1?` ${l.unit??''}`:''}</strong>;}},
       ]}/></Panel>

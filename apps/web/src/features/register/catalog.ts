@@ -8,7 +8,7 @@ import { useSession } from '../../state/session';
 export type Sellable = {
   imageUrl?: string | null; variantId: string; productId: string; productName: string; variantName: string; name: string; sku: string; barcode: string | null; barcodeAliases?: string[];
   priceMinor: number; taxRateBps: number; taxMode?:'exclusive'|'inclusive'; categoryId: string | null; trackStock: boolean; allowBackorder: boolean;
-  trackingMode?:'none'|'serial';batchTracking?:boolean;serialItemId?:string;serialNumber?:string;
+  trackingMode?:'none'|'serial';batchTracking?:boolean;measurementMode?:'unit'|'weighted';quantityScale?:number;priceBasisQuantity?:number;quantityStep?:number;unit?:string;selectedQuantity?:number;serialItemId?:string;serialNumber?:string;
 };
 export type CatalogResult = { items: Sellable[]; fromCache: boolean; cachedAt: number | null };
 
@@ -21,7 +21,7 @@ export function flattenProducts(products: Product[], org: Organization | null): 
         imageUrl: p.imageUrl, variantId: v.id, productId: p.id, productName: p.name, variantName: v.name, name: p.variants.length > 1 || (v.name && v.name !== 'Default') ? `${p.name} — ${v.name}` : p.name,
         sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? org?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: p.categoryId ?? null,
         trackStock: v.trackStock, allowBackorder: !!v.allowBackorder,
-        trackingMode:v.trackingMode??'none',batchTracking:v.batchTracking,serialItemId:v.selectedSerialItem?.id,serialNumber:v.selectedSerialItem?.identifier,
+        trackingMode:v.trackingMode??'none',batchTracking:v.batchTracking,measurementMode:v.measurementMode,quantityScale:v.quantityScale,priceBasisQuantity:v.priceBasisQuantity,quantityStep:v.quantityStep,unit:v.unit,selectedQuantity:v.selectedQuantity,serialItemId:v.selectedSerialItem?.id,serialNumber:v.selectedSerialItem?.identifier,
       });
     }
   }
@@ -42,7 +42,7 @@ async function loadCatalog(api: Api, scope: Scope, org: Organization | null): Pr
     const items = flattenProducts([...byProduct.values()].sort((a,b)=>a.name.localeCompare(b.name)), org);
     await replaceCatalogCache(scope, items.map((i) => ({
       imageUrl: i.imageUrl, variantId: i.variantId, name: i.name, barcode: i.barcode ?? undefined, barcodeAliases:i.barcodeAliases??[], priceMinor: i.priceMinor, currency: org?.currency ?? '', sku: i.sku, productName: i.productName,
-      variantName: i.variantName, categoryId: i.categoryId, taxRateBps: i.taxRateBps, taxMode: i.taxMode ?? 'exclusive', trackStock: i.trackStock,trackingMode:i.trackingMode,batchTracking:i.batchTracking,
+      variantName: i.variantName, categoryId: i.categoryId, taxRateBps: i.taxRateBps, taxMode: i.taxMode ?? 'exclusive', trackStock: i.trackStock,trackingMode:i.trackingMode,batchTracking:i.batchTracking,measurementMode:i.measurementMode,quantityScale:i.quantityScale,priceBasisQuantity:i.priceBasisQuantity,quantityStep:i.quantityStep,unit:i.unit,
     })));
     return { items, fromCache: false, cachedAt: null };
   } catch (error) {
@@ -54,7 +54,7 @@ async function loadCatalog(api: Api, scope: Scope, org: Organization | null): Pr
       fromCache: true, cachedAt: updatedAt,
       items: rows.map((r) => ({
         imageUrl: r.imageUrl, variantId: r.variantId, productId: r.variantId, productName: r.productName ?? r.name, variantName: r.variantName ?? '', name: r.name, sku: r.sku ?? '', barcode: r.barcode ?? null, barcodeAliases:r.barcodeAliases??[],
-        priceMinor: r.priceMinor, taxRateBps: r.taxRateBps ?? 0, taxMode:r.taxMode??'exclusive', categoryId: r.categoryId ?? null, trackStock: r.trackStock ?? true, allowBackorder: false,trackingMode:r.trackingMode??'none',batchTracking:r.batchTracking,
+        priceMinor: r.priceMinor, taxRateBps: r.taxRateBps ?? 0, taxMode:r.taxMode??'exclusive', categoryId: r.categoryId ?? null, trackStock: r.trackStock ?? true, allowBackorder: false,trackingMode:r.trackingMode??'none',batchTracking:r.batchTracking,measurementMode:r.measurementMode,quantityScale:r.quantityScale,priceBasisQuantity:r.priceBasisQuantity,quantityStep:r.quantityStep,unit:r.unit,
       })),
     };
   }

@@ -6,8 +6,10 @@ export type CartLine = {
   variantId: string; name: string; sku: string; unitPriceMinor: number; taxRateBps: number; taxMode?:'exclusive'|'inclusive'; quantity: number;
   /** Absolute line discount in minor units (cashier-entered; the server validates and may refuse). */
   discountMinor: number; trackStock: boolean;
-  trackingMode?:'none'|'serial';batchTracking?:boolean;serialItemIds?:string[];serialNumbers?:string[];
+  trackingMode?:'none'|'serial';batchTracking?:boolean;measurementMode?:'unit'|'weighted';quantityScale?:number;priceBasisQuantity?:number;quantityStep?:number;unit?:string;serialItemIds?:string[];serialNumbers?:string[];
 };
+export const lineGrossMinor=(line:Pick<CartLine,'quantity'|'unitPriceMinor'|'priceBasisQuantity'>)=>calculateLine({variantId:'',...line,discountMinor:0,taxRateBps:0}).subtotalMinor;
+export const displayQuantity=(line:Pick<CartLine,'quantity'|'quantityScale'|'unit'>)=>line.quantityScale&&line.quantityScale>1?`${(line.quantity/line.quantityScale).toLocaleString(undefined,{maximumFractionDigits:3})} ${line.unit??''}`.trim():String(line.quantity);
 export type OrderDiscount = { kind: 'percent'; value: number } | { kind: 'amount'; valueMinor: number } | null;
 export type CartState = { lines: CartLine[]; orderDiscount: OrderDiscount; customer: { id: string; name: string } | null };
 

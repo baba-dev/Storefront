@@ -324,7 +324,7 @@ inventoryIntelligence.post('/inventory/serials',async c=>{
     WHERE v.id=? AND v.organization_id=?`).bind(body.storeId,body.storeId,body.variantId,p.organizationId).first<{trackStock:number;batchTracking:number;measurementMode:string;onHand:number;activeSerials:number}>();
   if(!variant)fail('NOT_FOUND','Item or store stock was not found.',404);
   if(!variant.trackStock)fail('UNTRACKED_STOCK_MOVEMENT','Enable stock tracking before registering exact units.',409);
-  if(variant.batchTracking)fail('TRACKING_MODE_CONFLICT','Serial and batch tracking are mutually exclusive.',409);
+  if(variant.batchTracking||variant.measurementMode==='weighted')fail('TRACKING_MODE_CONFLICT','Serial and batch tracking are mutually exclusive.',409);
   if(Number(variant.activeSerials)+body.identifiers.length>Number(variant.onHand))fail('SERIAL_STOCK_MISMATCH','Registered in-stock identifiers cannot exceed stock on hand.',409);
   const ts=now(),created=body.identifiers.map((identifier,index)=>({id:apiId(),identifier,key:keys[index]!}));
   const stmts:D1PreparedStatement[]=[c.env.DB.prepare("UPDATE variants SET tracking_mode='serial' WHERE id=? AND organization_id=?").bind(body.variantId,p.organizationId)];
@@ -428,6 +428,46 @@ inventoryIntelligence.put('/catalog/variants/:id/batch-tracking',async c=>{
   if(!body.enabled){const active=await c.env.DB.prepare("SELECT 1 FROM inventory_batches WHERE organization_id=? AND variant_id=? AND quantity>0 LIMIT 1").bind(p.organizationId,variantId).first();if(active)fail('BATCH_TRACKING_IN_USE','Exhaust or quarantine all remaining batches before disabling tracking.',409);}
   await c.env.DB.prepare('UPDATE variants SET batch_tracking=? WHERE id=? AND organization_id=?').bind(body.enabled?1:0,variantId,p.organizationId).run();
   return c.json(asData({variantId,batchTracking:body.enabled}));
+});
+
+const validEan13=(code:string)=>{if(!/^\d{13}$/.test(code))return false;const sum=[...code.slice(0,12)].reduce((n,ch,i)=>n+Number(ch)*(i%2===0?1:3),0);return (10-sum%10)%10===Number(code[12]);};
+inventoryIntelligence.get('/inventory/scale-lookup',async c=>{
+  const p=requirePermission(c,'catalog:read'),code=(c.req.query('code')??'').trim();
+  if(!validEan13(code)||!/^2\d/.test(code))return c.json(asData(null));
+  const plu=code.slice(2,7),quantity=Number(code.slice(7,12));
+  if(quantity<=0)return c.json(asData(null));
+  const row=await c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,
+    v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,
+    v.track_stock AS trackStock,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,
+    v.measurement_mode AS measurementMode,v.quantity_scale AS quantityScale,v.price_basis_quantity AS priceBasisQuantity,
+    v.quantity_step AS quantityStep,v.scale_plu AS scalePlu
+    FROM variants v JOIN products pr ON pr.id=v.product_id AND pr.organization_id=v.organization_id
+    WHERE v.organization_id=? AND v.scale_plu=? AND v.measurement_mode='weighted' AND pr.status='active'`)
+    .bind(p.organizationId,plu).first<Record<string,unknown>>();
+  if(row&&p.role==='cashier')delete row.costMinor;
+  return c.json(asData(row&&quantity%Number(row.quantityStep??1)===0?{...row,selectedQuantity:quantity}:null));
+});
+
+inventoryIntelligence.put('/catalog/variants/:id/measurement',async c=>{
+  const p=requirePermission(c,'catalog:write'),variantId=c.req.param('id');
+  const body=parseBody(await jsonBody(c),z.discriminatedUnion('mode',[
+    z.object({mode:z.literal('unit')}),
+    z.object({mode:z.literal('weighted'),unit:z.enum(['kg','l']),scalePlu:z.string().regex(/^\d{5}$/),quantityStep:z.number().int().min(1).max(1000).default(5)})
+  ]));
+  const variant=await c.env.DB.prepare(`SELECT v.measurement_mode AS mode,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,
+    COALESCE((SELECT SUM(sb.quantity) FROM stock_balances sb WHERE sb.organization_id=v.organization_id AND sb.variant_id=v.id),0) AS onHand
+    FROM variants v WHERE v.id=? AND v.organization_id=?`).bind(variantId,p.organizationId).first<{mode:string;trackingMode:string;batchTracking:number;onHand:number}>();
+  if(!variant)fail('NOT_FOUND','Variant not found.',404);
+  if(Number(variant.onHand)!==0&&variant.mode!==body.mode)fail('MEASUREMENT_STOCK_EXISTS','Change measurement mode only when stock is zero, so existing quantities are never reinterpreted.',409);
+  if(body.mode==='weighted'&&(variant.trackingMode==='serial'||variant.batchTracking))fail('TRACKING_MODE_CONFLICT','Weighted products cannot also use serial or batch tracking.',409);
+  const ts=now(),weighted=body.mode==='weighted';
+  try{await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE variants SET measurement_mode=?,unit=?,quantity_scale=?,price_basis_quantity=?,quantity_step=?,scale_plu=?
+      WHERE id=? AND organization_id=?`).bind(body.mode,weighted?body.unit:'pcs',weighted?1000:1,weighted?1000:1,weighted?body.quantityStep:1,weighted?body.scalePlu:null,variantId,p.organizationId),
+    c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+      .bind(apiId(),p.organizationId,p.userId,'catalog.measurement.updated',variantId,JSON.stringify(body),ts)
+  ]);}catch(error){sqlError(error);}
+  return c.json(asData({variantId,...body,quantityScale:weighted?1000:1,priceBasisQuantity:weighted?1000:1}));
 });
 
 const bulkEditSchema=z.object({
