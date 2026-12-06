@@ -17,3 +17,28 @@ test('split refunds allocate exact original tender balances and cash drawer, wit
  expect((await get<{data:{expectedCashMinor:number;cashRefundMinor:number}}>(request,'/register-sessions/'+shift+'/summary')).data).toMatchObject({expectedCashMinor:0,cashRefundMinor:2000});
  expect((await get<{data:{refundedMinor:number}}>(request,'/reports/summary')).data.refundedMinor).toBe(5000);
 });
+
+test('disjoint concurrent refunds cannot lose the final cash-rounding adjustment',async({request})=>{
+ const m=await registerMerchant(request,'Concurrent Rounded Returns');
+ const setting=await request.patch('/api/v1/organization',{data:{cashRoundingMinor:5},headers:{'x-csrf-token':m.csrfToken}});expect(setting.status()).toBe(200);
+ const variants:string[]=[];
+ for(const price of [2501,2502]){
+  const p=await post<{data:{variantId:string}}>(request,'/products',{name:'Rounded test '+price,sku:'ROUND-'+crypto.randomUUID().slice(0,8),priceMinor:price,currency:'INR',taxRateBps:0},m);
+  variants.push(p.data.variantId);await post(request,'/inventory/adjustments',{storeId:m.storeId,variantId:p.data.variantId,delta:1,reason:'Rounding fixture'},m);
+ }
+ const shift=await openRegister(request,m,0),key=crypto.randomUUID();
+ const sale=await post<{data:{id:string;totalMinor:number}}>(request,'/checkout',{idempotencyKey:key,registerSessionId:shift,lines:variants.map(variantId=>({variantId,quantity:1})),tender:{method:'cash',amountMinor:5005}},m,201,key);
+ expect(sale.data.totalMinor).toBe(5005);
+ const path='/orders/'+sale.data.id,order=await get<{data:{items:{id:string}[]}}>(request,path);
+ const entries=order.data.items.map(l=>[{orderItemId:l.id,quantity:1,restock:true}]);
+ type Q={data:{amountMinor:number;payouts:{method:string;amountMinor:number}[]}};
+ const quotes=await Promise.all(entries.map(items=>post<Q>(request,path+'/return-quote',{items},m,200)));
+ const bodies=entries.map((items,i)=>({idempotencyKey:crypto.randomUUID(),registerSessionId:shift,method:'original',reason:'Concurrent rounded return',items,expectedRefundMinor:quotes[i]!.data.amountMinor,expectedPayouts:quotes[i]!.data.payouts}));
+ const attempts=await Promise.all(bodies.map(body=>request.post('/api/v1'+path+'/returns',{data:body,headers:{'x-csrf-token':m.csrfToken,'idempotency-key':body.idempotencyKey}})));
+ expect(attempts.map(x=>x.status()).sort()).toEqual([201,409]);
+ const rejected=attempts.findIndex(x=>x.status()===409),remaining=entries[rejected]!;
+ const fresh=await post<Q>(request,path+'/return-quote',{items:remaining},m,200),retryKey=crypto.randomUUID();
+ await post(request,path+'/returns',{...bodies[rejected],idempotencyKey:retryKey,expectedRefundMinor:fresh.data.amountMinor,expectedPayouts:fresh.data.payouts},m,201,retryKey);
+ expect((await get<{data:{refundedMinor:number}}>(request,'/reports/summary')).data.refundedMinor).toBe(5005);
+ expect((await get<{data:{expectedCashMinor:number;cashRefundMinor:number}}>(request,'/register-sessions/'+shift+'/summary')).data).toMatchObject({expectedCashMinor:0,cashRefundMinor:5005});
+});
