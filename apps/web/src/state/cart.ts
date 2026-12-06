@@ -27,11 +27,12 @@ export const useCart = create<Store>((set) => ({
   ...empty, scopeKey: null,
   hydrate: (scopeKey, state) => set({ ...(state ?? empty), scopeKey }),
   add: (line, qty = 1) => set((s) => {
+    if (!Number.isSafeInteger(qty) || qty <= 0) return s;
     const existing = s.lines.find((l) => l.variantId === line.variantId);
     if (existing) return { lines: s.lines.map((l) => (l.variantId === line.variantId ? { ...l, quantity: Math.min(100000, l.quantity + qty) } : l)) };
-    return { lines: [...s.lines, { ...line, quantity: qty, discountMinor: 0 }] };
+    return { lines: [...s.lines, { ...line, quantity: Math.min(100000,qty), discountMinor: 0 }] };
   }),
-  setQty: (variantId, qty) => set((s) => ({
+  setQty: (variantId, qty) => set((s) => !Number.isSafeInteger(qty) ? s : ({
     lines: qty <= 0 ? s.lines.filter((l) => l.variantId !== variantId) : s.lines.map((l) => (l.variantId === variantId ? { ...l, quantity: Math.min(100000, qty), discountMinor: Math.min(l.discountMinor, l.unitPriceMinor * qty) } : l)),
   })),
   remove: (variantId) => set((s) => ({ lines: s.lines.filter((l) => l.variantId !== variantId) })),

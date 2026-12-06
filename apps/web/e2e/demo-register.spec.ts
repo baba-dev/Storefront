@@ -156,10 +156,10 @@ test.describe('demo sandbox + register', () => {
     await page.getByRole('tab', { name: 'Demo tools' }).click();
     await page.getByRole('button', { name: 'Simulate last unit sold elsewhere' }).click();
     await page.getByRole('link', { name: 'Point of sale' }).click();
-    await page.getByTestId('pay').click();
-    await page.getByTestId('charge').click();
-    await expect(page.getByRole('dialog', { name: 'Stock changed' })).toBeVisible();
-    await expect(page.getByRole('dialog', { name: 'Stock changed' })).toContainText('Nothing was charged');
+    await expect(page.getByTestId('pay')).toBeDisabled();
+    await expect(page.getByText('Reduce quantities to available stock before payment.')).toBeVisible();
+    await page.keyboard.press('F4');
+    await expect(page.getByRole('dialog', { name: 'Take payment' })).toHaveCount(0);
   });
 });
 
@@ -214,16 +214,14 @@ test('scanner sound preference is opt-in and persists without changing register 
   await expect(sound).not.toBeChecked();
 });
 
- test('gift receipt preview and print sheet omit prices and retain the demo label',async({page})=>{
+ test('focused scanner never turns a name search into a sale',async({page})=>{
   await enterDemo(page);await openShift(page);
-  await page.getByRole('button',{name:/Wireless earbuds/}).click();await page.getByTestId('pay').click();await page.getByTestId('charge').click();
-  await expect(page.getByTestId('receipt')).toContainText('TOTAL');
-  await page.getByLabel('Receipt type').selectOption('gift');
-  await expect(page.getByTestId('receipt')).toContainText('GIFT RECEIPT — NOT A TAX INVOICE');
-  await expect(page.getByTestId('receipt')).toContainText('DEMO');
-  await expect(page.getByTestId('receipt')).not.toContainText('TOTAL');
-  await expect(page.locator('.receipt-sheet')).toContainText('GIFT RECEIPT — NOT A TAX INVOICE');
-  await page.getByLabel('Receipt type').selectOption('standard');await expect(page.getByTestId('receipt')).toContainText('TOTAL');
+  await page.getByRole('button',{name:'Focus scanner'}).click();
+  const search=page.getByRole('searchbox',{name:/Search products/});
+  await search.fill('Ceramic mug');await search.press('Enter');
+  await expect(page.getByTestId('cart-line')).toHaveCount(0);
+  await search.fill('8901000000097');await search.press('Enter');
+  await expect(page.getByTestId('cart-line')).toContainText('Ceramic mug');
  });
 
  test('local customer display shows only cart estimates and clears on disconnect',async({page})=>{
@@ -244,3 +242,16 @@ test('scanner sound preference is opt-in and persists without changing register 
   } finally{await page.getByRole('button',{name:'Disconnect display'}).click();}
   await expect.poll(()=>display.isClosed()).toBe(true);
  });
+
+ test('gift receipt preview and print sheet omit prices and retain the demo label',async({page})=>{
+  await enterDemo(page);await openShift(page);
+  await page.getByRole('button',{name:/Wireless earbuds/}).click();await page.getByTestId('pay').click();await page.getByTestId('charge').click();
+  await expect(page.getByTestId('receipt')).toContainText('TOTAL');
+  await page.getByLabel('Receipt type').selectOption('gift');
+  await expect(page.getByTestId('receipt')).toContainText('GIFT RECEIPT — NOT A TAX INVOICE');
+  await expect(page.getByTestId('receipt')).toContainText('DEMO');
+  await expect(page.getByTestId('receipt')).not.toContainText('TOTAL');
+  await expect(page.locator('.receipt-sheet')).toContainText('GIFT RECEIPT — NOT A TAX INVOICE');
+  await page.getByLabel('Receipt type').selectOption('standard');await expect(page.getByTestId('receipt')).toContainText('TOTAL');
+ });
+
