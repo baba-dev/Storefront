@@ -84,6 +84,17 @@ export async function fetchCheckoutQuote(body:CheckoutQuoteRequest,signal?:Abort
   return one<CheckoutQuote>('/api/v1/checkout/quote',{method:'POST',json:body,signal});
 }
 
+export const receiptShareApi={
+ create:(orderId:string,body:{id:string;kind:'standard'|'gift'})=>one<{id:string;token:string;expiresAt:number}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/receipt-shares',{method:'POST',json:body}),
+ revoke:(orderId:string)=>one<{revoked:number}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/receipt-shares/revoke',{method:'POST',json:{}}),
+ email:(orderId:string,body:{shareId:string;email:string})=>one<{status:'accepted';alreadyAccepted:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/receipt-shares/email',{method:'POST',json:body}),
+};
+
+export const remoteDisplayApi={
+ create:(shiftId:string)=>one<{id:string;token:string;expiresAt:number}>('/api/v1/display-pairs',{method:'POST',json:{shiftId}}),
+ publish:(id:string,body:unknown)=>one<{updated:boolean}>('/api/v1/display-pairs/'+encodeURIComponent(id)+'/publish',{method:'POST',json:body}),
+ revoke:(id:string)=>one<{revoked:boolean}>('/api/v1/display-pairs/'+encodeURIComponent(id)+'/revoke',{method:'POST',json:{}}),
+};
 export const liveApi: Api = {
   mode: 'live',
   me: async () => adoptMe(await one<Me | ServerSession>('/api/v1/auth/me')),
@@ -593,7 +604,7 @@ export const liveApi: Api = {
       method: 'POST', idempotencyKey: body.idempotencyKey, json: {
         idempotencyKey: body.idempotencyKey, registerSessionId: body.registerSessionId,
         overrideToken: body.overrideToken,
-        reason: body.reason, method: body.refundTender, attestedByCashier: body.attestedByCashier,
+        reason: body.reason, method: body.expectedPayouts?'original':body.refundTender, attestedByCashier: body.attestedByCashier,expectedRefundMinor:body.expectedRefundMinor,expectedPayouts:body.expectedPayouts,
         items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: line.restock ?? body.restock })),
       },
     });
@@ -713,6 +724,9 @@ export type OfflineRecoveryReview = {
   resolution: 'cash_refunded' | 'cash_not_taken' | 'handled_in_another_order';
   note: string; orderId?: string;
 };
+export function fetchReturnQuote(orderId:string,items:{orderItemId:string;quantity:number;restock:boolean}[],signal?:AbortSignal){
+ return one<import('./types').ReturnQuote>('/api/v1/orders/'+encodeURIComponent(orderId)+'/return-quote',{method:'POST',json:{items},signal});
+}
 export async function reviewReturn(orderId:string,body:{idempotencyKey:string;resolution:'payout_not_made'|'payout_reconciled_outside_storefront';note:string}){
  return one<{id:string;alreadyReviewed:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/return-reviews',{method:'POST',idempotencyKey:body.idempotencyKey,json:body});
 }
@@ -721,4 +735,17 @@ export const offlineRecoveryApi = {
   review: (body: OfflineRecoveryReview) =>
     one<{ id: string; resolution: string; alreadyReviewed: boolean }>(
       '/api/v1/offline-recovery/reviews', { method: 'POST', json: body }),
+};
+
+export type ExchangeRequest={
+ idempotencyKey:string;items:{orderItemId:string;quantity:number;restock:boolean}[];reason:string;
+ expectedRefundMinor:number;expectedPayouts:import('./types').ReturnQuote['payouts'];
+ replacement:import('@storefront/contracts').CheckoutRequest;settlementConfirmed:true;externalSettlementAttested?:boolean;
+};
+export type ExchangeResult={id:string;originalOrderId:string;replacement:{id:string;orderNumber:string;totalMinor:number};refund:{id:string;amountMinor:number};cashNetMinor:number};
+export type ExchangeLink={id:string;originalOrderId:string;replacementOrderId:string;originalOrderNumber:string;replacementOrderNumber:string;refundId:string;createdAt:number};
+export const exchangeApi={
+ commit:(orderId:string,body:ExchangeRequest)=>one<ExchangeResult>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchanges',{method:'POST',idempotencyKey:body.idempotencyKey,json:body}),
+ links:(orderId:string)=>one<ExchangeLink[]>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchanges'),
+ review:(orderId:string,body:{idempotencyKey:string;resolution:'settlement_not_made'|'settlement_reconciled_outside_storefront';note:string})=>one<{id:string;alreadyReviewed:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchange-reviews',{method:'POST',idempotencyKey:body.idempotencyKey,json:body}),
 };

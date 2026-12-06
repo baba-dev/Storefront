@@ -26,3 +26,29 @@ export function allocateRefundLine(
     prorateCumulativeMinor(original.taxMinor,original.quantity,returnedBefore),
  };
 }
+
+export type RefundTenderMethod='cash'|'external_card'|'manual_upi';
+export type RefundPayout={method:RefundTenderMethod;amountMinor:number};
+export function refundPayableAmount(rawMinor:number,paidMinor:number,alreadyRefundedMinor:number,fullyReturned:boolean):number{
+ for(const n of [rawMinor,paidMinor,alreadyRefundedMinor])if(!Number.isSafeInteger(n)||n<0)throw RangeError('invalid refund amount');
+ if(alreadyRefundedMinor>paidMinor)throw RangeError('REFUND_HISTORY_EXCEEDS_PAYMENT');
+ const remaining=paidMinor-alreadyRefundedMinor;
+ return fullyReturned?remaining:Math.min(rawMinor,remaining);
+}
+/** Allocate against original payment methods, never above each remaining tender balance. */
+export function allocateOriginalTenderRefund(amountMinor:number,paid:readonly RefundPayout[],refunded:readonly RefundPayout[]):RefundPayout[]{
+ if(!Number.isSafeInteger(amountMinor)||amountMinor<0)throw RangeError('invalid refund amount');
+ const methods:RefundTenderMethod[]=['cash','external_card','manual_upi'];
+ for(const p of [...paid,...refunded])if(!methods.includes(p.method)||!Number.isSafeInteger(p.amountMinor)||p.amountMinor<0)throw RangeError('invalid tender balance');
+ const available=methods.map(method=>({method,capacity:paid.filter(p=>p.method===method).reduce((s,p)=>s+BigInt(p.amountMinor),0n)-refunded.filter(p=>p.method===method).reduce((s,p)=>s+BigInt(p.amountMinor),0n)})).map(p=>({...p,capacity:p.capacity>0n?p.capacity:0n}));
+ const total=available.reduce((s,p)=>s+p.capacity,0n),target=BigInt(amountMinor);
+ if(target>total)throw RangeError('REFUND_TENDER_CAPACITY');
+ if(!target)return [];
+ const parts=available.map(p=>({...p,amount:target*p.capacity/total,remainder:target*p.capacity%total}));
+ let left=target-parts.reduce((s,p)=>s+p.amount,0n);
+ for(const p of [...parts].sort((a,b)=>a.remainder>b.remainder?-1:a.remainder<b.remainder?1:0)){
+  if(left>0n&&p.amount<p.capacity){p.amount++;left--;}
+ }
+ if(left!==0n)throw RangeError('REFUND_ALLOCATION_FAILED');
+ return parts.filter(p=>p.amount>0n).map(p=>({method:p.method,amountMinor:Number(p.amount)}));
+}

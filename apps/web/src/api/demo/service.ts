@@ -444,8 +444,8 @@ export const demoApi: Api = {
   listMovements: (storeId, variantId) => run(() => db.movements
     .filter((m) => m.storeId === storeId && (!variantId || m.variantId === variantId))
     .map((m) => db.role === 'cashier' ? (({ unitCostMinor: _u, costDeltaMinor: _d, ...rest }) => rest)(m) : m), 'inventory:read'),
-  listInventoryCounts: (storeId) => run(() => (db.inventoryCounts ?? []).filter((c) => c.storeId === storeId), 'inventory:read'),
-  getInventoryCount: (idv) => run(() => (db.inventoryCounts ?? []).find((c) => c.id === idv) ?? fail(404,'NOT_FOUND','Inventory count not found.'), 'inventory:read'),
+  listInventoryCounts: (storeId) => run(() => (db.inventoryCounts ?? []).filter((c) => c.storeId === storeId).map(c=>c.status==='draft'?{...c,absoluteDiscrepancy:null,lines:undefined}:c), 'inventory:read'),
+  getInventoryCount: (idv) => run(() => {const c=(db.inventoryCounts ?? []).find((c) => c.id === idv) ?? fail(404,'NOT_FOUND','Inventory count not found.');return c.status==='draft'?{...c,lines:c.lines?.map(l=>({...l,expectedQuantity:null,expectedVersion:null,discrepancyQuantity:null}))}:c;}, 'inventory:read'),
   createInventoryCount: (body) => run(() => {
     db.inventoryCounts ??= [];
     const chosen = body.kind === 'full'
@@ -458,13 +458,13 @@ export const demoApi: Api = {
         const found=findVariant(variantId),expected=stock(body.storeId,variantId).onHand;
         return {variantId,productName:found?.p.name??'Item',variantName:found?.v.name??'Default',sku:found?.v.sku??null,expectedQuantity:expected,expectedVersion:0,countedQuantity:null,discrepancyQuantity:null,updatedAt:createdAt};
       })};
-    db.inventoryCounts.unshift(count);return count;
+    db.inventoryCounts.unshift(count);return {...count,absoluteDiscrepancy:null,lines:count.lines?.map(l=>({...l,expectedQuantity:null,expectedVersion:null,discrepancyQuantity:null}))};
   },'inventory:write'),
   setInventoryCountLine: (countId,variantId,countedQuantity) => run(() => {
     const count=(db.inventoryCounts??[]).find((c)=>c.id===countId)??fail(404,'NOT_FOUND','Inventory count not found.');
     if(count.status!=='draft')fail(409,'COUNT_LOCKED','Count is no longer editable.');
     const line=count.lines?.find((l)=>l.variantId===variantId)??fail(404,'NOT_FOUND','Count line not found.');
-    line.countedQuantity=countedQuantity;line.discrepancyQuantity=countedQuantity-line.expectedQuantity;line.updatedAt=new Date().toISOString();
+    line.countedQuantity=countedQuantity;line.discrepancyQuantity=countedQuantity-(line.expectedQuantity??0);line.updatedAt=new Date().toISOString();
     count.countedCount=count.lines?.filter((l)=>l.countedQuantity!==null).length??0;
   },'inventory:write'),
   submitInventoryCount: (idv) => run(() => {
@@ -477,6 +477,7 @@ export const demoApi: Api = {
     const count=(db.inventoryCounts??[]).find((c)=>c.id===idv)??fail(404,'NOT_FOUND','Inventory count not found.');
     if(count.status==='approved')return count;
     if(count.status!=='submitted')fail(409,'COUNT_LOCKED','Only a submitted count can be approved.');
+    if(count.lines?.some(l=>stock(count.storeId,l.variantId).onHand!==l.expectedQuantity))fail(409,'COUNT_APPROVAL_STALE','Stock changed after opening. Start a new count.');
     for(const line of count.lines??[]){const live=stock(count.storeId,line.variantId);const delta=(line.countedQuantity??live.onHand)-live.onHand;if(delta)move(count.storeId,line.variantId,delta,'inventory_count',count.id.slice(0,8));}
     count.status='approved';count.approvedAt=new Date().toISOString();return count;
   },'inventory:write'),

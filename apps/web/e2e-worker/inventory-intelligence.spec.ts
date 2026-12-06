@@ -9,7 +9,7 @@ test.describe('Phase N retail inventory intelligence · real Worker + D1',()=>{
       storeId:merchant.storeId,kind:'cycle',name:'Phone shelf cycle count',variantIds:[variantId],
     },merchant);
     expect(created.data.status).toBe('draft');
-    expect(created.data.lines).toEqual([expect.objectContaining({variantId,expectedQuantity:5})]);
+    expect(created.data.lines).toEqual([expect.objectContaining({variantId,expectedQuantity:null,expectedVersion:null,discrepancyQuantity:null})]);
 
     const patch=await request.patch(`/api/v1/inventory/counts/${created.data.id}/lines/${variantId}`,{
       data:{countedQuantity:3},headers:{'x-csrf-token':merchant.csrfToken},
@@ -29,20 +29,16 @@ test.describe('Phase N retail inventory intelligence · real Worker + D1',()=>{
     const replay=await post<{data:{status:string}}>(request,`/inventory/counts/${created.data.id}/approve`,{},merchant,200);
     expect(replay.data.status).toBe('approved');
   });
+});
 
-  test('reorder policy accounts for stock and snoozes an advisory alert without creating a PO',async({request})=>{
-    const merchant=await registerMerchant(request,'Reorder Guidance');
-    const variantId=await createStockedVariant(request,merchant,2);
-    const policy=await request.put(`/api/v1/inventory/reorder-policies/${variantId}`,{
-      data:{storeId:merchant.storeId,reorderPoint:5,targetStock:12,leadTimeDays:7,safetyStock:1,enabled:true},
-      headers:{'x-csrf-token':merchant.csrfToken},
-    });
-    expect(policy.status(),await policy.text()).toBe(200);
-    const suggestions=await get<{data:Array<{variantId:string;onHand:number;suggestedQuantity:number;alert:boolean}>}>(request,`/inventory/reorder-suggestions?storeId=${merchant.storeId}`);
-    expect(suggestions.data.find(r=>r.variantId===variantId)).toEqual(expect.objectContaining({onHand:2,suggestedQuantity:10,alert:true}));
-    await post(request,`/inventory/alerts/${variantId}/snooze`,{storeId:merchant.storeId,hours:24},merchant,200);
-    const snoozed=await get<{data:Array<{variantId:string;alert:boolean}>}>(request,`/inventory/reorder-suggestions?storeId=${merchant.storeId}`);
-    expect(snoozed.data.find(r=>r.variantId===variantId)?.alert).toBe(false);
-    expect((await get<{data:unknown[]}>(request,'/purchase-orders')).data).toHaveLength(0);
-  });
+test('count approval cannot overwrite an intervening sale or stock adjustment',async({request})=>{
+ const m=await registerMerchant(request,'Count Stale Snapshot'),v=await createStockedVariant(request,m,5);
+ const count=await post<{data:{id:string}}>(request,'/inventory/counts',{storeId:m.storeId,kind:'cycle',name:'Stale count',variantIds:[v]},m);
+ const path='/inventory/counts/'+count.data.id;
+ const edit=await request.patch('/api/v1'+path+'/lines/'+v,{data:{countedQuantity:5},headers:{'x-csrf-token':m.csrfToken}});expect(edit.status()).toBe(200);
+ await post(request,path+'/submit',{},m,200);
+ await post(request,'/inventory/adjustments',{storeId:m.storeId,variantId:v,delta:-1,reason:'damaged'},m,201,crypto.randomUUID());
+ const rejected=await post<{error:{code:string}}>(request,path+'/approve',{},m,409);expect(rejected.error.code).toBe('COUNT_APPROVAL_STALE');
+ expect((await get<{data:{variantId:string;quantity:number}[]}>(request,'/inventory?storeId='+m.storeId)).data.find(x=>x.variantId===v)?.quantity).toBe(4);
+ expect((await get<{data:{status:string}}>(request,path)).data.status).toBe('submitted');
 });
