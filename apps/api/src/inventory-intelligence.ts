@@ -297,14 +297,14 @@ inventoryIntelligence.get('/inventory/serials',async c=>{
 });
 
 inventoryIntelligence.get('/inventory/serials/lookup',async c=>{
-  const p=requirePermission(c,'catalog:read'),key=serialKey(c.req.query('code')??'');
-  if(!key||key.length>120)fail('VALIDATION_ERROR','Invalid serial or IMEI.',422);
+  const p=requirePermission(c,'catalog:read'),key=serialKey(c.req.query('code')??''),storeId=c.req.query('storeId')??'';
+  if(!key||key.length>120||(storeId&&!id.safeParse(storeId).success))fail('VALIDATION_ERROR','Invalid serial or IMEI.',422);
   const row=await c.env.DB.prepare(`SELECT si.id AS serialItemId,si.identifier,si.kind,si.warranty_months AS warrantyMonths,
     v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,
     v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,v.tracking_mode AS trackingMode
     FROM serial_items si JOIN variants v ON v.id=si.variant_id AND v.organization_id=si.organization_id
     JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
-    WHERE si.organization_id=? AND si.identifier_key=? AND si.status='in_stock' AND p.status='active'`).bind(p.organizationId,key).first<Record<string,unknown>>();
+    WHERE si.organization_id=? AND si.identifier_key=? AND si.status='in_stock' AND p.status='active' AND (?='' OR si.store_id=?)`).bind(p.organizationId,key,storeId,storeId).first<Record<string,unknown>>();
   if(!row)return c.json(asData(null));
   const {serialItemId,identifier,kind,warrantyMonths,...variant}=row;
   if(p.role==='cashier')delete variant.costMinor;

@@ -261,8 +261,8 @@ export const liveApi: Api = {
     if (!match) throw new StorefrontApiError('RELOAD_REQUIRED', 'Variant updated. Refresh the catalog to see it.', 409);
     return normalizeVariant(match);
   },
-  findVariantByCode: async (code) => {
-    const serial=await one<ServerVariant|null>('/api/v1/inventory/serials/lookup'+qs({code}));
+  findVariantByCode: async (code,storeId) => {
+    const serial=await one<ServerVariant|null>('/api/v1/inventory/serials/lookup'+qs({code,storeId}));
     if(serial)return normalizeVariant(serial);
     const found = await many<ServerVariant>('/api/v1/variants' + qs({ barcode: code }));
     return found.length === 1 ? normalizeVariant(found[0]!) : null;
@@ -746,7 +746,7 @@ export const offlineRecoveryApi = {
 };
 
 export type ExchangeRequest={
- idempotencyKey:string;items:{orderItemId:string;quantity:number;restock:boolean}[];reason:string;
+ idempotencyKey:string;items:{orderItemId:string;quantity:number;restock:boolean;serialItemIds?:string[]}[];reason:string;
  expectedRefundMinor:number;expectedPayouts:import('./types').ReturnQuote['payouts'];
  replacement:import('@storefront/contracts').CheckoutRequest;settlementConfirmed:true;externalSettlementAttested?:boolean;
 };

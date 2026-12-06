@@ -174,7 +174,7 @@ function RegisterWorkspace() {
       pendingLookup.current=true;
       const generation=inputGeneration.current;
       try {
-        const v = await api.findVariantByCode(code);
+        const v = await api.findVariantByCode(code,scope?.storeId);
         if(generation!==inputGeneration.current||!canAcceptRegisterInput(key,activeScope.current))return;
         if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder,
           trackingMode:v.trackingMode??'none',serialItemId:v.selectedSerialItem?.id,serialNumber:v.selectedSerialItem?.identifier }, true); setSearch(''); return; }

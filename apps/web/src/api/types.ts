@@ -304,7 +304,7 @@ export interface Api {
   addVariantBarcodeAlias(id: Id, barcode: string, format: 'auto'|'ean13'|'upca'|'ean8'|'code128'): Promise<{barcode:string}>;
   removeVariantBarcodeAlias(id: Id, barcode: string): Promise<{barcode:string}>;
   updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'costMinor' | 'unit' | 'taxCode' | 'taxRateBps' | 'taxMode' | 'trackStock'>>): Promise<Variant>;
-  findVariantByCode(code: string): Promise<Variant | null>;
+  findVariantByCode(code: string, storeId?:Id): Promise<Variant | null>;
   previewImport(input: string | ImportRequest): Promise<ImportPreview>;
   listImportJobs(): Promise<ImportJobSummary[]>;
   commitImport(importId: Id, opts?: { onProgress?: (done: number, total: number) => void; newDeliveryReference?: string }): Promise<ImportCommitResult>;
