@@ -43,6 +43,7 @@ export type Variant = {
   trackingMode?: 'none'|'serial';
   batchTracking?: boolean;
   measurementMode?:'unit'|'weighted';quantityScale?:number;priceBasisQuantity?:number;quantityStep?:number;scalePlu?:string|null;selectedQuantity?:number;
+  isBundle?:boolean|number;
   selectedSerialItem?: { id:string; identifier:string; kind:'serial'|'imei'; warrantyMonths:number };
 };
 export type ExistingSkuMode = 'strict' | 'ignore' | 'update';

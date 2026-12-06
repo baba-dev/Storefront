@@ -2,7 +2,7 @@ import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
   Api, AuditLogEntry, CashierReportRow, CatalogBulkEdit, CatalogBulkPreviewRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product, ReorderSuggestion,
-  ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, SerialItem, InventoryBatch, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
+  ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, SerialItem, InventoryBatch, BundleDefinition, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
 import { chunkCatalogProducts, mergeImportPreview, parseImportRequest } from './catalog-import';
@@ -417,6 +417,9 @@ export const liveApi: Api = {
   updateInventoryBatch: async (id,body) => {await one('/api/v1/inventory/batches/'+id,{method:'PATCH',json:body});},
   updateVariantBatchTracking: async (id,enabled) => {await one('/api/v1/catalog/variants/'+id+'/batch-tracking',{method:'PUT',json:{enabled}});},
   updateVariantMeasurement: async (id,body) => {await one('/api/v1/catalog/variants/'+id+'/measurement',{method:'PUT',json:body});},
+  listBundles: async () => many<BundleDefinition>('/api/v1/catalog/bundles'),
+  updateBundle: async (id,components) => one<BundleDefinition>('/api/v1/catalog/variants/'+id+'/bundle',{method:'PUT',json:{components}}),
+  disableBundle: async id => {await one('/api/v1/catalog/variants/'+id+'/bundle',{method:'DELETE'});},
   adjustInventory: async (body, idempotencyKey) => {
     const result = await one<{ balance?: { quantity: number; avgCostMinor?: number; totalCostMinor?: number } }>('/api/v1/inventory/adjustments',
       { method: 'POST', json: body, idempotencyKey });

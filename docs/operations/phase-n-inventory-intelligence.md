@@ -59,3 +59,13 @@ Apply `0038_inventory_counts.sql` only through the protected migration workflow.
 - Manual product selection cannot fabricate a weighted quantity; the register requires a verified scale barcode, after which an operator may edit using the configured increment.
 - Line subtotal, discount capacity, tax and COGS use fixed-point `BigInt` arithmetic and integer minor units. No binary float enters the financial ledger.
 - Order and receipt lines snapshot quantity scale, price basis and unit so later catalog changes do not rewrite historic sales.
+
+## N7 bundles, multipacks and component consumption
+
+- A bundle is a priced catalog item, not an inventory location. It must have zero on-hand stock before configuration and holds no stock balance of its own.
+- Components are active, whole-unit, stock-tracked variants. Nested bundles and serial, batch or weighted components are intentionally rejected.
+- Checkout aggregates component demand across the cart. Any shortage rejects the complete sale before payment is recorded.
+- Bundle sale, component WAC allocation, component stock movements, COGS snapshots and receipt line commit in one D1 transaction.
+- The order keeps one customer-facing bundle line plus immutable component snapshots for audit and support.
+- Restocked returns restore the original component quantities and component-level COGS. Damaged returns reverse neither component stock nor its asset value.
+- Configuration supports retail kits, gift sets and multipacks only; manufacturing, assemblies, production orders and warehouse planning remain ERP responsibilities.
