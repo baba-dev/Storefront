@@ -13,7 +13,7 @@ import {
   quoteSale,
   type SaleVariant,
 } from '@storefront/domain';
-import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuoteRequest } from '@storefront/contracts';
+import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuoteRequest, type CheckoutRequest } from '@storefront/contracts';
 import type { AppEnv, ApiContext } from './types';
 import { asData, apiId, now, fail, jsonBody, pageLimit, parseBody, principal, requirePermission, sqlError } from './types';
 import { pepper, sha256 } from './security';
@@ -415,11 +415,8 @@ sales.post('/checkout/quote',async c=>{
  return c.json(asData({quoteToken:expiresAt+'.'+sig,expiresAt,currency:quote!.currency,cashRoundingMinor:rounding,...quote!.totals,lines:quote!.lines.map(l=>({variantId:l.variantId,quantity:l.quantity,unitPriceMinor:l.unitPriceMinor,discountMinor:l.discountMinor,taxMinor:l.taxMinor,taxMode:l.taxMode,totalMinor:l.totalMinor}))}));
 });
 
-sales.post('/checkout', async c => {
+async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
   const p = requirePermission(c,'sales:create');
-  const body = parseBody(await jsonBody(c), checkoutRequestSchema);
-  if (c.req.header('Idempotency-Key') !== body.idempotencyKey)
-    fail('IDEMPOTENCY_REQUIRED', 'Idempotency-Key header must match request body.', 422);
   const tenders = body.tenders ?? [body.tender!];
   for (const t of tenders) {
     if (t.method !== 'cash' && t.attestedByCashier !== true)
@@ -433,7 +430,7 @@ sales.post('/checkout', async c => {
     .bind(p.organizationId, body.idempotencyKey).first<{ hash: string; response: string }>();
   if (prior) {
     if (prior.hash !== hash) fail('DUPLICATE_IDEMPOTENCY_CONFLICT', 'The idempotency key was used for another request.', 409);
-    return c.json(JSON.parse(prior.response));
+    return {kind:'replay' as const,response:JSON.parse(prior.response)};
   }
   const hasDiscount = body.lines.some(line => (line.discountMinor ?? 0) > 0);
   let override: { id: string; managerId: string } | null = null;
@@ -554,6 +551,16 @@ sales.post('/checkout', async c => {
     statements.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
       .bind(apiId(), p.organizationId, p.userId, 'sale.discount_overridden', orderId, JSON.stringify({ managerId: override.managerId, discountMinor: quote!.totals.discountMinor }), timestamp));
   }
+  return {kind:'plan' as const,p,session,hash,statements,orderId,responsePayload,responseEnvelope,payments:quote!.appliedPayments};
+}
+
+sales.post('/checkout',async c=>{
+  requirePermission(c,'sales:create');
+  const body=parseBody(await jsonBody(c),checkoutRequestSchema);
+  if(c.req.header('Idempotency-Key')!==body.idempotencyKey)fail('IDEMPOTENCY_REQUIRED','Idempotency-Key header must match request body.',422);
+  const prepared=await prepareCheckout(c,body);
+  if(prepared.kind==='replay')return c.json(prepared.response);
+  const {p,session,hash,statements,orderId,responsePayload,responseEnvelope}=prepared;
   try { await c.env.DB.batch(statements); } catch (err) {
     const competing = await c.env.DB.prepare('SELECT request_hash AS hash,response FROM idempotency_keys WHERE organization_id=? AND key=?')
       .bind(p.organizationId, body.idempotencyKey).first<{ hash: string; response: string }>();
@@ -730,19 +737,16 @@ sales.post('/orders/:id/return-quote',async c=>{
  return c.json(asData(await returnPayable(c,order,body.items,true)));
 });
 
-sales.post('/orders/:id/returns', async c => {
-  const actor = principal(c), orderId = c.req.param('id');
-  const schema = z.object({
+const returnRequestSchema=z.object({
     idempotencyKey: id, registerSessionId: id.optional(),
     overrideToken: z.string().min(16).max(256).optional(),
     reason: z.string().trim().min(3).max(250),
     method: z.enum(['cash', 'external_card', 'manual_upi','original']), attestedByCashier: z.boolean().optional(),
     expectedRefundMinor:minor.optional(),expectedPayouts:z.array(payoutSchema).max(3).optional(),
     items:returnItemsSchema,
-  });
-  const body = parseBody(await jsonBody(c), schema);
-  if (c.req.header('Idempotency-Key') !== body.idempotencyKey)
-    fail('IDEMPOTENCY_REQUIRED', 'Refund requires matching Idempotency-Key header and body.', 422);
+});
+async function prepareReturn(c:ApiContext,orderId:string,body:z.infer<typeof returnRequestSchema>){
+  const actor=principal(c);
   if (body.method === 'cash' && !body.registerSessionId)
     fail('REFUND_REGISTER_REQUIRED', 'An open register session is required for a cash refund.', 422);
   if (body.method !== 'cash' && body.method !== 'original' && body.attestedByCashier !== true)
@@ -767,7 +771,7 @@ sales.post('/orders/:id/returns', async c => {
     } else {
       requirePermission(c,'sales:refund');
     }
-    return c.json(JSON.parse(previous.response));
+    return {kind:'replay' as const,response:JSON.parse(previous.response)};
   }
   let override: { id: string; managerId: string } | null = null;
   if (actor.role === 'cashier' && body.overrideToken) {
@@ -851,6 +855,16 @@ sales.post('/orders/:id/returns', async c => {
   ).bind(apiId(), p.organizationId, p.userId, 'sale.refunded', order.id,
     JSON.stringify({ refundId, amountMinor: totalMinor, taxMinor: taxRefundMinor, payouts,roundingMinor:payable.roundingMinor,verification: 'cashier_attested', overrideActorId: override?.managerId ?? null }), timestamp));
   if (override) stmts.push(c.env.DB.prepare('UPDATE override_tokens SET used_at=? WHERE id=?').bind(timestamp, override.id));
+  return {kind:'plan' as const,p,order,refundId,response,stmts,hash,loadPrior,fenceKey,payouts};
+}
+
+sales.post('/orders/:id/returns',async c=>{
+  if(principal(c).role!=='cashier')requirePermission(c,'sales:refund');
+  const body=parseBody(await jsonBody(c),returnRequestSchema);
+  if(c.req.header('Idempotency-Key')!==body.idempotencyKey)fail('IDEMPOTENCY_REQUIRED','Refund requires matching Idempotency-Key header and body.',422);
+  const prepared=await prepareReturn(c,c.req.param('id'),body);
+  if(prepared.kind==='replay')return c.json(prepared.response);
+  const {p,response,stmts,hash,loadPrior,fenceKey}=prepared;
   try { await c.env.DB.batch(stmts); } catch (err) {
     const competing = await loadPrior();
     if (competing) {
@@ -890,6 +904,85 @@ sales.post('/orders/:id/return-reviews',async c=>{
    const concurrent=await findReview();
    if(concurrent){if(concurrent.detail!==detail)fail('RECOVERY_REVIEW_CONFLICT','This refund reference was reviewed differently.',409);return c.json(asData({id:concurrent.id,alreadyReviewed:true}));}
    sqlError(e);
+ }
+ return c.json(asData({id:reviewId,alreadyReviewed:false}),201);
+});
+
+
+const exchangeSchema=z.object({
+ idempotencyKey:id,items:returnItemsSchema,reason:z.string().trim().min(3).max(250),
+ expectedRefundMinor:minor,expectedPayouts:z.array(payoutSchema).max(3),
+ replacement:checkoutRequestSchema,settlementConfirmed:z.literal(true),externalSettlementAttested:z.boolean().optional()
+});
+sales.post('/orders/:id/exchanges',async c=>{
+ const p=requirePermission(c,'sales:refund');requirePermission(c,'sales:create');
+ const orderId=c.req.param('id'),body=parseBody(await jsonBody(c),exchangeSchema);
+ if(c.req.header('Idempotency-Key')!==body.idempotencyKey||body.replacement.idempotencyKey!==body.idempotencyKey)
+  fail('IDEMPOTENCY_REQUIRED','Exchange and replacement quote must use the same immutable request reference.',422);
+ const hash=await sha256(JSON.stringify({orderId,...body}));
+ const load=()=>c.env.DB.prepare('SELECT request_hash AS hash,response_json AS response FROM exchanges WHERE organization_id=? AND request_key=?').bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
+ const replay=await load();
+ if(replay){if(replay.hash!==hash)fail('DUPLICATE_IDEMPOTENCY_CONFLICT','Exchange reference already used with different details.',409);return c.json(JSON.parse(replay.response));}
+ if(!body.replacement.quoteToken||body.replacement.expectedPayableMinor===undefined)fail('EXCHANGE_QUOTE_REQUIRED','A signed replacement quote is required.',422);
+ if(body.items.length+body.replacement.lines.length>50)fail('EXCHANGE_TOO_LARGE','An exchange can contain at most 50 total return and replacement lines.',422);
+ const replacement=await prepareCheckout(c,body.replacement);
+ if(replacement.kind==='replay')fail('EXCHANGE_REFERENCE_USED','Replacement reference has already been used outside this exchange.',409);
+ const returned=await prepareReturn(c,orderId,{
+  idempotencyKey:body.idempotencyKey,registerSessionId:body.replacement.registerSessionId,reason:body.reason,method:'original',
+  items:body.items,expectedRefundMinor:body.expectedRefundMinor,expectedPayouts:body.expectedPayouts,attestedByCashier:body.externalSettlementAttested
+ });
+ if(returned.kind==='replay')fail('EXCHANGE_REFERENCE_USED','Return reference has already been used outside this exchange.',409);
+ if(replacement.session.storeId!==returned.order.storeId||replacement.responsePayload.currency!==returned.order.currency)
+  fail('EXCHANGE_SCOPE_MISMATCH','Replacement must use an open register at the original store and the same currency.',409);
+ if(replacement.payments.some(t=>t.changeMinor>0))fail('EXCHANGE_CHANGE_NOT_ALLOWED','Use exact replacement payment amounts. Cash difference is settled separately.',422);
+ if((replacement.payments.some(t=>t.method!=='cash'&&t.amountMinor>0)||returned.payouts.some(t=>t.method!=='cash'&&t.amountMinor>0))&&body.externalSettlementAttested!==true)
+  fail('ATTESTATION_REQUIRED','Confirm the actual external refunds and replacement charges; Storefront does not move money.',422);
+ const exchangeId=apiId(),timestamp=now();
+ const cashNetMinor=replacement.payments.filter(t=>t.method==='cash').reduce((a,t)=>a+t.amountMinor,0)-returned.payouts.filter(t=>t.method==='cash').reduce((a,t)=>a+t.amountMinor,0);
+ const payload=asData({id:exchangeId,originalOrderId:orderId,refund:returned.response.data,replacement:replacement.responsePayload,cashNetMinor,createdAt:timestamp});
+ try{
+  // Sale first, then refund: the drawer guard observes the exact net cash effect
+  // of the two recorded gross legs. Neither can commit alone.
+  await c.env.DB.batch([...replacement.statements,...returned.stmts,
+   c.env.DB.prepare(`INSERT INTO exchanges(id,organization_id,original_order_id,replacement_order_id,refund_id,actor_id,request_key,request_hash,response_json,created_at)
+    VALUES(?,?,?,?,?,?,?,?,json_set(?,'$.data.replacement.orderNumber',(SELECT order_number FROM orders WHERE id=?)),?)`)
+    .bind(exchangeId,p.organizationId,orderId,replacement.orderId,returned.refundId,p.userId,body.idempotencyKey,hash,JSON.stringify(payload),replacement.orderId,timestamp),
+   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind(apiId(),p.organizationId,p.userId,'sale.exchanged',exchangeId,JSON.stringify({originalOrderId:orderId,replacementOrderId:replacement.orderId,refundId:returned.refundId,cashNetMinor}),timestamp)
+  ]);
+ }catch(err){
+  const concurrent=await load();if(concurrent){if(concurrent.hash!==hash)fail('DUPLICATE_IDEMPOTENCY_CONFLICT','Exchange reference already used.',409);return c.json(JSON.parse(concurrent.response));}
+  sqlError(err);
+ }
+ const committed=await load();if(!committed)fail('EXCHANGE_RESULT_UNAVAILABLE','Exchange outcome unavailable; retry this exact request.',503);
+ return c.json(JSON.parse(committed.response),201);
+});
+sales.get('/orders/:id/exchanges',async c=>{
+ const p=requirePermission(c,'sales:read'),orderId=c.req.param('id');await loadOrder(c,orderId);
+ const rows=await c.env.DB.prepare(`SELECT e.id,e.original_order_id AS originalOrderId,e.replacement_order_id AS replacementOrderId,e.refund_id AS refundId,e.created_at AS createdAt,
+  orig.order_number AS originalOrderNumber,repl.order_number AS replacementOrderNumber
+  FROM exchanges e JOIN orders orig ON orig.id=e.original_order_id AND orig.organization_id=e.organization_id JOIN orders repl ON repl.id=e.replacement_order_id AND repl.organization_id=e.organization_id
+  WHERE e.organization_id=? AND (e.original_order_id=? OR e.replacement_order_id=?) ORDER BY e.created_at DESC LIMIT 100`).bind(p.organizationId,orderId,orderId).all();
+ return c.json(asData(rows.results));
+});
+sales.post('/orders/:id/exchange-reviews',async c=>{
+ const p=requirePermission(c,'sales:refund');requirePermission(c,'sales:create');
+ const orderId=c.req.param('id'),body=parseBody(await jsonBody(c),z.object({idempotencyKey:id,resolution:z.enum(['settlement_not_made','settlement_reconciled_outside_storefront']),note:z.string().trim().min(12).max(600)}));
+ if(c.req.header('Idempotency-Key')!==body.idempotencyKey)fail('IDEMPOTENCY_REQUIRED','Use the original exchange reference.',422);
+ await loadOrder(c,orderId);
+ const key=body.idempotencyKey,refundKey='refund:'+key,detail=JSON.stringify({orderId,...body});
+ const findCommitted=()=>c.env.DB.prepare('SELECT 1 AS found FROM idempotency_keys WHERE organization_id=? AND key=? UNION ALL SELECT 1 FROM refund_request_keys WHERE organization_id=? AND key=? LIMIT 1').bind(p.organizationId,key,p.organizationId,key).first();
+ const findReview=()=>c.env.DB.prepare("SELECT id,detail_json AS detail FROM audit_log WHERE organization_id=? AND action='exchange.recovery_reviewed' AND target_id=? LIMIT 1").bind(p.organizationId,key).first<{id:string;detail:string}>();
+ if(await findCommitted())fail('EXCHANGE_ALREADY_RECORDED','A transaction leg exists. Recover and reconcile it; do not abandon the reference.',409);
+ const prior=await findReview();if(prior){if(prior.detail!==detail)fail('RECOVERY_REVIEW_CONFLICT','Exchange reference reviewed differently.',409);return c.json(asData({id:prior.id,alreadyReviewed:true}));}
+ const reviewId=apiId(),timestamp=now();
+ try{await c.env.DB.batch([
+  c.env.DB.prepare("INSERT INTO checkout_key_fences(organization_id,request_key,kind,created_at) VALUES(?,?,'review',?)").bind(p.organizationId,key,timestamp),
+  c.env.DB.prepare("INSERT INTO checkout_key_fences(organization_id,request_key,kind,created_at) VALUES(?,?,'review',?)").bind(p.organizationId,refundKey,timestamp),
+  c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)').bind(reviewId,p.organizationId,p.userId,'exchange.recovery_reviewed',key,detail,timestamp)
+ ]);}catch(err){
+  if(await findCommitted())fail('EXCHANGE_ALREADY_RECORDED','A transaction leg exists. Recover the original reference.',409);
+  const again=await findReview();if(again&&again.detail===detail)return c.json(asData({id:again.id,alreadyReviewed:true}));sqlError(err);
  }
  return c.json(asData({id:reviewId,alreadyReviewed:false}),201);
 });
