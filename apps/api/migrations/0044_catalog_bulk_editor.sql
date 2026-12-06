@@ -32,3 +32,12 @@ BEGIN
       AND v.price_minor=NEW.old_price_minor AND v.cost_minor=NEW.old_cost_minor
   );
 END;
+
+-- Ordinary catalog writes must invalidate a previously reviewed bulk operation.
+CREATE TRIGGER catalog_variant_version_update AFTER UPDATE OF price_minor,cost_minor,name,sku,currency,tax_rate_bps,tax_mode,track_stock ON variants
+WHEN NEW.catalog_version=OLD.catalog_version AND (
+ NEW.price_minor IS NOT OLD.price_minor OR NEW.cost_minor IS NOT OLD.cost_minor OR NEW.name IS NOT OLD.name OR NEW.sku IS NOT OLD.sku OR NEW.currency IS NOT OLD.currency OR NEW.tax_rate_bps IS NOT OLD.tax_rate_bps OR NEW.tax_mode IS NOT OLD.tax_mode OR NEW.track_stock IS NOT OLD.track_stock)
+BEGIN UPDATE variants SET catalog_version=catalog_version+1 WHERE id=NEW.id AND organization_id=NEW.organization_id; END;
+CREATE TRIGGER catalog_product_version_update AFTER UPDATE OF category_id,status,name ON products
+WHEN NEW.category_id IS NOT OLD.category_id OR NEW.status IS NOT OLD.status OR NEW.name IS NOT OLD.name
+BEGIN UPDATE variants SET catalog_version=catalog_version+1 WHERE product_id=NEW.id AND organization_id=NEW.organization_id; END;

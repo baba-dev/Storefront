@@ -18,3 +18,13 @@ import {createStockedVariant,get,post,registerMerchant} from './support';
     const stale=await post<{error:{code:string}}>(request,'/catalog/bulk-updates',{...edit,expectedVersions,idempotencyKey:staleKey},merchant,409,staleKey);
     expect(stale.error.code).toBe('CATALOG_BULK_STALE');
   });
+
+test('ordinary price edit invalidates the reviewed bulk version',async({request})=>{
+ const m=await registerMerchant(request,'Bulk Version Fence'),v=await createStockedVariant(request,m,1);
+ const edit={variantIds:[v],price:{mode:'percent',basisPoints:1000},cost:{mode:'keep'}};
+ const preview=await post<{data:{rows:{variantId:string;catalogVersion:number}[]}}>(request,'/catalog/bulk-updates/preview',edit,m,200);
+ const patch=await request.patch('/api/v1/variants/'+v,{data:{priceMinor:3000},headers:{'x-csrf-token':m.csrfToken}});expect(patch.status()).toBe(200);
+ const key=crypto.randomUUID(),expectedVersions=Object.fromEntries(preview.data.rows.map(r=>[r.variantId,r.catalogVersion]));
+ const stale=await post<{error:{code:string}}>(request,'/catalog/bulk-updates',{...edit,expectedVersions,idempotencyKey:key},m,409,key);
+ expect(stale.error.code).toBe('CATALOG_BULK_STALE');
+});
