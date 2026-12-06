@@ -31,16 +31,16 @@ export function InventoryCounts({storeId,items}:{storeId:string;items:CountItem[
     try{const c=await api.createInventoryCount({storeId,kind,name:name.trim(),...(kind==='cycle'?{variantIds:[...picked]}:{})});setCreating(false);setSelected(c.id);setName('');setPicked(new Set());await refresh(c.id);toast.show(`${kind==='full'?'Full':'Cycle'} count started.`);}
     catch(e){setError(describeError(e).message);}finally{setBusy(false);}
   };
-  const save=async()=>{
+  const save=async(throwOnFailure=false)=>{
     const d=detail.data;if(!d?.lines)return;
     setBusy(true);setError(null);
     try{for(const line of d.lines){const raw=values[line.variantId],scale=line.quantityScale??1,step=line.quantityStep??1,counted=Math.round(Number(raw)*scale/step)*step;if(raw!==undefined&&raw!==''&&Number.isInteger(counted)&&counted>=0&&counted!==line.countedQuantity)await api.setInventoryCountLine(d.id,line.variantId,counted);}await refresh(d.id);toast.show('Count progress saved.');}
-    catch(e){setError(describeError(e).message);}finally{setBusy(false);}
+    catch(e){setError(describeError(e).message);if(throwOnFailure)throw e;}finally{setBusy(false);}
   };
   const transition=async(action:'submit'|'approve'|'reject')=>{
     if(!detail.data)return;setBusy(true);setError(null);
     try{
-      if(action==='submit'){await save();await api.submitInventoryCount(detail.data.id);toast.show('Count submitted for manager approval.');}
+      if(action==='submit'){await save(true);await api.submitInventoryCount(detail.data.id);toast.show('Count submitted for manager approval.');}
       if(action==='approve'){await api.approveInventoryCount(detail.data.id);toast.show('Discrepancies approved and posted to the stock ledger.');}
       if(action==='reject'){await api.rejectInventoryCount(detail.data.id,rejectNote.trim());setRejecting(false);toast.show('Count rejected for correction.');}
       await refresh(detail.data.id);
@@ -54,16 +54,16 @@ export function InventoryCounts({storeId,items}:{storeId:string;items:CountItem[
       <Panel title={count.name} description={`${count.kind==='full'?'Full':'Cycle'} count · opened ${formatDateTime(count.createdAt)}`}>
         <div className="toolbar"><StatusBadge tone={tone(count.status)}>{count.status}</StatusBadge><span className="muted">{count.lines?.length??0} items</span></div>
         {error?<Banner tone="danger" title="Count action failed">{error}</Banner>:null}
-        {count.status==='submitted'?<Banner tone="warn" title="Awaiting independent approval">Stock stays unchanged until a manager approves every discrepancy.</Banner>:null}
+        {count.status==='submitted'?<Banner tone="warn" title="Awaiting independent approval">Stock stays unchanged until a manager approves every discrepancy. Sales or other stock changes since opening require a fresh count.</Banner>:null}
         {count.status==='approved'?<Banner tone="success" title="Posted to the inventory ledger">Approval is immutable; each discrepancy is recorded as a linked stock movement.</Banner>:null}
       </Panel>
       <Panel flush><DataGrid caption="Count lines" rows={count.lines??[]} rowKey={l=>l.variantId} columns={[
         {key:'i',header:'Item',render:l=><><span className="cell-strong">{l.productName}{l.variantName!=='Default'?` — ${l.variantName}`:''}</span><span className="cell-sub">{l.sku??'—'}</span></>},
-        {key:'e',header:'Opening snapshot',align:'right',render:l=>count.status==='draft'?<span className="muted">Hidden while counting</span>:`${l.expectedQuantity/(l.quantityScale??1)}${(l.quantityScale??1)>1?` ${l.unit??''}`:''}`},
+        {key:'e',header:'Opening snapshot',align:'right',render:l=>count.status==='draft'?<span className="muted">Hidden while counting</span>:`${(l.expectedQuantity??0)/(l.quantityScale??1)}${(l.quantityScale??1)>1?` ${l.unit??''}`:''}`},
         {key:'c',header:'Counted',align:'right',render:l=>count.status==='draft'?<Input aria-label={`Counted quantity for ${l.productName}`} inputMode={(l.quantityScale??1)>1?'decimal':'numeric'} style={{width:110,textAlign:'right'}} value={values[l.variantId]??''} onChange={e=>setValues({...values,[l.variantId]:e.target.value})}/>:`${Number(l.countedQuantity)/(l.quantityScale??1)}${(l.quantityScale??1)>1?` ${l.unit??''}`:''}`},
         {key:'d',header:'Discrepancy',align:'right',render:l=>{const n=count.status==='draft'?null:l.discrepancyQuantity;return n===null?<span className="muted">Blind</span>:<strong style={{color:n===0?undefined:n<0?'var(--danger)':'var(--success)'}}>{n>0?'+':''}{n/(l.quantityScale??1)}{(l.quantityScale??1)>1?` ${l.unit??''}`:''}</strong>;}},
       ]}/></Panel>
-      {count.status==='draft'?<div className="toolbar"><Button variant="secondary" loading={busy} onClick={save}>Save progress</Button><Button loading={busy} onClick={()=>void transition('submit')}>Save & submit for approval</Button></div>:null}
+      {count.status==='draft'?<div className="toolbar"><Button variant="secondary" loading={busy} onClick={()=>void save()}>Save progress</Button><Button loading={busy} onClick={()=>void transition('submit')}>Save & submit for approval</Button></div>:null}
       {count.status==='submitted'&&canApprove?<div className="toolbar"><Button variant="secondary" onClick={()=>setRejecting(true)}>Reject</Button><Button loading={busy} onClick={()=>void transition('approve')}>Approve & post discrepancies</Button></div>:null}
     </>}</QueryBoundary>
     <Dialog open={rejecting} onClose={()=>setRejecting(false)} title="Reject this count?" description="The submitted snapshot remains in the audit history." footer={<><Button variant="secondary" onClick={()=>setRejecting(false)}>Cancel</Button><Button variant="danger" disabled={rejectNote.trim().length<3} loading={busy} onClick={()=>void transition('reject')}>Reject count</Button></>}><Field label="Reason"><Textarea value={rejectNote} onChange={e=>setRejectNote(e.target.value)}/></Field></Dialog>

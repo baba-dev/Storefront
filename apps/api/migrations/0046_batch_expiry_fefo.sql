@@ -36,7 +36,7 @@ CREATE TRIGGER order_item_batch_scope_guard BEFORE INSERT ON order_item_batches 
     WHERE b.id=NEW.batch_id AND b.organization_id=NEW.organization_id AND b.store_id=NEW.store_id
       AND b.variant_id=oi.variant_id AND b.status='active' AND b.quantity>=NEW.quantity
       AND o.organization_id=NEW.organization_id AND o.store_id=NEW.store_id
-      AND b.batch_number=NEW.batch_number_snapshot
+      AND b.batch_number=NEW.batch_number_snapshot AND b.expiry_at IS NEW.expiry_at_snapshot AND (b.expiry_at IS NULL OR b.expiry_at>unixepoch())
   );
 END;
 CREATE TRIGGER order_item_batch_consume AFTER INSERT ON order_item_batches BEGIN
@@ -67,7 +67,26 @@ CREATE TRIGGER refund_item_batch_guard BEFORE INSERT ON refund_item_batches BEGI
 END;
 CREATE TRIGGER refund_item_batch_restock AFTER INSERT ON refund_item_batches
 WHEN (SELECT restock FROM refund_items WHERE id=NEW.refund_item_id)=1 BEGIN
-  UPDATE inventory_batches SET quantity=quantity+NEW.quantity,status='active',
+  UPDATE inventory_batches SET quantity=quantity+NEW.quantity,status=CASE WHEN status='quarantined' OR (expiry_at IS NOT NULL AND expiry_at<=unixepoch()) THEN 'quarantined' ELSE 'active' END,
     updated_at=(SELECT created_at FROM refunds WHERE id=(SELECT refund_id FROM refund_items WHERE id=NEW.refund_item_id))
   WHERE id=NEW.batch_id AND organization_id=NEW.organization_id;
+END;
+
+CREATE TRIGGER batch_registry_stock_guard BEFORE INSERT ON inventory_batches BEGIN
+ SELECT RAISE(ABORT,'BATCH_STOCK_MISMATCH') WHERE NOT EXISTS(SELECT 1 FROM stock_balances sb WHERE sb.organization_id=NEW.organization_id AND sb.store_id=NEW.store_id AND sb.variant_id=NEW.variant_id AND sb.quantity>=NEW.quantity+COALESCE((SELECT SUM(b.quantity) FROM inventory_batches b WHERE b.organization_id=NEW.organization_id AND b.store_id=NEW.store_id AND b.variant_id=NEW.variant_id),0));
+END;
+CREATE TRIGGER batch_stock_outflow_guard BEFORE INSERT ON stock_movements WHEN NEW.delta<0 BEGIN
+ SELECT RAISE(ABORT,'BATCH_STOCK_MISMATCH') WHERE COALESCE((SELECT sb.quantity FROM stock_balances sb WHERE sb.organization_id=NEW.organization_id AND sb.store_id=NEW.store_id AND sb.variant_id=NEW.variant_id),0)+NEW.delta < COALESCE((SELECT SUM(b.quantity) FROM inventory_batches b WHERE b.organization_id=NEW.organization_id AND b.store_id=NEW.store_id AND b.variant_id=NEW.variant_id),0);
+END;
+CREATE TRIGGER batch_mode_mutual_exclusion BEFORE UPDATE OF batch_tracking,tracking_mode,track_stock ON variants
+WHEN (NEW.batch_tracking=1 AND (NEW.tracking_mode='serial' OR NEW.track_stock<>1))
+BEGIN SELECT RAISE(ABORT,'TRACKING_MODE_CONFLICT'); END;
+CREATE TRIGGER sale_batch_completion BEFORE INSERT ON idempotency_keys BEGIN
+ SELECT RAISE(ABORT,'BATCH_UNAVAILABLE') WHERE EXISTS(SELECT 1 FROM order_items oi JOIN variants v ON v.id=oi.variant_id WHERE oi.order_id=json_extract(NEW.response,'$.data.id') AND v.batch_tracking=1 AND oi.quantity<>COALESCE((SELECT SUM(ob.quantity) FROM order_item_batches ob WHERE ob.order_item_id=oi.id),0));
+END;
+CREATE TRIGGER refund_batch_completion BEFORE INSERT ON refund_request_keys BEGIN
+ SELECT RAISE(ABORT,'BATCH_RETURN_EXCEEDED') WHERE EXISTS(SELECT 1 FROM refund_items ri WHERE ri.refund_id=NEW.refund_id AND EXISTS(SELECT 1 FROM order_item_batches ob WHERE ob.order_item_id=ri.order_item_id) AND ri.quantity<>COALESCE((SELECT SUM(rb.quantity) FROM refund_item_batches rb WHERE rb.refund_item_id=ri.id),0));
+END;
+CREATE TRIGGER refund_batch_tenant_guard BEFORE INSERT ON refund_item_batches BEGIN
+ SELECT RAISE(ABORT,'BATCH_RETURN_EXCEEDED') WHERE NOT EXISTS(SELECT 1 FROM refund_items ri JOIN refunds f ON f.id=ri.refund_id JOIN order_item_batches ob ON ob.order_item_id=ri.order_item_id AND ob.batch_id=NEW.batch_id JOIN inventory_batches b ON b.id=ob.batch_id WHERE ri.id=NEW.refund_item_id AND f.organization_id=NEW.organization_id AND ob.organization_id=NEW.organization_id AND b.organization_id=NEW.organization_id);
 END;

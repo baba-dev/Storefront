@@ -31,6 +31,7 @@ export function quoteSale(
     seen.add(request.variantId);
     const variant = catalog.get(request.variantId);
     if (!variant) throw new RangeError('unknown variant');
+    if (request.quantity % (variant.quantityStep??1)!==0) throw new RangeError('INVALID_QUANTITY_STEP');
     if (variant.trackStock) requireStock(variant.available, request.quantity);
     const amounts = calculateLine({
       variantId: variant.id, quantity: request.quantity,

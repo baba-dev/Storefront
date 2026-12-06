@@ -104,6 +104,7 @@ export function createMockApi(opts: MockOptions = {}) {
       else v.barcodeAliases=[...new Set([...(v.barcodeAliases??[]),String(body.barcode)])];
       return json(route,200,{data:{barcode:body.barcode}});
     }
+    if(path==='/inventory/serials/lookup'&&method==='GET')return json(route,200,{data:null});
     if (path === '/variants' && method === 'GET') { // the real Worker serves variants separately from products
       const all = s.products.flatMap((p) => p.variants).filter((v) => (!url.searchParams.get('barcode') || [v.barcode,v.sku,...(v.barcodeAliases??[])].some(code=>scanCodeKey(code)===scanCodeKey(url.searchParams.get('barcode')!))) && (!url.searchParams.get('sku') || v.sku === url.searchParams.get('sku')) && (!url.searchParams.get('productId') || v.productId === url.searchParams.get('productId')));
       const cursor = url.searchParams.get('cursor'); const half = Math.ceil(all.length / 2);
