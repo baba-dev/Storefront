@@ -8,6 +8,7 @@ import './app.css';
 import './polish.css';
 import { App } from './App';
 import { CustomerDisplayScreen } from './features/register/CustomerDisplay';
+import { SharedReceiptScreen } from './features/register/SharedReceipt';
 import { SessionProvider } from './state/session';
 import { StorefrontApiError } from './lib/api';
 import { applyTheme, usePrefs } from './state/prefs';
@@ -28,8 +29,9 @@ window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', (
 const node = document.getElementById('root');
 if (!node) throw new Error('Missing application root');
 const displayOnly=window.location.pathname==='/customer-display';
+const receiptOnly=window.location.pathname==='/shared-receipt';
 createRoot(node).render(
-  displayOnly ? <React.StrictMode><CustomerDisplayScreen /></React.StrictMode> : <React.StrictMode>
+  receiptOnly ? <React.StrictMode><SharedReceiptScreen /></React.StrictMode> : displayOnly ? <React.StrictMode><CustomerDisplayScreen /></React.StrictMode> : <React.StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <AnnouncerProvider>
@@ -43,4 +45,4 @@ createRoot(node).render(
     </QueryClientProvider>
   </React.StrictMode>,
 );
-if(!displayOnly)registerServiceWorker();
+if(!displayOnly&&!receiptOnly)registerServiceWorker();

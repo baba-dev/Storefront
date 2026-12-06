@@ -55,6 +55,9 @@ test.describe('demo sandbox + register', () => {
     // Return one earbud with restock
     await page.getByRole('button', { name: 'Return items' }).click();
     await page.getByLabel('Return qty').first().fill('1');
+    await expect(page.getByRole('checkbox',{name:/Restock Wireless earbuds/})).toBeChecked();
+    await page.getByRole('checkbox',{name:/Restock Wireless earbuds/}).uncheck();
+    await expect(page.getByRole('checkbox',{name:/Restock Wireless earbuds/})).not.toBeChecked();
     await page.getByRole('button', { name: /^Refund/ }).click();
     await expect(page.getByText('Return recorded by the server.')).toBeVisible();
     await page.getByRole('button', { name: 'Done' }).click();

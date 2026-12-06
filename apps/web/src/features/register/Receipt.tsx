@@ -8,6 +8,7 @@ import { useSession } from '../../state/session';
 import { useLineLabels } from '../../lib/useLineLabels';
 import { usePrefs } from '../../state/prefs';
 import { printEscPosReceipt } from '../../lib/printer';
+import { ReceiptShareControls } from './SharedReceipt';
 
 export type Paper = 'thermal' | 'a4';
 const PAPER_KEY = 'storefront-paper';
@@ -116,6 +117,7 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
             } catch { /* user cancelled share */ }
           }}>{typeof navigator.share === 'function' ? 'Share' : 'Copy text'}</Button>
       </div>
+      {canShare&&!demo?<ReceiptShareControls key={receipt.order.id+String(giftMode)} orderId={receipt.order.id} gift={giftMode}/>:null}
       <div className="receipt-sheet" data-paper={paper} aria-hidden="true"><ReceiptView receipt={receipt} paper={paper} demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} printCopy /></div>
     </div>
   );

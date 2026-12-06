@@ -84,6 +84,12 @@ export async function fetchCheckoutQuote(body:CheckoutQuoteRequest,signal?:Abort
   return one<CheckoutQuote>('/api/v1/checkout/quote',{method:'POST',json:body,signal});
 }
 
+export const receiptShareApi={
+ create:(orderId:string,body:{id:string;kind:'standard'|'gift'})=>one<{id:string;token:string;expiresAt:number}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/receipt-shares',{method:'POST',json:body}),
+ revoke:(orderId:string)=>one<{revoked:number}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/receipt-shares/revoke',{method:'POST',json:{}}),
+ email:(orderId:string,body:{shareId:string;email:string})=>one<{status:'accepted';alreadyAccepted:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/receipt-shares/email',{method:'POST',json:body}),
+};
+
 export const remoteDisplayApi={
  create:(shiftId:string)=>one<{id:string;token:string;expiresAt:number}>('/api/v1/display-pairs',{method:'POST',json:{shiftId}}),
  publish:(id:string,body:unknown)=>one<{updated:boolean}>('/api/v1/display-pairs/'+encodeURIComponent(id)+'/publish',{method:'POST',json:body}),
@@ -581,10 +587,11 @@ export const liveApi: Api = {
         idempotencyKey: body.idempotencyKey, registerSessionId: body.registerSessionId,
         overrideToken: body.overrideToken,
         reason: body.reason, method: body.refundTender, attestedByCashier: body.attestedByCashier,
-        items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: body.restock })),
+        items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: line.restock ?? body.restock })),
       },
     });
-    return normalizeOrder(await one<Order>('/api/v1/orders/' + id));
+    try { return normalizeOrder(await one<Order>('/api/v1/orders/' + id)); }
+    catch { throw new StorefrontApiError('RETURN_DETAIL_UNAVAILABLE','The server recorded the return but could not load the order. Retry the original return reference, not a new refund.',503); }
   },
   reportSummary: async (p) => {
     const [raw, org] = await Promise.all([
@@ -699,6 +706,10 @@ export type OfflineRecoveryReview = {
   resolution: 'cash_refunded' | 'cash_not_taken' | 'handled_in_another_order';
   note: string; orderId?: string;
 };
+export async function reviewReturn(orderId:string,body:{idempotencyKey:string;resolution:'payout_not_made'|'payout_reconciled_outside_storefront';note:string}){
+ return one<{id:string;alreadyReviewed:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/return-reviews',{method:'POST',idempotencyKey:body.idempotencyKey,json:body});
+}
+
 export const offlineRecoveryApi = {
   review: (body: OfflineRecoveryReview) =>
     one<{ id: string; resolution: string; alreadyReviewed: boolean }>(

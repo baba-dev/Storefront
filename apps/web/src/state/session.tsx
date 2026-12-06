@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useQueryClient } from '@tanstack/react-query';
 import { describeError, type FriendlyError } from '../lib/errors';
 import { loadDemoApi, liveApi, setUnauthorizedHandler, DEMO_FLAG_KEY, type Api, type Me } from '../api';
-import { cacheLastMe, DEMO_ACCOUNT_ID, listPendingSales, purgeOfflineAccount, readLastMe } from '../lib/offline-db';
+import { cacheLastMe, DEMO_ACCOUNT_ID, listPendingSales, listPendingReturns, purgeOfflineAccount, readLastMe } from '../lib/offline-db';
 import { hasPermission } from './permissions';
 import type { Permission } from '@storefront/domain';
 import { useConnectivity } from './connectivity';
@@ -130,7 +130,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     },
     signOut: async (opts) => {
       const acct = accountId;
-      const unsynced = (await listPendingSales(acct)).length;
+      const unsynced = (await listPendingSales(acct)).length + (apiRef.current.mode==='live'?(await listPendingReturns(acct)).length:0);
       // Real money obligations must never be erased by a logout option.
       // Demo fixtures can still be explicitly discarded.
       if (unsynced > 0 && (apiRef.current.mode === 'live' || !opts?.discardUnsynced))
