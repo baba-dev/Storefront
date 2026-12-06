@@ -1,4 +1,4 @@
--- Phase M: public receipt capabilities. Separate from Phase N's 0038–0044 inventory migrations.
+-- Phase M: public receipt capabilities. Unmerged Phase N migrations must be renumbered on integration.
 CREATE TABLE receipt_shares (
  id TEXT PRIMARY KEY, organization_id TEXT NOT NULL REFERENCES organizations(id), order_id TEXT NOT NULL REFERENCES orders(id),
  actor_id TEXT NOT NULL REFERENCES users(id), token_hash TEXT NOT NULL UNIQUE, kind TEXT NOT NULL CHECK(kind IN ('standard','gift')),

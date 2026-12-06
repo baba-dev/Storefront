@@ -103,7 +103,7 @@ export type CheckoutBody = {
 };
 export type ReturnBody = {
   idempotencyKey: Id; registerSessionId?: Id; overrideToken?: string; attestedByCashier?: boolean; reason: string; restock: boolean;
-  lines: { orderLineId: Id; quantity: number }[];
+  lines: { orderLineId: Id; quantity: number; restock?: boolean }[];
   refundTender: TenderMethod;
 };
 export type ReportSummary = {
@@ -219,7 +219,8 @@ export type PurchaseOrderDetail = { id: Id; storeId: Id; supplierId: Id; status:
 
 export type ListParams = { cursor?: string | null; search?: string; categoryId?: string; storeId?: string; from?: string; to?: string; status?: string };
 
-export type RegisterBootstrap = { categories: Category[]; products: Product[]; stock: InventoryItem[] };
+export type RegisterBootstrap = { categories: Category[]; products: Product[]; stock: InventoryItem[]; nextCursor?: string|null };
+export type RegisterCatalogPage={cursor?:string;search?:string;categoryId?:string;limit?:number};
 
 /** One interface, two implementations: live HTTP and the isolated demo service. */
 export interface Api {
@@ -251,7 +252,7 @@ export interface Api {
   listAuditLog(cursor?: string | null): Promise<Page<AuditLogEntry>>;
   listCategories(): Promise<Category[]>;
   createCategory(name: string): Promise<Category>;
-  posBootstrap(storeId?: Id): Promise<RegisterBootstrap>;
+  posBootstrap(storeId?: Id, page?:RegisterCatalogPage): Promise<RegisterBootstrap>;
   listAllProducts(params?: { search?: string; categoryId?: string }): Promise<Product[]>;
   getProduct(id: Id): Promise<Product>;
   createProduct(body: {

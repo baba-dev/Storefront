@@ -11,7 +11,7 @@ import { describeError } from '../../lib/errors';
 import { canAccess, type RouteKey } from '../../state/permissions';
 import { useConnectivity } from '../../state/connectivity';
 import { usePrefs, type ThemePref } from '../../state/prefs';
-import { listPendingSales, useLiveQuery } from '../../lib/offline-db';
+import { listPendingSales, listPendingReturns, useLiveQuery } from '../../lib/offline-db';
 import { applyUpdate, onUpdateAvailable } from '../../pwa/register';
 import { Brand } from '../auth/Auth';
 import { useGlobalSync } from '../register/useSync';
@@ -121,7 +121,8 @@ function UpdatePrompt() {
 const themeOptions: { id: ThemePref; label: string; icon: typeof Sun }[] = [{ id: 'light', label: 'Light', icon: Sun }, { id: 'dark', label: 'Dark', icon: Moon }, { id: 'system', label: 'System', icon: Monitor }];
 
 export function AppShell() {
-  const { me, workspace, setStore, mode, signOut, offlineSession } = useSession();
+  const { me, workspace, setStore, mode, signOut, offlineSession, accountId, organizationId } = useSession();
+  const pendingReturns=useLiveQuery(()=>mode==='live'?listPendingReturns(accountId,organizationId):Promise.resolve([]),[accountId,organizationId,mode],[]).filter(r=>r.accountId===accountId&&r.organizationId===organizationId&&mode==='live');
   const navigate = useNavigate();
   const location = useLocation();
   const toast = useToast();
@@ -208,6 +209,7 @@ export function AppShell() {
           {offlineSession ? <div style={{ padding: '12px 24px 0' }}><Banner tone="warn" title="Offline — using your last signed-in session.">Your sign-in will be verified when the connection returns. Checkout requires reconnection unless this merchant's offline-cash pilot is explicitly enabled. Any saved payment attempts stay unconfirmed until the server verifies them.</Banner></div> : null}
           {me && !me.user.emailVerified && mode === 'live' ? <div style={{ padding: '12px 24px 0' }}><VerifyBanner email={me.user.email} /></div> : null}
           <main id="main" ref={mainRef} tabIndex={-1} style={{ outline: 'none' }}>
+            {pendingReturns.length>0?<div className="page" role="status"><Link className="link" to="/orders">{pendingReturns.length} saved refund request(s) require recovery — do not pay out again.</Link></div>:null}
             <Outlet />
           </main>
         </div>
@@ -215,7 +217,7 @@ export function AppShell() {
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={flat} />
       <UpdatePrompt />
       <ConfirmDialog open={signOutBlocked > 0} tone="danger" title="Recover payments before signing out"
-        message={`${signOutBlocked} sale${signOutBlocked === 1 ? ' has' : 's have'} not been confirmed by the server. They must be confirmed or manager-reviewed before logout. They cannot be deleted by signing out. Reconnect and open the recovery queue.`}
+        message={`${signOutBlocked} payment or refund request(s) require recovery before logout. Open the register recovery queue for sales or Sales & orders for refunds.`}
         confirmLabel="Return to point of sale" onCancel={() => setSignOutBlocked(0)} onConfirm={() => { setSignOutBlocked(0); navigate('/pos'); }} />
     </>
   );

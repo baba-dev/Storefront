@@ -184,12 +184,13 @@ export const liveApi: Api = {
   },
   listCategories: () => many<Category>('/api/v1/categories'),
   createCategory: (name) => one<Category>('/api/v1/categories', { method: 'POST', json: { name } }),
-  posBootstrap: async (storeId) => {
-    const raw = await one<{ categories: Category[]; products: Product[]; stock: ServerBalance[] }>('/api/v1/pos/bootstrap' + qs({ storeId }));
+  posBootstrap: async (storeId,page) => {
+    const raw = await one<{ categories: Category[]; products: Product[]; stock: ServerBalance[];nextCursor?:string|null }>('/api/v1/pos/bootstrap' + qs({ storeId,...(page?{paged:1,cursor:page.cursor,search:page.search,categoryId:page.categoryId,limit:page.limit}: {}) }));
     return {
       categories: raw.categories,
       products: raw.products.map((p) => normalizeProduct(p)),
       stock: raw.stock.map(normalizeInventory),
+      nextCursor:raw.nextCursor,
     };
   },
   listAllProducts: async (params) => {
@@ -581,10 +582,11 @@ export const liveApi: Api = {
         idempotencyKey: body.idempotencyKey, registerSessionId: body.registerSessionId,
         overrideToken: body.overrideToken,
         reason: body.reason, method: body.refundTender, attestedByCashier: body.attestedByCashier,
-        items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: body.restock })),
+        items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: line.restock ?? body.restock })),
       },
     });
-    return normalizeOrder(await one<Order>('/api/v1/orders/' + id));
+    try { return normalizeOrder(await one<Order>('/api/v1/orders/' + id)); }
+    catch { throw new StorefrontApiError('RETURN_DETAIL_UNAVAILABLE','The server recorded the return but could not load the order. Retry the original return reference, not a new refund.',503); }
   },
   reportSummary: async (p) => {
     const [raw, org] = await Promise.all([
@@ -699,6 +701,10 @@ export type OfflineRecoveryReview = {
   resolution: 'cash_refunded' | 'cash_not_taken' | 'handled_in_another_order';
   note: string; orderId?: string;
 };
+export async function reviewReturn(orderId:string,body:{idempotencyKey:string;resolution:'payout_not_made'|'payout_reconciled_outside_storefront';note:string}){
+ return one<{id:string;alreadyReviewed:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/return-reviews',{method:'POST',idempotencyKey:body.idempotencyKey,json:body});
+}
+
 export const offlineRecoveryApi = {
   review: (body: OfflineRecoveryReview) =>
     one<{ id: string; resolution: string; alreadyReviewed: boolean }>(

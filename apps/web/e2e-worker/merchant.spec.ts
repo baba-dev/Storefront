@@ -32,6 +32,17 @@ test('real merchant signup, catalog, cash sale, receipt and reconciliation', asy
   await page.getByRole('button', { name: /Open shift/ }).click();
   await expect(page.getByRole('button', { name: /Worker mug/ })).toBeVisible();
   await page.getByRole('button', { name: /Worker mug/ }).click();
+  await page.getByRole('button', { name: /^Quantity 1\. Edit/ }).click();
+  await page.getByRole('dialog').getByRole('button',{name:'3',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Set to 3'})).toBeDisabled();
+  await page.getByRole('dialog').getByRole('button',{name:'Cancel',exact:true}).click();
+  const other=await page.context().newPage();
+  try {
+    await other.goto('/pos');
+    await expect(other.getByText('Register open in another tab')).toBeVisible();
+    await expect(other.getByTestId('pay')).toHaveCount(0);
+    await expect(page.getByTestId('cart-count')).toHaveText('1 item');
+  } finally {await other.close();}
   await page.getByTestId('pay').click();
   const committed = page.waitForResponse(r => r.url().endsWith('/api/v1/checkout') && r.request().method() === 'POST');
   await page.getByTestId('charge').click();
