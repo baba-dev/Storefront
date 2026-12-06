@@ -158,8 +158,7 @@ function RegisterWorkspace() {
     if(item.serialItemId&&useCart.getState().lines.some(l=>l.serialItemIds?.includes(item.serialItemId!))){toast.show(`${item.serialNumber??'Serial'} is already in the cart.`,'danger');return;}
     if (!quantityAllowed(inCart,inCart+1,knownQuantityLimit(item.trackStock,item.allowBackorder,avail))) { toast.show(`${item.name}: available stock is already in the cart or sold out.`, 'danger'); announce(`${item.name} is out of stock`, true); return; }
     cart.add({ variantId: item.variantId, name: item.name, sku: item.sku, unitPriceMinor: item.priceMinor, taxRateBps: item.taxRateBps, taxMode:item.taxMode??'exclusive', trackStock: item.trackStock,
-      trackingMode:item.trackingMode??'none',measurementMode:item.measurementMode??'unit',quantityScale:item.quantityScale??1,priceBasisQuantity:item.priceBasisQuantity??1,quantityStep:item.quantityStep??1,unit:item.unit??'pcs',
-      ...(item.serialItemId?{serialItemIds:[item.serialItemId],serialNumbers:[item.serialNumber??item.serialItemId]}:{}) },item.selectedQuantity??1);
+      trackingMode:item.trackingMode??'none',batchTracking:item.batchTracking,...(item.serialItemId?{serialItemIds:[item.serialItemId],serialNumbers:[item.serialNumber??item.serialItemId]}:{}) });
     const qty = (useCart.getState().lines.find((l) => l.variantId === item.variantId)?.quantity ?? 1);
     announce(`${item.name} added. Quantity ${qty}.`);
     if (scanned && qty > inCart && usePrefs.getState().scanSound) playScanSound();
@@ -176,11 +175,10 @@ function RegisterWorkspace() {
       pendingLookup.current=true;
       const generation=inputGeneration.current;
       try {
-        const v = await api.findVariantByCode(code);
+        const v = await api.findVariantByCode(code,scope?.storeId);
         if(generation!==inputGeneration.current||!canAcceptRegisterInput(key,activeScope.current))return;
         if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder,
-          trackingMode:v.trackingMode??'none',serialItemId:v.selectedSerialItem?.id,serialNumber:v.selectedSerialItem?.identifier,
-          measurementMode:v.measurementMode??'unit',quantityScale:v.quantityScale??1,priceBasisQuantity:v.priceBasisQuantity??1,quantityStep:v.quantityStep??1,unit:v.unit??'pcs',selectedQuantity:v.selectedQuantity }, true); setSearch(''); return; }
+          trackingMode:v.trackingMode??'none',batchTracking:v.batchTracking,serialItemId:v.selectedSerialItem?.id,serialNumber:v.selectedSerialItem?.identifier }, true); setSearch(''); return; }
       } catch { if(canAcceptRegisterInput(key,activeScope.current)){toast.show('Unable to verify the code. Try again or select the product directly.', 'danger'); announce('Code lookup unavailable', true);} return; }
       finally{pendingLookup.current=false;}
     }
@@ -224,6 +222,7 @@ function RegisterWorkspace() {
   const [locked, setLocked] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [displaySale,setDisplaySale]=useState<{orderId:string;total:string}|null>(null);
   const [stockConflict, setStockConflict] = useState<unknown>(null);
   const modalBusy=draftMoving||payOpen||clearOpen||closeOpen||cashOpen||drawerOpen||reportSessionId!==null||historyOpen||locked||heldOpen||receipt!==null||stockConflict!==null;
   const nextScope=ready&&session&&!modalBusy?key:null;
@@ -278,7 +277,7 @@ function RegisterWorkspace() {
             onKeyDown={(e) => { if (e.key === 'Enter'&&!e.nativeEvent.isComposing&&!e.repeat) { e.preventDefault(); if (search.trim()) void handleCode(search, scanOnly?undefined:uniqueNameMatch(onlyFavorites ? catalog.filter(item=>favorites.ids.includes(item.variantId)) : category ? catalog.filter(item => item.categoryId === category) : catalog, search)); } if (e.key === 'Escape') {setSearch('');setScanOnly(false);} }} />
           <Button variant={scanOnly?'secondary':'ghost'} aria-pressed={scanOnly} onClick={()=>{setScanOnly(!scanOnly);setSearch('');searchRef.current?.focus();}} title="Exact barcode or SKU only">Focus scanner</Button>
           <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
-          <CustomerDisplayControl active={ready&&!!session&&!modalBusy} lines={cart.lines} total={fmt(totals.totalMinor)} demo={api.mode==='demo'}/>
+          <CustomerDisplayControl key={session.id} shiftId={session.id} active={ready&&!!session&&!modalBusy} lines={cart.lines} total={fmt(totals.totalMinor)} demo={api.mode==='demo'} confirmed={payOpen?displaySale:null}/>
           <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => {setHeldSearch('');setHeldOpen(true);}}>Held{held.length ? ` (${held.length})` : ''}</Button>
           {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
           <Button variant="ghost" icon={<LockKeyhole size={18} aria-hidden />} onClick={() => setLocked(true)} title="Lock register or switch cashier">Lock</Button>
@@ -341,7 +340,7 @@ function RegisterWorkspace() {
         <Button disabled={count === 0||stockBlocked} onClick={requestPay}>Pay {fmt(totals.totalMinor)}</Button>
       </div>
 
-      {scope ? <PayDialog open={payOpen} onClose={() => setPayOpen(false)} cart={cart} scope={scope} sessionId={session.id}
+      {scope ? <PayDialog open={payOpen} onClose={() => {setDisplaySale(null);setPayOpen(false);}} cart={cart} scope={scope} sessionId={session.id} onConfirmed={r=>{if(mounted.current&&useCart.getState().scopeKey===key)setDisplaySale({orderId:r.order.id,total:fmt(r.order.totalMinor)});}}
         onFinished={() => { if(!mounted.current||useCart.getState().scopeKey!==key)return;cart.clear(); void deleteCurrentCart(scope).catch(()=>toast.show('Completed sale recorded; local cart cleanup failed. Do not reload until storage is available.','danger')); setCartOpen(false); setSearch(''); window.setTimeout(() => searchRef.current?.focus(), 50); }}
         onSessionClosed={() => { void qc.invalidateQueries({ queryKey: ['session', validRegisterId] }); setPayOpen(false); toast.show('This shift was closed. Open a new shift to keep selling — your cart is saved.', 'danger'); }}
         onStockConflict={(d) => { setStockConflict(d ?? []); void qc.invalidateQueries({ queryKey: ['inventory'] }); }} /> : null}

@@ -299,8 +299,13 @@ export const refunds = sqliteTable('refunds', {
   method: text('method').notNull(),
   cashSessionId: text('cash_session_id').references(() => registerSessions.id),
   cogsReversedMinor: integer('cogs_reversed_minor').notNull().default(0),
+  roundingMinor:integer('rounding_minor').notNull().default(0),
   createdAt: integer('created_at').notNull(),
 }, (t) => [index('refunds_order_idx').on(t.organizationId, t.orderId)]);
+
+export const refundPayouts = sqliteTable('refund_payouts', {
+ refundId:text('refund_id').notNull().references(()=>refunds.id),method:text('method').notNull(),amountMinor:integer('amount_minor').notNull(),
+},t=>[primaryKey({columns:[t.refundId,t.method]})]);
 
 export const refundItems = sqliteTable('refund_items', {
   id: text('id').primaryKey(),

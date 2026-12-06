@@ -10,6 +10,8 @@ import media from './media';
 import purchasing from './purchasing';
 import offlineRecovery from './offline-recovery';
 import inventoryIntelligence from './inventory-intelligence';
+import {receiptShares,publicReceipts} from './receipt-shares';
+import {displayPairs,publicDisplays} from './display-pairs';
 import {sweepWoo} from './woo-runner';
 
 const app = new Hono<AppEnv>();
@@ -34,6 +36,8 @@ app.get('/api/v1/meta',c=>c.json({data:{service:'storefront',version:'0.2.0',sta
 
 app.route('/api/v1',auth);
 app.route('/api/v1',webhook);
+app.route('/api/v1',publicReceipts);
+app.route('/api/v1',publicDisplays);
 // Protect catalog and commerce routes independently, even if auth module changes.
 const commerce=new Hono<AppEnv>();
 commerce.use('*',authenticated);
@@ -45,6 +49,8 @@ commerce.route('/',media);
 commerce.route('/',purchasing);
 commerce.route('/',offlineRecovery);
 commerce.route('/',inventoryIntelligence);
+commerce.route('/',receiptShares);
+commerce.route('/',displayPairs);
 app.route('/api/v1',commerce);
 
 app.onError((error,c)=>{

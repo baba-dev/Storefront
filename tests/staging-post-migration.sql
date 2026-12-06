@@ -20,4 +20,6 @@ SELECT CASE WHEN EXISTS (
  SELECT 1 FROM variant_scan_codes GROUP BY organization_id,scan_key HAVING COUNT(DISTINCT variant_id)>1
 ) OR EXISTS (
  SELECT 1 FROM stock_balances b JOIN variants v ON v.id=b.variant_id AND v.organization_id=b.organization_id WHERE v.track_stock=0 AND b.quantity<>0
+) OR EXISTS (
+ SELECT 1 FROM refunds r LEFT JOIN refund_payouts rp ON rp.refund_id=r.id GROUP BY r.id HAVING COALESCE(SUM(rp.amount_minor),0)<>r.amount_minor
 ) THEN 1 ELSE 0 END AS violations;

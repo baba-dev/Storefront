@@ -43,9 +43,9 @@ export function cashSuggestions(totalMinor: number, currency: string, locale: st
 
 type SplitDraft = { id: string; method: TenderMethod; amountText: string; reference: string };
 
-export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, onSessionClosed, onStockConflict }: {
+export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, onSessionClosed, onStockConflict, onConfirmed }: {
   open: boolean; onClose: () => void; cart: CartState; scope: Required<Scope>; sessionId: string;
-  onFinished: () => void; onSessionClosed: () => void; onStockConflict: (details: unknown) => void;
+  onConfirmed?: (receipt:Receipt)=>void; onFinished: () => void; onSessionClosed: () => void; onStockConflict: (details: unknown) => void;
 }) {
   const { api, me, mode, accountId, organizationId, offlineSession } = useSession();
   const browserOnline = useConnectivity((s) => s.browserOnline);
@@ -103,7 +103,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const quoteBody:CheckoutQuoteRequest={registerSessionId:sessionId,idempotencyKey:key,lines:cart.lines.map((l,i)=>({variantId:l.variantId,quantity:l.quantity,...(discounts[i]?{discountMinor:discounts[i]}:{})})),...(cart.customer?{customerId:cart.customer.id}:{})};
+  const quoteBody:CheckoutQuoteRequest={registerSessionId:sessionId,idempotencyKey:key,lines:cart.lines.map((l,i)=>({variantId:l.variantId,quantity:l.quantity,...(discounts[i]?{discountMinor:discounts[i]}:{}),...(l.serialItemIds?.length?{serialItemIds:l.serialItemIds}:{})})),...(cart.customer?{customerId:cart.customer.id}:{})};
   const quoteQ=useQuery({
     queryKey:['checkout-quote',accountId,organizationId,quoteBody],queryFn:({signal})=>fetchCheckoutQuote(quoteBody,signal),
     enabled:open&&phase==='entry'&&mode==='live'&&online&&!offlineSession&&cart.lines.length>0,
@@ -162,7 +162,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
   const payableTotal = splitMode ? (splitEval?.finalTotal ?? rawTotal) : (rawTotal + singleRoundingMinor);
   const singleChange = method === 'cash' ? Math.max(0, tenderMinor - payableTotal) : 0;
 
-  const canCharge = cart.lines.length > 0 && (!online||verifiedQuote) && (!needsOverride || Boolean(overrideToken)) && (
+  const canCharge = cart.lines.length > 0 && (online||!cart.lines.some(l=>l.trackingMode==='serial'||l.batchTracking)) && (!online||verifiedQuote) && (!needsOverride || Boolean(overrideToken)) && (
     !online
       ? (!splitMode && provisionalEnabledFor(mode) && method === 'cash' && provisionalAck && tenderMinor >= payableTotal)
       : splitMode
@@ -238,6 +238,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     if (res.kind === 'confirmed') {
       setReceipt(res.receipt);
       setPhase('receipt');
+      onConfirmed?.(res.receipt);
       void qc.invalidateQueries({ queryKey: ['inventory'] });
       void qc.invalidateQueries({ queryKey: ['orders'] });
       void qc.invalidateQueries({ queryKey: ['report'] });
@@ -285,6 +286,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     if (res.outcome === 'confirmed') {
       setReceipt(res.receipt);
       setPhase('receipt');
+      onConfirmed?.(res.receipt);
       void qc.invalidateQueries({ queryKey: ['inventory'] });
       void qc.invalidateQueries({ queryKey: ['orders'] });
     } else if (res.outcome === 'busy') {
