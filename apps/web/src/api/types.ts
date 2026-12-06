@@ -59,6 +59,12 @@ export type InventoryCount = {
   note: string | null; createdAt: string; updatedAt: string; submittedAt?: string | null; approvedAt?: string | null;
   lineCount?: number; countedCount?: number; absoluteDiscrepancy?: number; lines?: InventoryCountLine[];
 };
+export type ReorderSuggestion = {
+  variantId: Id; productName: string; variantName: string; sku: string | null;
+  onHand: number; onOrder: number; reorderPoint: number; targetStock: number; effectiveTarget: number;
+  leadTimeDays: number; safetyStock: number; sold30: number; dailyVelocity: number; daysCover: number | null;
+  suggestedQuantity: number; preferredSupplierId: Id | null; enabled: boolean; alert: boolean; snoozedUntil?: string | null;
+};
 export type TenderMethod = 'cash' | 'external_card' | 'manual_upi';
 export type RegisterSessionSummary = {
   orderCount: number; totalMinor: Money; byTender: { method: TenderMethod; amountMinor: Money }[];
@@ -290,6 +296,9 @@ export interface Api {
   submitInventoryCount(id: Id): Promise<InventoryCount>;
   approveInventoryCount(id: Id): Promise<InventoryCount>;
   rejectInventoryCount(id: Id, note: string): Promise<InventoryCount>;
+  listReorderSuggestions(storeId: Id): Promise<ReorderSuggestion[]>;
+  updateReorderPolicy(variantId: Id, body: { storeId: Id; reorderPoint: number; targetStock: number; leadTimeDays: number; safetyStock: number; preferredSupplierId?: Id | null; enabled: boolean }): Promise<void>;
+  snoozeLowStockAlert(variantId: Id, storeId: Id, hours: number): Promise<void>;
   adjustInventory(body: { storeId: Id; variantId: Id; delta: number; reason: string; note?: string; unitCostMinor?: Money }, idempotencyKey: Id): Promise<InventoryItem>;
   revalueInventory(body: { storeId: Id; variantId: Id; newUnitCostMinor: Money; reason: string }): Promise<InventoryItem>;
   createTransfer(body: { fromStoreId: Id; toStoreId: Id; lines: { variantId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<Transfer>;

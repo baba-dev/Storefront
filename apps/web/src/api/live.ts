@@ -1,7 +1,7 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
-  Api, AuditLogEntry, CashierReportRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
+  Api, AuditLogEntry, CashierReportRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product, ReorderSuggestion,
   ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
@@ -399,6 +399,9 @@ export const liveApi: Api = {
   submitInventoryCount: async (id) => one('/api/v1/inventory/counts/'+id+'/submit',{method:'POST'}),
   approveInventoryCount: async (id) => one('/api/v1/inventory/counts/'+id+'/approve',{method:'POST'}),
   rejectInventoryCount: async (id,note) => one('/api/v1/inventory/counts/'+id+'/reject',{method:'POST',json:{note}}),
+  listReorderSuggestions: async (storeId) => (await many<ReorderSuggestion>('/api/v1/inventory/reorder-suggestions?storeId='+encodeURIComponent(storeId))).map(r=>({...r,enabled:Boolean(r.enabled),snoozedUntil:r.snoozedUntil?iso(Number(r.snoozedUntil)):null})),
+  updateReorderPolicy: async (variantId,body) => { await one('/api/v1/inventory/reorder-policies/'+variantId,{method:'PUT',json:body}); },
+  snoozeLowStockAlert: async (variantId,storeId,hours) => { await one('/api/v1/inventory/alerts/'+variantId+'/snooze',{method:'POST',json:{storeId,hours}}); },
   adjustInventory: async (body, idempotencyKey) => {
     const result = await one<{ balance?: { quantity: number; avgCostMinor?: number; totalCostMinor?: number } }>('/api/v1/inventory/adjustments',
       { method: 'POST', json: body, idempotencyKey });
