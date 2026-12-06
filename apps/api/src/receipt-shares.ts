@@ -31,6 +31,8 @@ receiptShares.post('/orders/:id/receipt-shares',async c=>{
  const p=requirePermission(c,'sales:create'),orderId=c.req.param('id'),body=parseBody(await jsonBody(c),z.object({id:uuid,kind:z.enum(['standard','gift'])}));
  const order=await authorizedOrder(c,p,orderId);
  let row=await findShare(c,p.organizationId,orderId,body.id);
+ const findActive=()=>c.env.DB.prepare('SELECT '+shareColumns+' FROM receipt_shares WHERE organization_id=? AND order_id=? AND actor_id=? AND kind=? AND revoked_at IS NULL AND expires_at>?').bind(p.organizationId,orderId,p.userId,body.kind,now()).first<Share>();
+ if(!row)row=await findActive();
  if(!row){
   await throttle(c,'receipt-share-create',p.organizationId,100);
   const items=await c.env.DB.prepare(`SELECT name_snapshot AS name,oi.quantity,oi.unit_price_minor AS unitPriceMinor,oi.discount_minor AS discountMinor,oi.tax_minor AS taxMinor,
@@ -40,8 +42,11 @@ receiptShares.post('/orders/:id/receipt-shares',async c=>{
    status:order.status,lines:items.results.map(x=>({name:x.name,quantity:x.quantity,returnedQuantity:x.returnedQuantity,...(body.kind==='standard'?{unitPriceMinor:x.unitPriceMinor,discountMinor:x.discountMinor,taxMinor:x.taxMinor,totalMinor:x.totalMinor}:{})})),
    ...(body.kind==='standard'?{currency:order.currency,subtotalMinor:order.subtotalMinor,discountMinor:order.discountMinor,taxMinor:order.taxMinor,roundingMinor:order.roundingMinor,totalMinor:order.totalMinor}:{})};
   const token=await tokenFor(c,body.id,p.organizationId),hash=await sha256(token),created=now();
-  await c.env.DB.prepare('INSERT OR IGNORE INTO receipt_shares(id,organization_id,order_id,actor_id,token_hash,kind,snapshot_json,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(body.id,p.organizationId,orderId,p.userId,hash,body.kind,JSON.stringify(snapshot),created,created+7*86400).run();
-  row=await findShare(c,p.organizationId,orderId,body.id);
+  await c.env.DB.batch([
+   c.env.DB.prepare('UPDATE receipt_shares SET revoked_at=? WHERE organization_id=? AND order_id=? AND actor_id=? AND kind=? AND revoked_at IS NULL AND expires_at<=?').bind(created,p.organizationId,orderId,p.userId,body.kind,created),
+   c.env.DB.prepare('INSERT OR IGNORE INTO receipt_shares(id,organization_id,order_id,actor_id,token_hash,kind,snapshot_json,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(body.id,p.organizationId,orderId,p.userId,hash,body.kind,JSON.stringify(snapshot),created,created+7*86400)
+  ]);
+  row=await findShare(c,p.organizationId,orderId,body.id)??await findActive();
  }
  if(!row||row.kind!==body.kind||row.actorId!==p.userId)fail('RECEIPT_SHARE_CONFLICT','Link reference is already in use.',409);
  if(!active(row))fail('RECEIPT_SHARE_EXPIRED','This link is expired or revoked. Create a new link.',409);

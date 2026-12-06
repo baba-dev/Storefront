@@ -6,6 +6,7 @@ test('private receipt capabilities are scoped, redacted, idempotent and revocabl
  type S={data:{id:string;token:string;expiresAt:number}};
  const shareBody={id:crypto.randomUUID(),kind:'gift'},a=await post<S>(request,path,shareBody,m,200),b=await post<S>(request,path,shareBody,m,200);
  expect(a.data).toEqual(b.data);
+ const reopened=await post<S>(request,path,{id:crypto.randomUUID(),kind:'gift'},m,200);expect(reopened.data).toEqual(a.data);
  const guest=await newRequest.newContext({baseURL:'http://127.0.0.1:8787'});
  try{
   const result=await guest.post('/api/v1/receipt-shares/redeem',{data:{token:a.data.token}});expect(result.status()).toBe(200);
