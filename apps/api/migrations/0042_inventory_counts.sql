@@ -69,3 +69,26 @@ BEGIN
     WHERE l.count_id=OLD.id AND l.counted_quantity IS NULL
   );
 END;
+
+-- An approval is allowed only for an unchanged physical/valuation snapshot.
+-- The first statement in the atomic approval batch touches the submitted
+-- header, including when all counted discrepancies are zero.
+CREATE TRIGGER inventory_count_snapshot_guard BEFORE UPDATE OF updated_at ON inventory_counts
+WHEN OLD.status='submitted' AND NEW.status='submitted'
+BEGIN
+ SELECT RAISE(ABORT,'COUNT_APPROVAL_STALE') WHERE EXISTS(
+  SELECT 1 FROM inventory_count_lines l
+  LEFT JOIN stock_balances sb ON sb.organization_id=l.organization_id AND sb.store_id=OLD.store_id AND sb.variant_id=l.variant_id
+  JOIN variants v ON v.id=l.variant_id AND v.organization_id=l.organization_id
+  JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
+  WHERE l.count_id=OLD.id AND (COALESCE(sb.version,0)<>l.expected_version OR COALESCE(sb.quantity,0)<>l.expected_quantity OR v.track_stock<>1 OR p.status<>'active')
+ );
+END;
+CREATE TRIGGER inventory_count_approved_guard BEFORE UPDATE OF status ON inventory_counts
+WHEN NEW.status='approved'
+BEGIN
+ SELECT RAISE(ABORT,'COUNT_APPROVAL_STALE') WHERE OLD.status<>'submitted' OR EXISTS(
+ SELECT 1 FROM inventory_count_lines l LEFT JOIN stock_balances sb ON sb.organization_id=l.organization_id AND sb.store_id=OLD.store_id AND sb.variant_id=l.variant_id
+ WHERE l.count_id=OLD.id AND (l.counted_quantity IS NULL OR COALESCE(sb.quantity,0)<>l.counted_quantity)
+ );
+END;

@@ -58,13 +58,13 @@ export type SerialItem = {
 export type InventoryCountStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
 export type InventoryCountLine = {
   variantId: Id; productName: string; variantName: string; sku: string | null;
-  expectedQuantity: number; expectedVersion: number; countedQuantity: number | null;
+  expectedQuantity: number | null; expectedVersion: number | null; countedQuantity: number | null;
   discrepancyQuantity: number | null; updatedAt: string;
 };
 export type InventoryCount = {
   id: Id; storeId: Id; kind: 'cycle' | 'full'; name: string; status: InventoryCountStatus;
   note: string | null; createdAt: string; updatedAt: string; submittedAt?: string | null; approvedAt?: string | null;
-  lineCount?: number; countedCount?: number; absoluteDiscrepancy?: number; lines?: InventoryCountLine[];
+  lineCount?: number; countedCount?: number; absoluteDiscrepancy?: number | null; lines?: InventoryCountLine[];
 };
 export type ReorderSuggestion = {
   variantId: Id; productName: string; variantName: string; sku: string | null;
@@ -141,7 +141,10 @@ export type ReturnBody = {
   idempotencyKey: Id; registerSessionId?: Id; overrideToken?: string; attestedByCashier?: boolean; reason: string; restock: boolean;
   lines: { orderLineId: Id; quantity: number; restock?: boolean; serialItemIds?: Id[] }[];
   refundTender: TenderMethod;
+  expectedRefundMinor?:Money;
+  expectedPayouts?:{method:TenderMethod;amountMinor:Money}[];
 };
+export type ReturnQuote={amountMinor:Money;roundingMinor:Money;payouts:{method:TenderMethod;amountMinor:Money}[]};
 export type ReportSummary = {
   currency: string; grossSalesMinor: Money; netSalesMinor: Money; orderCount: number; averageOrderMinor: Money; refundsMinor: Money; taxMinor: Money;
   netTaxMinor?: Money; netRevenueExclTaxMinor?: Money;
