@@ -76,6 +76,19 @@ export type InventoryMovement = {
   referenceId: string | null; unitCostMinor?: MoneyMinor; costDeltaMinor?: number;
   createdAt: UnixSeconds;
 };
+export type InventoryCountStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
+export type InventoryCountLine = {
+  variantId: string; productName: string; variantName: string; sku: string | null;
+  expectedQuantity: number | null; expectedVersion: number | null; countedQuantity: number | null;
+  discrepancyQuantity: number | null; updatedAt: UnixSeconds;
+};
+export type InventoryCount = {
+  id: string; storeId: string; kind: 'cycle' | 'full'; name: string; status: InventoryCountStatus;
+  note: string | null; createdAt: UnixSeconds; updatedAt: UnixSeconds;
+  submittedAt?: UnixSeconds | null; approvedAt?: UnixSeconds | null;
+  lineCount?: number; countedCount?: number; absoluteDiscrepancy?: number | null;
+  lines?: InventoryCountLine[];
+};
 export type Customer = {
   id: string; name: string; email: string | null; phone: string | null;
   notes: string | null; taxId?: string | null; createdAt?: UnixSeconds;

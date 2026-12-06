@@ -1,7 +1,7 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
-  Api, AuditLogEntry, CashierReportRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
+  Api, AuditLogEntry, CashierReportRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
   ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
@@ -395,6 +395,21 @@ export const liveApi: Api = {
   updateStockThreshold: async (body) => { await one('/api/v1/inventory/threshold', { method: 'PATCH', json: body }); },
   listMovements: async (storeId, variantId) => (await allPages<InventoryMovement>(
     '/api/v1/inventory/movements', { storeId, variantId })).map(normalizeMovement),
+  listInventoryCounts: async (storeId) => (await many<InventoryCount>('/api/v1/inventory/counts?storeId=' + encodeURIComponent(storeId))).map((r) => ({
+    ...r, createdAt: iso(Number(r.createdAt)), updatedAt: iso(Number(r.updatedAt)),
+    submittedAt: r.submittedAt ? iso(Number(r.submittedAt)) : null, approvedAt: r.approvedAt ? iso(Number(r.approvedAt)) : null,
+  })),
+  getInventoryCount: async (id) => {
+    const r = await one<InventoryCount>('/api/v1/inventory/counts/' + id);
+    return {...r,createdAt:iso(Number(r.createdAt)),updatedAt:iso(Number(r.updatedAt)),
+      submittedAt:r.submittedAt?iso(Number(r.submittedAt)):null,approvedAt:r.approvedAt?iso(Number(r.approvedAt)):null,
+      lines:r.lines?.map((l)=>({...l,updatedAt:iso(Number(l.updatedAt))}))};
+  },
+  createInventoryCount: async (body) => liveApi.getInventoryCount((await one<{id:string}>('/api/v1/inventory/counts',{method:'POST',json:body})).id),
+  setInventoryCountLine: async (countId,variantId,countedQuantity) => { await one('/api/v1/inventory/counts/'+countId+'/lines/'+variantId,{method:'PATCH',json:{countedQuantity}}); },
+  submitInventoryCount: async (id) => one('/api/v1/inventory/counts/'+id+'/submit',{method:'POST'}),
+  approveInventoryCount: async (id) => one('/api/v1/inventory/counts/'+id+'/approve',{method:'POST'}),
+  rejectInventoryCount: async (id,note) => one('/api/v1/inventory/counts/'+id+'/reject',{method:'POST',json:{note}}),
   adjustInventory: async (body, idempotencyKey) => {
     const result = await one<{ balance?: { quantity: number; avgCostMinor?: number; totalCostMinor?: number } }>('/api/v1/inventory/adjustments',
       { method: 'POST', json: body, idempotencyKey });
