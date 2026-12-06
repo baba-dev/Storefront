@@ -106,7 +106,7 @@ catalog.post('/products',async c=>{
 catalog.get('/products/:id',async c=>{
  const p=requirePermission(c,'catalog:read');const item=await c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first();
  if(!item)fail('NOT_FOUND','Product not found.',404);
- const variants=await c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,${aliasJson('v')} FROM variants v WHERE v.product_id=? AND v.organization_id=?`).bind(c.req.param('id'),p.organizationId).all<Record<string,unknown>>();
+ const variants=await c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,v.measurement_mode AS measurementMode,v.quantity_scale AS quantityScale,v.price_basis_quantity AS priceBasisQuantity,v.quantity_step AS quantityStep,v.scale_plu AS scalePlu,${aliasJson('v')} FROM variants v WHERE v.product_id=? AND v.organization_id=?`).bind(c.req.param('id'),p.organizationId).all<Record<string,unknown>>();
  const rows=variants.results.map(withAliases);
  return c.json(asData({...item,variants:p.role==='cashier'?rows.map(({costMinor,...row})=>row):rows}));
 });
@@ -137,7 +137,7 @@ catalog.get('/variants',async c=>{
  if(search.length>80)fail('INVALID_BARCODE','Scan code exceeds 80 characters.',422);
  const scanOnly=c.req.query('barcode')!==undefined?1:0;
  const productId=c.req.query('productId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
- const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,${aliasJson('v')}
+ const rows=await c.env.DB.prepare(`SELECT v.id,v.name,v.product_id AS productId,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,v.measurement_mode AS measurementMode,v.quantity_scale AS quantityScale,v.price_basis_quantity AS priceBasisQuantity,v.quantity_step AS quantityStep,v.scale_plu AS scalePlu,${aliasJson('v')}
  FROM variants v WHERE v.organization_id=? AND (?='' OR v.product_id=?)
  AND (?='' OR v.id IN (SELECT variant_id FROM variant_scan_codes WHERE organization_id=? AND scan_key=?))
  AND (?=0 OR EXISTS(SELECT 1 FROM products p WHERE p.id=v.product_id AND p.organization_id=v.organization_id AND p.status='active'))
@@ -244,7 +244,7 @@ catalog.get('/pos/bootstrap',async c=>{
  const [cats,prods,vars,stockRows]=await Promise.all([
   c.env.DB.prepare('SELECT id,name FROM categories WHERE organization_id=? ORDER BY name').bind(p.organizationId).all(),
   c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE organization_id=? ORDER BY name').bind(p.organizationId).all<Record<string,unknown>>(),
-  c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,${aliasJson('v')} FROM variants v WHERE v.organization_id=? ORDER BY v.id`).bind(p.organizationId).all<Record<string,unknown>>(),
+  c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,v.measurement_mode AS measurementMode,v.quantity_scale AS quantityScale,v.price_basis_quantity AS priceBasisQuantity,v.quantity_step AS quantityStep,v.scale_plu AS scalePlu,${aliasJson('v')} FROM variants v WHERE v.organization_id=? ORDER BY v.id`).bind(p.organizationId).all<Record<string,unknown>>(),
   storeId?c.env.DB.prepare('SELECT store_id AS storeId,variant_id AS variantId,quantity,version,low_stock_threshold AS lowStockThreshold FROM stock_balances WHERE organization_id=? AND store_id=?').bind(p.organizationId,storeId).all():Promise.resolve({results:[]})
  ]);
  const byProd=new Map<string,Record<string,unknown>[]>();
@@ -261,14 +261,16 @@ catalog.get('/inventory',async c=>{
  if(storeId)await belongsToStore(c,storeId);
  const cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
  const rows=await c.env.DB.prepare(`SELECT b.store_id AS storeId,b.variant_id AS variantId,b.quantity,b.version,b.low_stock_threshold AS lowStockThreshold,
- b.avg_cost_minor AS avgCostMinor,b.total_cost_minor AS totalCostMinor,v.name,v.sku,v.barcode,
+ b.avg_cost_minor AS avgCostMinor,b.total_cost_minor AS totalCostMinor,v.name,v.sku,v.barcode,v.unit,
+ v.measurement_mode AS measurementMode,v.quantity_scale AS quantityScale,v.price_basis_quantity AS priceBasisQuantity,v.quantity_step AS quantityStep,
  v.price_minor AS priceMinor FROM stock_balances b JOIN variants v ON v.id=b.variant_id
  WHERE b.organization_id=? AND (?='' OR b.store_id=?) AND b.variant_id>? ORDER BY b.variant_id LIMIT ?`)
  .bind(p.organizationId,storeId,storeId,cursor,limit+1).all<Record<string,unknown>>();
  const sliced=rows.results.slice(0,limit).map(r=>{
   if(p.role==='cashier'){const{avgCostMinor,totalCostMinor,...rest}=r;return rest;}
   const qty=Math.max(0,Number(r.quantity??0)),price=Number(r.priceMinor??0);
-  return {...r,retailValueMinor:qty*price};
+  const basis=Number(r.priceBasisQuantity??1);
+  return {...r,retailValueMinor:Number((BigInt(qty)*BigInt(price)+BigInt(basis)/2n)/BigInt(basis))};
  });
  return c.json({data:sliced,page:{cursor:rows.results.length>limit?String(rows.results[limit-1]?.variantId):null}});
 });
@@ -297,7 +299,7 @@ catalog.get('/inventory/movements',async c=>{
 });
 catalog.post('/inventory/adjustments',async c=>{
  const p=requirePermission(c,'inventory:write');
- const body=parseBody(await jsonBody(c),z.object({storeId:id,variantId:id,delta:z.number().int().safe(),reason:z.string().trim().min(3).max(200),unitCostMinor:z.number().int().nonnegative().safe().optional()}));
+ const body=parseBody(await jsonBody(c),z.object({storeId:id,variantId:id,delta:z.number().int().safe(),reason:z.string().trim().min(3).max(200),unitCostMinor:z.number().int().nonnegative().safe().optional(),totalCostMinor:z.number().int().nonnegative().safe().optional()}));
  if(body.delta===0)fail('VALIDATION_ERROR','Adjustment cannot be zero.',422);
  await belongsToStore(c,body.storeId);
  const variant=await c.env.DB.prepare('SELECT cost_minor AS costMinor FROM variants WHERE id=? AND organization_id=?').bind(body.variantId,p.organizationId).first<{costMinor:number}>();
@@ -307,10 +309,11 @@ catalog.post('/inventory/adjustments',async c=>{
  const fallbackUnit=(sb?.avgCostMinor&&Number(sb.avgCostMinor)>0)?Number(sb.avgCostMinor):Number(variant.costMinor??0);
  let unitCostMinor=0,costDeltaMinor=0;
  if(body.delta>0){
-  unitCostMinor=body.unitCostMinor!==undefined?body.unitCostMinor:fallbackUnit;
-  const totalBig=BigInt(body.delta)*BigInt(unitCostMinor);
-  if(totalBig>BigInt(Number.MAX_SAFE_INTEGER))fail('MONEY_OVERFLOW','Cost exceeds safe integer limit.',422);
-  costDeltaMinor=Number(totalBig);
+  if(body.totalCostMinor!==undefined){costDeltaMinor=body.totalCostMinor;unitCostMinor=Math.round(costDeltaMinor/body.delta);}
+  else{unitCostMinor=body.unitCostMinor!==undefined?body.unitCostMinor:fallbackUnit;
+   const totalBig=BigInt(body.delta)*BigInt(unitCostMinor);
+   if(totalBig>BigInt(Number.MAX_SAFE_INTEGER))fail('MONEY_OVERFLOW','Cost exceeds safe integer limit.',422);
+   costDeltaMinor=Number(totalBig);}
  }else{
   const out=allocateCogsOutflow(Number(sb?.quantity??0),Number(sb?.totalCostMinor??0),-body.delta,fallbackUnit);
   unitCostMinor=out.unitCostMinor;

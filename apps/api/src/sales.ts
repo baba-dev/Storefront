@@ -360,7 +360,9 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
   for(let offset=0;offset<variantIds.length;offset+=80){
   const group=variantIds.slice(offset,offset+80),placeholders=group.map(()=>'?').join(',');
   const fetched = await c.env.DB.prepare(`SELECT v.id,v.name,v.sku,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,
- v.currency,v.tax_mode AS taxMode,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,COALESCE(sb.quantity,0) AS available,
+ v.currency,v.tax_mode AS taxMode,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,
+ v.measurement_mode AS measurementMode,v.quantity_scale AS quantityScale,v.price_basis_quantity AS priceBasisQuantity,v.quantity_step AS quantityStep,v.unit,
+ COALESCE(sb.quantity,0) AS available,
  COALESCE(sb.version,0) AS stockVersion,COALESCE(sb.total_cost_minor,0) AS totalCostMinor,COALESCE(sb.avg_cost_minor,0) AS avgCostMinor
  FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id AND p.status='active'
  LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.variant_id=v.id AND sb.store_id=?
@@ -370,7 +372,7 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
   const variants = new Map<string, SaleVariant>();
   const trackingModes = new Map<string,'none'|'serial'>();
   const batchTracking=new Map<string,boolean>();
-  const costPool = new Map<string, { onHand: number; totalCostMinor: number; avgCostMinor: number; costMinor: number; trackStock: boolean }>();
+  const costPool = new Map<string, { onHand: number; totalCostMinor: number; avgCostMinor: number; costMinor: number; priceBasisQuantity:number; trackStock: boolean }>();
   for (const value of chunks.flat()) {
     const vid = String(value.id);
     const trackStock = Boolean(value.trackStock);
@@ -381,7 +383,7 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
       priceMinor: Number(value.priceMinor), costMinor,
       taxRateBps: Number(value.taxRateBps),
       currency: String(value.currency), taxMode: value.taxMode === 'inclusive' ? 'inclusive' : 'exclusive',
-      trackStock, available,
+      trackStock, available,priceBasisQuantity:Number(value.priceBasisQuantity??1),quantityScale:Number(value.quantityScale??1),quantityStep:Number(value.quantityStep??1),unit:String(value.unit??'pcs'),
     });
     trackingModes.set(vid,value.trackingMode==='serial'?'serial':'none');
     batchTracking.set(vid,Boolean(value.batchTracking));
@@ -389,12 +391,12 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
       onHand: available,
       totalCostMinor: Number(value.totalCostMinor ?? 0),
       avgCostMinor: Number(value.avgCostMinor ?? 0),
-      costMinor,
+      costMinor,priceBasisQuantity:Number(value.priceBasisQuantity??1),
       trackStock,
     });
   }
 
-  return {variants,trackingModes,batchTracking,costPool,snapshot:chunks.flat().map(v=>({id:String(v.id),price:Number(v.priceMinor),tax:Number(v.taxRateBps),mode:String(v.taxMode),currency:String(v.currency),tracked:Number(v.trackStock),tracking:String(v.trackingMode),batch:Number(v.batchTracking),name:String(v.name),sku:v.sku===null?null:String(v.sku),cost:Number(v.costMinor??0),version:Number(v.stockVersion),available:Number(v.available),pool:Number(v.totalCostMinor),avg:Number(v.avgCostMinor)})).sort((a,b)=>a.id.localeCompare(b.id))};
+  return {variants,trackingModes,batchTracking,costPool,snapshot:chunks.flat().map(v=>({id:String(v.id),price:Number(v.priceMinor),tax:Number(v.taxRateBps),mode:String(v.taxMode),currency:String(v.currency),tracked:Number(v.trackStock),tracking:String(v.trackingMode),batch:Number(v.batchTracking),measurement:String(v.measurementMode),scale:Number(v.quantityScale),basis:Number(v.priceBasisQuantity),step:Number(v.quantityStep),unit:String(v.unit),name:String(v.name),sku:v.sku===null?null:String(v.sku),cost:Number(v.costMinor??0),version:Number(v.stockVersion),available:Number(v.available),pool:Number(v.totalCostMinor),avg:Number(v.avgCostMinor)})).sort((a,b)=>a.id.localeCompare(b.id))};
 }
 
 type CheckoutCatalog=Awaited<ReturnType<typeof checkoutCatalog>>;
@@ -506,7 +508,7 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
     const state = costPool.get(line.variantId);
     if (!state || !state.trackStock) {
       const unit = state?.costMinor ?? line.costMinorSnapshot;
-      const totalBig = BigInt(unit) * BigInt(line.quantity);
+      const totalBig = (BigInt(unit) * BigInt(line.quantity)+BigInt(state?.priceBasisQuantity??1)/2n)/BigInt(state?.priceBasisQuantity??1);
       if (totalBig > BigInt(Number.MAX_SAFE_INTEGER))
         fail('MONEY_OVERFLOW', 'Untracked product COGS would exceed integer precision.', 422);
       const total = Number(totalBig);
@@ -515,7 +517,7 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
         fail('MONEY_OVERFLOW', 'Order COGS exceeds supported integer precision.', 422);
       return { unitCostMinor: unit, cogsTotalMinor: total };
     }
-    const fallback = state.avgCostMinor > 0 ? state.avgCostMinor : state.costMinor;
+    const fallback = state.avgCostMinor > 0 ? state.avgCostMinor : Math.round(state.costMinor/state.priceBasisQuantity);
     const out = allocateCogsOutflow(state.onHand, state.totalCostMinor, line.quantity, fallback);
     state.onHand = Math.max(0, state.onHand - line.quantity);
     state.totalCostMinor = Math.max(0, state.totalCostMinor - out.totalCostMinor);
@@ -543,7 +545,7 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
          LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.variant_id=v.id AND sb.store_id=?
          WHERE v.organization_id=? AND v.id=json_extract(j.value,'$.id') AND v.price_minor=json_extract(j.value,'$.price')
           AND v.tax_rate_bps=json_extract(j.value,'$.tax') AND v.tax_mode=json_extract(j.value,'$.mode')
-          AND v.currency=json_extract(j.value,'$.currency') AND v.track_stock=json_extract(j.value,'$.tracked') AND v.tracking_mode=json_extract(j.value,'$.tracking') AND v.batch_tracking=json_extract(j.value,'$.batch')
+          AND v.currency=json_extract(j.value,'$.currency') AND v.track_stock=json_extract(j.value,'$.tracked') AND v.tracking_mode=json_extract(j.value,'$.tracking') AND v.batch_tracking=json_extract(j.value,'$.batch') AND v.measurement_mode=json_extract(j.value,'$.measurement') AND v.quantity_scale=json_extract(j.value,'$.scale') AND v.price_basis_quantity=json_extract(j.value,'$.basis') AND v.quantity_step=json_extract(j.value,'$.step') AND v.unit=json_extract(j.value,'$.unit')
           AND v.name=json_extract(j.value,'$.name') AND v.sku IS json_extract(j.value,'$.sku') AND v.cost_minor=json_extract(j.value,'$.cost')
           AND (?=0 OR (COALESCE(sb.version,0)=json_extract(j.value,'$.version') AND COALESCE(sb.quantity,0)=json_extract(j.value,'$.available')
           AND COALESCE(sb.total_cost_minor,0)=json_extract(j.value,'$.pool') AND COALESCE(sb.avg_cost_minor,0)=json_extract(j.value,'$.avg')))))
@@ -563,8 +565,8 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
     const line = quote!.lines[idx]!;
     const cogs = lineCogs[idx]!;
     const orderItemId=apiId();
-    statements.push(c.env.DB.prepare(`INSERT INTO order_items(id,order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,discount_minor,tax_minor,total_minor,tax_mode,taxable_minor,cost_minor_snapshot,cogs_total_minor) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(orderItemId, orderId, line.variantId, line.nameSnapshot, line.skuSnapshot, line.quantity, line.unitPriceMinor, line.discountMinor, line.taxMinor, line.totalMinor, line.taxMode, line.taxableMinor, cogs.unitCostMinor, cogs.cogsTotalMinor));
+    statements.push(c.env.DB.prepare(`INSERT INTO order_items(id,order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,discount_minor,tax_minor,total_minor,tax_mode,taxable_minor,cost_minor_snapshot,cogs_total_minor,quantity_scale_snapshot,price_basis_quantity_snapshot,unit_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(orderItemId, orderId, line.variantId, line.nameSnapshot, line.skuSnapshot, line.quantity, line.unitPriceMinor, line.discountMinor, line.taxMinor, line.totalMinor, line.taxMode, line.taxableMinor, cogs.unitCostMinor, cogs.cogsTotalMinor,line.quantityScale,line.priceBasisQuantity,line.unitSnapshot));
     for(const serialId of body.lines[idx]?.serialItemIds??[]){
       const serial=serialById.get(serialId)!;
       const warrantyExpiresAt=serial.warrantyMonths>0?timestamp+serial.warrantyMonths*30*86400:null;
@@ -709,6 +711,7 @@ async function loadOrder(c: ApiContext, orderId: string) {
   const items = await c.env.DB.prepare(`SELECT id,variant_id AS variantId,name_snapshot AS name,
  sku_snapshot AS sku,oi.quantity,unit_price_minor AS unitPriceMinor,discount_minor AS discountMinor,
  tax_minor AS taxMinor,total_minor AS totalMinor,oi.tax_mode AS taxMode,oi.taxable_minor AS taxableMinor,
+ oi.quantity_scale_snapshot AS quantityScale,oi.price_basis_quantity_snapshot AS priceBasisQuantity,oi.unit_snapshot AS unit,
  oi.cost_minor_snapshot AS costMinorSnapshot,oi.cogs_total_minor AS cogsTotalMinor,
  COALESCE(rq.quantity,0) AS returnedQuantity FROM order_items oi
  LEFT JOIN returned_quantities rq ON rq.order_item_id=oi.id WHERE oi.order_id=?`).bind(orderId).all();
