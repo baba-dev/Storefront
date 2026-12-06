@@ -8,7 +8,7 @@ import {checkoutPayload,createStockedVariant,get,openRegister,post,registerMerch
       storeId:merchant.storeId,variantId,kind:'imei',identifiers:['356938035643809','490154203237518'],warrantyMonths:24,
     },merchant);
     const serial=registered.data.created[0]!;
-    const lookup=await get<{data:{id:string;selectedSerialItem:{id:string;identifier:string}}> }>(request,'/inventory/serials/lookup?code=356938035643809');
+    const lookup=await get<{data:{id:string;selectedSerialItem:{id:string;identifier:string}}}>(request,'/inventory/serials/lookup?code=356938035643809');
     expect(lookup.data.id).toBe(variantId);expect(lookup.data.selectedSerialItem.id).toBe(serial.id);
     const shift=await openRegister(request,merchant);
     const missing=checkoutPayload(shift,variantId,1);
