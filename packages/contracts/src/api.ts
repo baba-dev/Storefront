@@ -89,6 +89,13 @@ export type InventoryCount = {
   lineCount?: number; countedCount?: number; absoluteDiscrepancy?: number | null;
   lines?: InventoryCountLine[];
 };
+export type ReorderSuggestion = {
+  variantId: string; productName: string; variantName: string; sku: string | null;
+  onHand: number; onOrder: number; reorderPoint: number; targetStock: number; effectiveTarget: number;
+  leadTimeDays: number; safetyStock: number; sold30: number; dailyVelocity: number; daysCover: number | null;
+  suggestedQuantity: number; preferredSupplierId: string | null; enabled: boolean | number; alert: boolean;
+  snoozedUntil?: UnixSeconds | null;
+};
 export type Customer = {
   id: string; name: string; email: string | null; phone: string | null;
   notes: string | null; taxId?: string | null; createdAt?: UnixSeconds;

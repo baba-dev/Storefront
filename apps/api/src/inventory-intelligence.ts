@@ -191,4 +191,87 @@ inventoryIntelligence.post('/inventory/counts/:id/reject',async c=>{
   return c.json(asData(await countDetail(c,countId)));
 });
 
+inventoryIntelligence.get('/inventory/reorder-suggestions',async c=>{
+  const p=requirePermission(c,'inventory:read'),storeId=c.req.query('storeId')??'';
+  if(!id.safeParse(storeId).success)fail('VALIDATION_ERROR','A valid store is required.',422);
+  const store=await c.env.DB.prepare('SELECT 1 FROM stores WHERE id=? AND organization_id=?').bind(storeId,p.organizationId).first();
+  if(!store)fail('NOT_FOUND','Store not found.',404);
+  const since=now()-30*86400;
+  const rows=await c.env.DB.prepare(`WITH sold AS (
+      SELECT oi.variant_id AS variantId,SUM(oi.quantity) AS sold30
+      FROM order_items oi JOIN orders o ON o.id=oi.order_id
+      WHERE o.organization_id=? AND o.store_id=? AND o.created_at>=?
+        AND o.status IN ('completed','partially_returned','returned') GROUP BY oi.variant_id
+    ), inbound AS (
+      SELECT poi.variant_id AS variantId,SUM(MAX(0,poi.quantity-poi.received_quantity)) AS onOrder
+      FROM purchase_order_items poi JOIN purchase_orders po ON po.id=poi.purchase_order_id
+      WHERE po.organization_id=? AND po.store_id=? AND po.status IN ('ordered','partial') GROUP BY poi.variant_id
+    )
+    SELECT v.id AS variantId,pr.name AS productName,v.name AS variantName,v.sku,
+      COALESCE(sb.quantity,0) AS onHand,
+      COALESCE(rp.reorder_point,sb.low_stock_threshold,5) AS reorderPoint,
+      COALESCE(rp.target_stock,MAX(COALESCE(sb.low_stock_threshold,5)*2,10)) AS targetStock,
+      COALESCE(rp.lead_time_days,7) AS leadTimeDays,COALESCE(rp.safety_stock,0) AS safetyStock,
+      COALESCE(rp.enabled,1) AS enabled,rp.preferred_supplier_id AS preferredSupplierId,
+      COALESCE(s.sold30,0) AS sold30,COALESCE(i.onOrder,0) AS onOrder,
+      ast.acknowledged_at AS acknowledgedAt,ast.snoozed_until AS snoozedUntil
+    FROM variants v JOIN products pr ON pr.id=v.product_id AND pr.organization_id=v.organization_id
+    LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.store_id=? AND sb.variant_id=v.id
+    LEFT JOIN inventory_reorder_policies rp ON rp.organization_id=v.organization_id AND rp.store_id=? AND rp.variant_id=v.id
+    LEFT JOIN sold s ON s.variantId=v.id LEFT JOIN inbound i ON i.variantId=v.id
+    LEFT JOIN inventory_alert_state ast ON ast.organization_id=v.organization_id AND ast.store_id=? AND ast.variant_id=v.id
+    WHERE v.organization_id=? AND v.track_stock=1 AND pr.status='active' ORDER BY pr.name,v.name`)
+    .bind(p.organizationId,storeId,since,p.organizationId,storeId,storeId,storeId,storeId,p.organizationId).all<Record<string,unknown>>();
+  const timestamp=now();
+  return c.json(asData(rows.results.map(row=>{
+    const onHand=Number(row.onHand),onOrder=Number(row.onOrder),reorderPoint=Number(row.reorderPoint),targetStock=Number(row.targetStock),sold30=Number(row.sold30);
+    const dailyVelocity=sold30/30;
+    const demandDuringLead=Math.ceil(dailyVelocity*Number(row.leadTimeDays)+Number(row.safetyStock));
+    const effectiveTarget=Math.max(targetStock,reorderPoint+demandDuringLead);
+    const suggestedQuantity=Math.max(0,effectiveTarget-onHand-onOrder);
+    const snoozed=Number(row.snoozedUntil??0)>timestamp;
+    return {...row,dailyVelocity,suggestedQuantity,effectiveTarget,daysCover:dailyVelocity>0?onHand/dailyVelocity:null,
+      alert:!snoozed&&Boolean(row.enabled)&&onHand+onOrder<=reorderPoint&&suggestedQuantity>0};
+  })));
+});
+
+inventoryIntelligence.put('/inventory/reorder-policies/:variantId',async c=>{
+  const p=requirePermission(c,'inventory:write'),variantId=c.req.param('variantId');
+  const body=parseBody(await jsonBody(c),z.object({storeId:id,reorderPoint:z.number().int().min(0).max(1000000),
+    targetStock:z.number().int().min(0).max(1000000),leadTimeDays:z.number().int().min(0).max(365),
+    safetyStock:z.number().int().min(0).max(1000000),preferredSupplierId:id.nullish(),enabled:z.boolean()
+  }).refine(v=>v.targetStock>=v.reorderPoint,{message:'Target stock must be at least the reorder point.'}));
+  const scoped=await c.env.DB.prepare(`SELECT 1 FROM stores s JOIN variants v ON v.organization_id=s.organization_id
+    WHERE s.id=? AND s.organization_id=? AND v.id=?`).bind(body.storeId,p.organizationId,variantId).first();
+  if(!scoped)fail('NOT_FOUND','Store or item not found.',404);
+  if(body.preferredSupplierId){const supplier=await c.env.DB.prepare('SELECT 1 FROM suppliers WHERE id=? AND organization_id=?').bind(body.preferredSupplierId,p.organizationId).first();if(!supplier)fail('NOT_FOUND','Supplier not found.',404);}
+  const ts=now();
+  await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO inventory_reorder_policies
+      (organization_id,store_id,variant_id,reorder_point,target_stock,lead_time_days,safety_stock,preferred_supplier_id,enabled,updated_by,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(organization_id,store_id,variant_id) DO UPDATE SET
+      reorder_point=excluded.reorder_point,target_stock=excluded.target_stock,lead_time_days=excluded.lead_time_days,
+      safety_stock=excluded.safety_stock,preferred_supplier_id=excluded.preferred_supplier_id,enabled=excluded.enabled,
+      updated_by=excluded.updated_by,updated_at=excluded.updated_at`)
+      .bind(p.organizationId,body.storeId,variantId,body.reorderPoint,body.targetStock,body.leadTimeDays,body.safetyStock,body.preferredSupplierId??null,body.enabled?1:0,p.userId,ts),
+    c.env.DB.prepare(`INSERT INTO stock_balances(organization_id,store_id,variant_id,quantity,version,low_stock_threshold)
+      VALUES(?,?,?,0,0,?) ON CONFLICT(organization_id,store_id,variant_id) DO UPDATE SET low_stock_threshold=excluded.low_stock_threshold`)
+      .bind(p.organizationId,body.storeId,variantId,body.reorderPoint),
+    c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+      .bind(apiId(),p.organizationId,p.userId,'inventory.reorder_policy.updated',variantId,JSON.stringify(body),ts)
+  ]);
+  return c.json(asData({variantId,...body,updatedAt:ts}));
+});
+
+inventoryIntelligence.post('/inventory/alerts/:variantId/snooze',async c=>{
+  const p=requirePermission(c,'inventory:write'),variantId=c.req.param('variantId');
+  const body=parseBody(await jsonBody(c),z.object({storeId:id,hours:z.number().int().min(1).max(24*30)})),until=now()+body.hours*3600;
+  const scoped=await c.env.DB.prepare('SELECT 1 FROM variants v JOIN stores s ON s.organization_id=v.organization_id WHERE v.id=? AND s.id=? AND v.organization_id=?').bind(variantId,body.storeId,p.organizationId).first();
+  if(!scoped)fail('NOT_FOUND','Store or item not found.',404);
+  await c.env.DB.prepare(`INSERT INTO inventory_alert_state(organization_id,store_id,variant_id,snoozed_until,acknowledged_by)
+    VALUES(?,?,?,?,?) ON CONFLICT(organization_id,store_id,variant_id) DO UPDATE SET snoozed_until=excluded.snoozed_until,acknowledged_by=excluded.acknowledged_by`)
+    .bind(p.organizationId,body.storeId,variantId,until,p.userId).run();
+  return c.json(asData({variantId,storeId:body.storeId,snoozedUntil:until}));
+});
+
 export default inventoryIntelligence;

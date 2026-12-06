@@ -26,11 +26,11 @@ export const routePolicy=Object.fromEntries(Object.entries({
  'catalog:write':['POST /categories','PATCH /products/:id','PATCH /variants/:id','POST /variants/:id/barcode/generate','POST /variants/:id/barcode-aliases','POST /variants/:id/barcode-aliases/remove','POST /media'],
  'catalog:price':['POST /products','POST /variants','POST /catalog/imports','POST /catalog/import-jobs','POST /catalog/import-jobs/:id/new-delivery','GET /catalog/import-jobs','GET /catalog/import-jobs/:id'],
  'inventory:read':[
-  'GET /inventory','GET /inventory/movements','GET /inventory/transfers','GET /inventory/counts','GET /inventory/counts/:id',
+  'GET /inventory','GET /inventory/movements','GET /inventory/transfers','GET /inventory/counts','GET /inventory/counts/:id','GET /inventory/reorder-suggestions',
  ],
  'purchasing:read':['GET /suppliers','GET /purchase-orders','GET /purchase-orders/:id'],
  'inventory:write':[
-  'POST /inventory/counts','PATCH /inventory/counts/:id/lines/:variantId','POST /inventory/counts/:id/submit','POST /inventory/counts/:id/approve','POST /inventory/counts/:id/reject','POST /inventory/adjustments','POST /inventory/revalue','PATCH /inventory/threshold','POST /inventory/transfers','POST /inventory/transfers/:id/receive',
+  'PUT /inventory/reorder-policies/:variantId','POST /inventory/alerts/:variantId/snooze','POST /inventory/counts','PATCH /inventory/counts/:id/lines/:variantId','POST /inventory/counts/:id/submit','POST /inventory/counts/:id/approve','POST /inventory/counts/:id/reject','POST /inventory/adjustments','POST /inventory/revalue','PATCH /inventory/threshold','POST /inventory/transfers','POST /inventory/transfers/:id/receive',
   'POST /suppliers','PATCH /suppliers/:id','POST /purchase-orders','POST /purchase-orders/:id/receive'
  ],
  'sales:create':['POST /checkout','POST /checkout/quote','POST /orders/:id/receipt-shares','POST /orders/:id/receipt-shares/revoke','POST /orders/:id/receipt-shares/email','GET /customers','POST /customers','GET /customers/:id'],

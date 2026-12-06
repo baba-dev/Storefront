@@ -15,6 +15,7 @@ import { StorefrontApiError } from '../../lib/api';
 import { minorDigits, parseMajor } from '../../lib/money';
 import { isOutcomeUnknown } from '../../state/sales-queue';
 import { InventoryCounts } from './InventoryCounts';
+import { InventoryReorder } from './InventoryReorder';
 
 type Row = { variantId: string; name: string; sku: string; barcode: string | null; onHand: number; threshold: number; track: boolean; avgCostMinor?: number; totalCostMinor?: number };
 const REASONS = [['received', 'Stock received'], ['damaged', 'Damaged'], ['lost', 'Lost / stolen'], ['correction', 'Count correction'], ['other', 'Other']] as const;
@@ -387,6 +388,7 @@ export function Inventory() {
       <PageHead title="Inventory" subtitle={`Stock levels, history and transfers for ${me?.stores.find((s) => s.id === storeId)?.name ?? 'this store'}.`} />
       <Tabs label="Inventory sections" value={tab} onChange={setTab} items={[
         { id: 'stock', label: 'Stock', panel: <StockTab storeId={storeId} /> },
+        { id: 'reorder', label: 'Reorder', panel: <InventoryReorder storeId={storeId} /> },
         ...(showValuation ? [{ id: 'valuation', label: 'Valuation', panel: <ValuationTab storeId={storeId} /> }] : []),
         { id: 'history', label: 'History', panel: <MovementsTab storeId={storeId} /> },
         { id: 'stocktake', label: 'Counts', panel: <InventoryCounts storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },

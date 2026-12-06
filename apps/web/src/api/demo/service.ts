@@ -12,7 +12,7 @@ import { StorefrontApiError } from '../../lib/api';
 import type { CatalogImportProductInput } from '@storefront/contracts';
 import type {
   Api, AuditLogEntry, CashierReportRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
-  RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
+  RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
 import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
@@ -27,6 +27,7 @@ type DB = {
   cashMovements?: Record<string, number>; cashMovementEntries?: Record<string, CashMovement[]>; suppliers?: Supplier[]; purchaseOrders?: PurchaseOrderDetail[]; receipts?: Record<string, string>;
   pins?: Record<string, string>; auditLog?: AuditLogEntry[]; activeUserId?: string;
   inventoryCounts?: InventoryCount[];
+  reorderPolicies?: Record<string,{reorderPoint:number;targetStock:number;leadTimeDays:number;safetyStock:number;preferredSupplierId?:string|null;enabled:boolean;snoozedUntil?:string|null}>;
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -486,6 +487,16 @@ export const demoApi: Api = {
     if(count.status!=='submitted')fail(409,'COUNT_LOCKED','Only a submitted count can be rejected.');
     count.status='rejected';count.note=note;return count;
   },'inventory:write'),
+  listReorderSuggestions: (storeId) => run(() => db.inventory.filter(i=>i.storeId===storeId).map((i):ReorderSuggestion=>{
+    const found=findVariant(i.variantId),policy=db.reorderPolicies?.[`${storeId}:${i.variantId}`];
+    const reorderPoint=policy?.reorderPoint??i.lowStockThreshold??5,targetStock=policy?.targetStock??Math.max(reorderPoint*2,10),sold30=Math.max(0,24-i.onHand),dailyVelocity=sold30/30;
+    const effectiveTarget=Math.max(targetStock,reorderPoint+Math.ceil(dailyVelocity*(policy?.leadTimeDays??7)+(policy?.safetyStock??0)));
+    const snoozed=policy?.snoozedUntil&&Date.parse(policy.snoozedUntil)>Date.now();
+    return {variantId:i.variantId,productName:found?.p.name??'Item',variantName:found?.v.name??'Default',sku:found?.v.sku??null,onHand:i.onHand,onOrder:0,reorderPoint,targetStock,effectiveTarget,
+      leadTimeDays:policy?.leadTimeDays??7,safetyStock:policy?.safetyStock??0,sold30,dailyVelocity,daysCover:dailyVelocity?i.onHand/dailyVelocity:null,suggestedQuantity:Math.max(0,effectiveTarget-i.onHand),preferredSupplierId:policy?.preferredSupplierId??null,enabled:policy?.enabled??true,alert:!snoozed&&(policy?.enabled??true)&&i.onHand<=reorderPoint,snoozedUntil:policy?.snoozedUntil??null};
+  }),'inventory:read'),
+  updateReorderPolicy: (variantId,body) => run(() => {db.reorderPolicies??={};db.reorderPolicies[`${body.storeId}:${variantId}`]={...body};stock(body.storeId,variantId).lowStockThreshold=body.reorderPoint;},'inventory:write'),
+  snoozeLowStockAlert: (variantId,storeId,hours) => run(() => {db.reorderPolicies??={};const key=`${storeId}:${variantId}`;const current=db.reorderPolicies[key]??{reorderPoint:5,targetStock:10,leadTimeDays:7,safetyStock:0,enabled:true};db.reorderPolicies[key]={...current,snoozedUntil:new Date(Date.now()+hours*3600000).toISOString()};},'inventory:write'),
   adjustInventory: (body, key) => run(() => {
     const prior = db.idem[`adj:${key}`];
     if (prior) return stock(body.storeId, body.variantId);
