@@ -116,7 +116,10 @@ export type ReturnBody = {
   idempotencyKey: Id; registerSessionId?: Id; overrideToken?: string; attestedByCashier?: boolean; reason: string; restock: boolean;
   lines: { orderLineId: Id; quantity: number; restock?: boolean }[];
   refundTender: TenderMethod;
+  expectedRefundMinor?:Money;
+  expectedPayouts?:{method:TenderMethod;amountMinor:Money}[];
 };
+export type ReturnQuote={amountMinor:Money;roundingMinor:Money;payouts:{method:TenderMethod;amountMinor:Money}[]};
 export type ReportSummary = {
   currency: string; grossSalesMinor: Money; netSalesMinor: Money; orderCount: number; averageOrderMinor: Money; refundsMinor: Money; taxMinor: Money;
   netTaxMinor?: Money; netRevenueExclTaxMinor?: Money;
