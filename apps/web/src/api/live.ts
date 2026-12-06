@@ -84,6 +84,11 @@ export async function fetchCheckoutQuote(body:CheckoutQuoteRequest,signal?:Abort
   return one<CheckoutQuote>('/api/v1/checkout/quote',{method:'POST',json:body,signal});
 }
 
+export const remoteDisplayApi={
+ create:(shiftId:string)=>one<{id:string;token:string;expiresAt:number}>('/api/v1/display-pairs',{method:'POST',json:{shiftId}}),
+ publish:(id:string,body:unknown)=>one<{updated:boolean}>('/api/v1/display-pairs/'+encodeURIComponent(id)+'/publish',{method:'POST',json:body}),
+ revoke:(id:string)=>one<{revoked:boolean}>('/api/v1/display-pairs/'+encodeURIComponent(id)+'/revoke',{method:'POST',json:{}}),
+};
 export const liveApi: Api = {
   mode: 'live',
   me: async () => adoptMe(await one<Me | ServerSession>('/api/v1/auth/me')),

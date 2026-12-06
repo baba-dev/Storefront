@@ -43,9 +43,9 @@ export function cashSuggestions(totalMinor: number, currency: string, locale: st
 
 type SplitDraft = { id: string; method: TenderMethod; amountText: string; reference: string };
 
-export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, onSessionClosed, onStockConflict }: {
+export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, onSessionClosed, onStockConflict, onConfirmed }: {
   open: boolean; onClose: () => void; cart: CartState; scope: Required<Scope>; sessionId: string;
-  onFinished: () => void; onSessionClosed: () => void; onStockConflict: (details: unknown) => void;
+  onConfirmed?: (receipt:Receipt)=>void; onFinished: () => void; onSessionClosed: () => void; onStockConflict: (details: unknown) => void;
 }) {
   const { api, me, mode, accountId, organizationId, offlineSession } = useSession();
   const browserOnline = useConnectivity((s) => s.browserOnline);
@@ -238,6 +238,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     if (res.kind === 'confirmed') {
       setReceipt(res.receipt);
       setPhase('receipt');
+      onConfirmed?.(res.receipt);
       void qc.invalidateQueries({ queryKey: ['inventory'] });
       void qc.invalidateQueries({ queryKey: ['orders'] });
       void qc.invalidateQueries({ queryKey: ['report'] });
@@ -285,6 +286,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     if (res.outcome === 'confirmed') {
       setReceipt(res.receipt);
       setPhase('receipt');
+      onConfirmed?.(res.receipt);
       void qc.invalidateQueries({ queryKey: ['inventory'] });
       void qc.invalidateQueries({ queryKey: ['orders'] });
     } else if (res.outcome === 'busy') {

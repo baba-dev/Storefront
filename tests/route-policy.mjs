@@ -9,7 +9,7 @@ export const routePolicy=Object.fromEntries(Object.entries({
  public:[
   'POST /auth/register','POST /auth/login','POST /auth/verification/resend',
   'POST /auth/verify-email','POST /auth/forgot-password','POST /auth/reset-password',
-  'POST /auth/invitations/accept','POST /webhooks/woocommerce/:connectionId'
+  'POST /auth/invitations/accept','POST /webhooks/woocommerce/:connectionId','POST /display-pairs/view'
  ],
  session:[
   'GET /auth/me','POST /auth/logout','POST /auth/select-organization',
@@ -36,7 +36,7 @@ export const routePolicy=Object.fromEntries(Object.entries({
  'sales:create':['POST /checkout','POST /checkout/quote','GET /customers','POST /customers','GET /customers/:id'],
  'sales:read':['PATCH /customers/:id','GET /orders','GET /orders/:id','GET /orders/:id/receipt'],
  'sales:refund':['POST /orders/:id/returns','POST /offline-recovery/reviews'],
- 'register:open':['GET /register-sessions','POST /register-sessions/open','GET /register-sessions/active','POST /register-sessions/:id/drawer-open'],
+ 'register:open':['GET /register-sessions','POST /register-sessions/open','GET /register-sessions/active','POST /register-sessions/:id/drawer-open','POST /display-pairs','POST /display-pairs/:id/publish','POST /display-pairs/:id/revoke'],
  'register:close':[
   'GET /register-sessions/:id/summary','GET /register-sessions/:id/cash-movements','POST /register-sessions/:id/cash-movements',
   'POST /register-sessions/:id/close'
