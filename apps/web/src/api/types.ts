@@ -59,6 +59,7 @@ export type SerialItem = {
   warrantyMonths:number;note:string|null;receivedAt:string;soldOrderId:Id|null;soldAt:string|null;warrantyExpiresAt:string|null;
   productName?:string;variantName?:string;sku?:string|null;
 };
+export type BundleDefinition={variantId:Id;productName:string;variantName:string;sku:string|null;priceMinor:Money;components:Array<{variantId:Id;productName:string;variantName:string;sku:string|null;quantity:number}>};
 export type InventoryBatch = {
   id:Id;storeId:Id;variantId:Id;batchNumber:string;expiryAt:string|null;quantity:number;status:'active'|'quarantined'|'exhausted';
   note:string|null;receivedAt:string;productName?:string;variantName?:string;sku?:string|null;

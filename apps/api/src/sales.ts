@@ -372,6 +372,7 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
   const variants = new Map<string, SaleVariant>();
   const trackingModes = new Map<string,'none'|'serial'>();
   const batchTracking=new Map<string,boolean>();
+  const bundleFlags=new Map<string,boolean>();
   const costPool = new Map<string, { onHand: number; totalCostMinor: number; avgCostMinor: number; costMinor: number; priceBasisQuantity:number; trackStock: boolean }>();
   for (const value of chunks.flat()) {
     const vid = String(value.id);
@@ -401,6 +402,20 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
 }
 
 type CheckoutCatalog=Awaited<ReturnType<typeof checkoutCatalog>>;
+async function checkoutBundles(c:ApiContext,body:CheckoutQuoteRequest,storeId:string,catalog:CheckoutCatalog){
+ const p=principal(c), ids=[...catalog.bundleFlags].filter(([,enabled])=>enabled).map(([id])=>id);
+ const rows=ids.length?await c.env.DB.prepare(`SELECT bc.bundle_variant_id AS bundleVariantId,bc.component_variant_id AS variantId,bc.quantity,v.cost_minor AS costMinor,COALESCE(sb.quantity,0) AS onHand,COALESCE(sb.version,0) AS version,COALESCE(sb.total_cost_minor,0) AS totalCostMinor,COALESCE(sb.avg_cost_minor,0) AS avgCostMinor
+ FROM bundle_components bc JOIN variants v ON v.id=bc.component_variant_id AND v.organization_id=bc.organization_id
+ JOIN products pr ON pr.id=v.product_id AND pr.organization_id=v.organization_id AND pr.status='active'
+ LEFT JOIN stock_balances sb ON sb.organization_id=bc.organization_id AND sb.store_id=? AND sb.variant_id=bc.component_variant_id
+ WHERE bc.organization_id=? AND bc.bundle_variant_id IN (${ids.map(()=>'?').join(',')}) ORDER BY bc.bundle_variant_id,bc.component_variant_id`).bind(storeId,p.organizationId,...ids).all<{bundleVariantId:string;variantId:string;quantity:number;costMinor:number;onHand:number;version:number;totalCostMinor:number;avgCostMinor:number}>():{results:[]};
+ const components=new Map<string,typeof rows.results>();
+ const demand=new Map<string,number>();
+ for(const row of rows.results){components.set(row.bundleVariantId,[...(components.get(row.bundleVariantId)??[]),row]);if(!catalog.costPool.has(row.variantId))catalog.costPool.set(row.variantId,{onHand:Number(row.onHand),totalCostMinor:Number(row.totalCostMinor),avgCostMinor:Number(row.avgCostMinor),costMinor:Number(row.costMinor),priceBasisQuantity:1,trackStock:true});}
+ for(const line of body.lines){if(catalog.bundleFlags.get(line.variantId)){const parts=components.get(line.variantId);if(!parts?.length)fail('BUNDLE_EMPTY','Bundle has no active component definition.',409);for(const part of parts){const total=part.quantity*line.quantity+(demand.get(part.variantId)??0);if(!Number.isSafeInteger(total))fail('STOCK_OVERFLOW','Bundle quantity exceeds precision.',422);demand.set(part.variantId,total);}}else if(catalog.costPool.get(line.variantId)?.trackStock)demand.set(line.variantId,(demand.get(line.variantId)??0)+line.quantity);}
+ for(const [id,quantity] of demand)if((catalog.costPool.get(id)?.onHand??0)<quantity)fail('STOCK_CONFLICT','Insufficient component or direct stock for this sale.',409);
+ return {components,rows:rows.results};
+}
 async function checkoutBatches(c:ApiContext,body:CheckoutQuoteRequest,storeId:string,tracking:CheckoutCatalog['batchTracking']){
  const p=principal(c),ids=[...tracking].filter(([,on])=>on).map(([id])=>id);
  const rows=ids.length?await c.env.DB.prepare(`SELECT id,variant_id AS variantId,batch_number AS batchNumber,expiry_at AS expiryAt,quantity
@@ -425,9 +440,9 @@ async function checkoutSerials(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
  }
  return byId;
 }
-async function quoteSignature(c:ApiContext,body:CheckoutQuoteRequest,storeId:string,rounding:number,snapshot:CheckoutCatalog['snapshot'],expires:number,batches:Awaited<ReturnType<typeof checkoutBatches>>){
+async function quoteSignature(c:ApiContext,body:CheckoutQuoteRequest,storeId:string,rounding:number,snapshot:CheckoutCatalog['snapshot'],expires:number,batches:Awaited<ReturnType<typeof checkoutBatches>>,bundles:Awaited<ReturnType<typeof checkoutBundles>>['rows']){
  const p=principal(c),encoder=new TextEncoder();
- const value=JSON.stringify(['storefront-checkout-quote-v1',p.organizationId,p.userId,storeId,body.registerSessionId,body.idempotencyKey,body.customerId??null,body.lines.map(l=>[l.variantId,l.quantity,l.discountMinor??0,...(l.serialItemIds?.length?[l.serialItemIds]:[])]),rounding,snapshot,expires,batches]);
+ const value=JSON.stringify(['storefront-checkout-quote-v1',p.organizationId,p.userId,storeId,body.registerSessionId,body.idempotencyKey,body.customerId??null,body.lines.map(l=>[l.variantId,l.quantity,l.discountMinor??0,...(l.serialItemIds?.length?[l.serialItemIds]:[])]),rounding,snapshot,expires,batches,bundles]);
  const key=await crypto.subtle.importKey('raw',encoder.encode(pepper(c)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
  return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
 }
@@ -440,11 +455,12 @@ sales.post('/checkout/quote',async c=>{
  const rounding=Number(org?.rounding??0),catalog=await checkoutCatalog(c,body,session.storeId);
  await checkoutSerials(c,body,session.storeId,catalog.trackingModes);
  const batches=await checkoutBatches(c,body,session.storeId,catalog.batchTracking);
+ const bundles=await checkoutBundles(c,body,session.storeId,catalog);
  let quote:ReturnType<typeof quoteSale>;
  try{quote=quoteSale(body.lines,catalog.variants,{method:'cash',amountMinor:Number.MAX_SAFE_INTEGER},{cashRoundingMinor:0});}
  catch(e){const msg=e instanceof Error?e.message:'Invalid quote';if(msg.includes('INSUFFICIENT_STOCK'))fail('STOCK_CONFLICT','Insufficient inventory for this sale.',409);fail('INVALID_CHECKOUT',msg,422);}
  const expiresAt=now()+300;
- const sig=await quoteSignature(c,body,session.storeId,rounding,catalog.snapshot,expiresAt,batches);
+ const sig=await quoteSignature(c,body,session.storeId,rounding,catalog.snapshot,expiresAt,batches,bundles.rows);
  return c.json(asData({quoteToken:expiresAt+'.'+sig,expiresAt,currency:quote!.currency,cashRoundingMinor:rounding,...quote!.totals,lines:quote!.lines.map(l=>({variantId:l.variantId,quantity:l.quantity,unitPriceMinor:l.unitPriceMinor,discountMinor:l.discountMinor,taxMinor:l.taxMinor,taxMode:l.taxMode,totalMinor:l.totalMinor}))}));
 });
 
@@ -483,13 +499,15 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
     c.env.DB.prepare('SELECT name,code,timezone FROM stores WHERE id=? AND organization_id=?')
       .bind(session.storeId, p.organizationId).first<{ name: string; code: string | null; timezone: string }>(),
   ]);
-  const {variants,trackingModes,batchTracking,costPool,snapshot}=await checkoutCatalog(c,body,session.storeId);
+  const catalog=await checkoutCatalog(c,body,session.storeId);
+  const {variants,trackingModes,batchTracking,costPool,snapshot}=catalog;
+  const bundles=await checkoutBundles(c,body,session.storeId,catalog),bundleComponents=bundles.components;
   const lineBatchAllocations=await checkoutBatches(c,body,session.storeId,batchTracking);
   const serialById=await checkoutSerials(c,body,session.storeId,trackingModes);
   if(body.quoteToken){
     const [expiry,signature]=body.quoteToken.split('.'),expires=Number(expiry);
     if(expires<now())fail('QUOTE_EXPIRED','The original payment quote expired. Verify any payment already received before starting a new sale.',409);
-    const expected=await quoteSignature(c,body,session.storeId,Number(orgRow?.cashRoundingMinor??0),snapshot,expires,lineBatchAllocations);
+    const expected=await quoteSignature(c,body,session.storeId,Number(orgRow?.cashRoundingMinor??0),snapshot,expires,lineBatchAllocations,bundles.rows);
     if(!equalSignature(expected,signature??''))fail('QUOTE_CHANGED','The original cart, price, tax or stock quote changed. Reconcile any payment already received.',409);
   }
   let quote: ReturnType<typeof quoteSale>;
@@ -565,7 +583,7 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
          LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.variant_id=v.id AND sb.store_id=?
          WHERE v.organization_id=? AND v.id=json_extract(j.value,'$.id') AND v.price_minor=json_extract(j.value,'$.price')
           AND v.tax_rate_bps=json_extract(j.value,'$.tax') AND v.tax_mode=json_extract(j.value,'$.mode')
-          AND v.currency=json_extract(j.value,'$.currency') AND v.track_stock=json_extract(j.value,'$.tracked') AND v.tracking_mode=json_extract(j.value,'$.tracking') AND v.batch_tracking=json_extract(j.value,'$.batch') AND v.measurement_mode=json_extract(j.value,'$.measurement') AND v.quantity_scale=json_extract(j.value,'$.scale') AND v.price_basis_quantity=json_extract(j.value,'$.basis') AND v.quantity_step=json_extract(j.value,'$.step') AND v.unit=json_extract(j.value,'$.unit')
+          AND v.currency=json_extract(j.value,'$.currency') AND v.track_stock=json_extract(j.value,'$.tracked') AND v.tracking_mode=json_extract(j.value,'$.tracking') AND v.batch_tracking=json_extract(j.value,'$.batch') AND v.is_bundle=json_extract(j.value,'$.bundle') AND v.measurement_mode=json_extract(j.value,'$.measurement') AND v.quantity_scale=json_extract(j.value,'$.scale') AND v.price_basis_quantity=json_extract(j.value,'$.basis') AND v.quantity_step=json_extract(j.value,'$.step') AND v.unit=json_extract(j.value,'$.unit')
           AND v.name=json_extract(j.value,'$.name') AND v.sku IS json_extract(j.value,'$.sku') AND v.cost_minor=json_extract(j.value,'$.cost')
           AND (?=0 OR (COALESCE(sb.version,0)=json_extract(j.value,'$.version') AND COALESCE(sb.quantity,0)=json_extract(j.value,'$.available')
           AND COALESCE(sb.total_cost_minor,0)=json_extract(j.value,'$.pool') AND COALESCE(sb.avg_cost_minor,0)=json_extract(j.value,'$.avg')))))
@@ -593,6 +611,13 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
       statements.push(c.env.DB.prepare('INSERT INTO order_item_serials(order_item_id,serial_item_id,organization_id,store_id,identifier_snapshot,warranty_expires_at) VALUES(?,?,?,?,?,?)').bind(orderItemId,serial.id,p.organizationId,session.storeId,serial.identifier,warrantyExpiresAt));
     }
     for(const batch of lineBatchAllocations[idx]??[])statements.push(c.env.DB.prepare('INSERT INTO order_item_batches(order_item_id,batch_id,organization_id,store_id,quantity,batch_number_snapshot,expiry_at_snapshot) VALUES(?,?,?,?,?,?,?)').bind(orderItemId,batch.id,p.organizationId,session.storeId,batch.quantity,batch.batchNumber,batch.expiryAt));
+    for(const component of cogs.components){
+      statements.push(c.env.DB.prepare(`INSERT INTO order_item_bundle_components
+        (order_item_id,organization_id,component_variant_id,quantity_per_bundle,total_quantity,unit_cost_minor_snapshot,cogs_total_minor)
+        VALUES(?,?,?,?,?,?,?)`).bind(orderItemId,p.organizationId,component.variantId,component.quantityPerBundle,component.totalQuantity,component.unitCostMinor,component.cogsTotalMinor));
+      statements.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .bind(apiId(),p.organizationId,session.storeId,component.variantId,-component.totalQuantity,'bundle_sale',orderId,component.unitCostMinor,-component.cogsTotalMinor,timestamp));
+    }
     if (variants.get(line.variantId)?.trackStock) {
       statements.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
         .bind(apiId(), p.organizationId, session.storeId, line.variantId, -line.quantity, 'sale', orderId, cogs.unitCostMinor, -cogs.cogsTotalMinor, timestamp));
@@ -746,14 +771,23 @@ async function loadOrder(c: ApiContext, orderId: string) {
  FROM order_item_batches ob LEFT JOIN refund_items ri ON ri.order_item_id=ob.order_item_id LEFT JOIN refund_item_batches rb ON rb.refund_item_id=ri.id AND rb.batch_id=ob.batch_id
  WHERE ob.organization_id=? AND ob.order_item_id IN(SELECT id FROM order_items WHERE order_id=?) GROUP BY ob.order_item_id,ob.batch_id,ob.batch_number_snapshot,ob.expiry_at_snapshot,ob.quantity`).bind(p.organizationId,orderId).all<{orderItemId:string;id:string;batchNumber:string;expiryAt:number|null;quantity:number;returnedQuantity:number}>();
   const byBatch=new Map<string,typeof batches.results>();for(const b of batches.results)byBatch.set(b.orderItemId,[...(byBatch.get(b.orderItemId)??[]),b]);
-  return { ...order, items:(items.results as Record<string,unknown>[]).map(item=>({...item,serials:byItem.get(String(item.id))??[],batches:byBatch.get(String(item.id))??[]})),payments:payments.results };
+  const bundleParts=await c.env.DB.prepare(`SELECT oibc.order_item_id AS orderItemId,oibc.component_variant_id AS variantId,
+    oibc.quantity_per_bundle AS quantityPerBundle,oibc.total_quantity AS totalQuantity,oibc.unit_cost_minor_snapshot AS unitCostMinor,
+    oibc.cogs_total_minor AS cogsTotalMinor,v.sku,p.name AS productName,v.name AS variantName
+    FROM order_item_bundle_components oibc JOIN variants v ON v.id=oibc.component_variant_id AND v.organization_id=oibc.organization_id
+    JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
+    WHERE oibc.organization_id=? AND oibc.order_item_id IN (SELECT id FROM order_items WHERE order_id=?)`)
+    .bind(p.organizationId,orderId).all<{orderItemId:string;variantId:string;quantityPerBundle:number;totalQuantity:number;unitCostMinor:number;cogsTotalMinor:number;sku:string|null;productName:string;variantName:string}>();
+  const bundleByItem=new Map<string,typeof bundleParts.results>();
+  for(const component of bundleParts.results)bundleByItem.set(component.orderItemId,[...(bundleByItem.get(component.orderItemId)??[]),component]);
+  return { ...order, items:(items.results as Record<string,unknown>[]).map(item=>({...item,serials:byItem.get(String(item.id))??[],batches:byBatch.get(String(item.id))??[],bundleComponents:bundleByItem.get(String(item.id))??[]})),payments:payments.results };
 }
 
 function stripOrderCosts(order: Awaited<ReturnType<typeof loadOrder>>, role: string) {
   if (role !== 'cashier') return order;
   return {
     ...order,
-    items: (order.items as Record<string, unknown>[]).map(({ costMinorSnapshot, cogsTotalMinor, ...rest }) => rest),
+    items: (order.items as Record<string, unknown>[]).map(({ costMinorSnapshot, cogsTotalMinor, bundleComponents, ...rest }) => ({...rest,bundleComponents:Array.isArray(bundleComponents)?bundleComponents.map(({unitCostMinor,cogsTotalMinor,...part})=>part):[]})),
   };
 }
 
@@ -873,7 +907,7 @@ async function prepareReturn(c:ApiContext,orderId:string,body:z.infer<typeof ret
   const itemMap = new Map((order.items as Record<string, unknown>[]).map(item => [String(item.id), item]));
   const returned = new Map((order.items as Record<string, unknown>[]).map(item => [String(item.id), Number(item.returnedQuantity ?? 0)]));
   let totalMinor = 0, taxRefundMinor = 0, cogsReversedMinor = 0;
-  const allocations: { item: Record<string, unknown>; quantity: number; before: number; restock: boolean; serialItemIds:string[]; batches:{id:string;quantity:number}[]; amountMinor: number; taxMinor: number; cogsMinor: number }[] = [];
+  const allocations: { item: Record<string, unknown>; quantity: number; before: number; restock: boolean; serialItemIds:string[]; batches:{id:string;quantity:number}[]; bundleComponents:{variantId:string;quantity:number;unitCostMinor:number;cogsMinor:number}[]; amountMinor: number; taxMinor: number; cogsMinor: number }[] = [];
   for (const requested of body.items) {
     const line = itemMap.get(requested.orderItemId);
     if (!line) fail('NOT_FOUND', 'Order item not found.', 404);
@@ -898,7 +932,7 @@ async function prepareReturn(c:ApiContext,orderId:string,body:z.infer<typeof ret
     if (requested.restock && line.variantId) cogsReversedMinor += cogsMinor;
     if (!Number.isSafeInteger(totalMinor) || !Number.isSafeInteger(taxRefundMinor) || !Number.isSafeInteger(cogsReversedMinor))
       fail('AMOUNT_OVERFLOW', 'Refund exceeds supported currency precision.', 422);
-    allocations.push({ item: line, quantity: requested.quantity, before, restock: requested.restock, serialItemIds:requested.serialItemIds??[],batches:returnBatches(line,requested), ...allocation!, cogsMinor });
+    allocations.push({ item: line, quantity: requested.quantity, before, restock: requested.restock, serialItemIds:requested.serialItemIds??[],batches:returnBatches(line,requested),bundleComponents:returnedBundleComponents, ...allocation!, cogsMinor });
   }
   const payable=await returnPayable(c,order,body.items,body.method==='original');
   if(body.method==='original'&&(body.expectedRefundMinor===undefined||!body.expectedPayouts||body.expectedRefundMinor!==payable.amountMinor||JSON.stringify(body.expectedPayouts)!==JSON.stringify(payable.payouts)))fail('REFUND_QUOTE_CHANGED','Refund quote changed. Reconcile any payout already made before retrying.',409);
@@ -943,6 +977,9 @@ async function prepareReturn(c:ApiContext,orderId:string,body:z.infer<typeof ret
       ).bind(apiId(), p.organizationId, order.storeId, entry.item.variantId, entry.quantity, 'return', refundId, unitCostMinor, entry.cogsMinor, timestamp));
     }
     for(const batch of entry.batches)stmts.push(c.env.DB.prepare('INSERT INTO refund_item_batches(refund_item_id,batch_id,organization_id,quantity) VALUES(?,?,?,?)').bind(refundItemId,batch.id,p.organizationId,batch.quantity));
+    if(entry.restock)for(const component of entry.bundleComponents)stmts.push(c.env.DB.prepare(
+      'INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .bind(apiId(),p.organizationId,order.storeId,component.variantId,component.quantity,'bundle_return',refundId,component.unitCostMinor,component.cogsMinor,timestamp));
     for(const serialId of entry.serialItemIds)stmts.push(c.env.DB.prepare('INSERT INTO refund_item_serials(refund_item_id,order_item_id,serial_item_id,organization_id) VALUES(?,?,?,?)').bind(refundItemId,entry.item.id,serialId,p.organizationId));
   }
   stmts.push(c.env.DB.prepare(`UPDATE orders

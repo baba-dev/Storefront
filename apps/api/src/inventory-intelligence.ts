@@ -325,7 +325,7 @@ inventoryIntelligence.post('/inventory/serials',async c=>{
     WHERE v.id=? AND v.organization_id=?`).bind(body.storeId,body.storeId,body.variantId,p.organizationId).first<{trackStock:number;batchTracking:number;measurementMode:string;bundleComponent:number;onHand:number;activeSerials:number}>();
   if(!variant)fail('NOT_FOUND','Item or store stock was not found.',404);
   if(!variant.trackStock)fail('UNTRACKED_STOCK_MOVEMENT','Enable stock tracking before registering exact units.',409);
-  if(variant.batchTracking||variant.measurementMode==='weighted')fail('TRACKING_MODE_CONFLICT','Serial and batch tracking are mutually exclusive.',409);
+  if(variant.batchTracking||variant.measurementMode==='weighted'||variant.bundleComponent)fail('TRACKING_MODE_CONFLICT','Serial and batch tracking are mutually exclusive.',409);
   if(Number(variant.activeSerials)+body.identifiers.length>Number(variant.onHand))fail('SERIAL_STOCK_MISMATCH','Registered in-stock identifiers cannot exceed stock on hand.',409);
   const ts=now(),created=body.identifiers.map((identifier,index)=>({id:apiId(),identifier,key:keys[index]!}));
   const stmts:D1PreparedStatement[]=[c.env.DB.prepare("UPDATE variants SET tracking_mode='serial' WHERE id=? AND organization_id=?").bind(body.variantId,p.organizationId)];
@@ -475,6 +475,62 @@ inventoryIntelligence.put('/catalog/variants/:id/measurement',async c=>{
       .bind(apiId(),p.organizationId,p.userId,'catalog.measurement.updated',variantId,JSON.stringify(body),ts)
   ]);}catch(error){sqlError(error);}
   return c.json(asData({variantId,...body,quantityScale:weighted?1000:1,priceBasisQuantity:weighted?1000:1}));
+});
+
+async function bundleDefinitions(c:ApiContext,bundleId=''){
+  const p=principal(c);
+  const bundles=await c.env.DB.prepare(`SELECT v.id AS variantId,v.sku,v.price_minor AS priceMinor,p.name AS productName,v.name AS variantName
+    FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
+    WHERE v.organization_id=? AND v.is_bundle=1 AND (?='' OR v.id=?) ORDER BY p.name,v.name`).bind(p.organizationId,bundleId,bundleId)
+    .all<Record<string,unknown>>();
+  const components=await c.env.DB.prepare(`SELECT bc.bundle_variant_id AS bundleVariantId,bc.component_variant_id AS variantId,bc.quantity,
+    p.name AS productName,v.name AS variantName,v.sku FROM bundle_components bc
+    JOIN variants v ON v.id=bc.component_variant_id AND v.organization_id=bc.organization_id
+    JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
+    WHERE bc.organization_id=? AND (?='' OR bc.bundle_variant_id=?) ORDER BY p.name,v.name`).bind(p.organizationId,bundleId,bundleId)
+    .all<Record<string,unknown>>();
+  return bundles.results.map(bundle=>({...bundle,components:components.results.filter(row=>row.bundleVariantId===bundle.variantId)}));
+}
+inventoryIntelligence.get('/catalog/bundles',async c=>{requirePermission(c,'catalog:read');return c.json(asData(await bundleDefinitions(c)));});
+
+inventoryIntelligence.put('/catalog/variants/:id/bundle',async c=>{
+  const p=requirePermission(c,'catalog:write'),bundleId=c.req.param('id');
+  const body=parseBody(await jsonBody(c),z.object({components:z.array(z.object({variantId:id,quantity:z.number().int().positive().max(100000)})).min(1).max(50)}));
+  if(new Set(body.components.map(item=>item.variantId)).size!==body.components.length)fail('DUPLICATE_BUNDLE_COMPONENT','A component can appear only once.',422);
+  if(body.components.some(item=>item.variantId===bundleId))fail('INVALID_BUNDLE_COMPONENT','A bundle cannot contain itself.',422);
+  const bundle=await c.env.DB.prepare(`SELECT v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,v.measurement_mode AS measurementMode,
+    COALESCE((SELECT SUM(sb.quantity) FROM stock_balances sb WHERE sb.organization_id=v.organization_id AND sb.variant_id=v.id),0) AS onHand,
+    EXISTS(SELECT 1 FROM bundle_components bc WHERE bc.organization_id=v.organization_id AND bc.component_variant_id=v.id) AS usedAsComponent
+    FROM variants v WHERE v.id=? AND v.organization_id=?`).bind(bundleId,p.organizationId)
+    .first<{trackingMode:string;batchTracking:number;measurementMode:string;onHand:number;usedAsComponent:number}>();
+  if(!bundle)fail('NOT_FOUND','Bundle item not found.',404);
+  if(Number(bundle.onHand)!==0)fail('BUNDLE_STOCK_EXISTS','A bundle cannot hold stock. Adjust its existing quantity to zero first.',409);
+  if(bundle.trackingMode==='serial'||bundle.batchTracking||bundle.measurementMode==='weighted'||bundle.usedAsComponent)fail('TRACKING_MODE_CONFLICT','A bundle cannot be serialized, batched, weighted or nested inside another bundle.',409);
+  const placeholders=body.components.map(()=>'?').join(',');
+  const valid=await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
+    WHERE v.organization_id=? AND v.id IN (${placeholders}) AND v.track_stock=1 AND v.is_bundle=0
+      AND v.tracking_mode='none' AND v.batch_tracking=0 AND v.measurement_mode='unit' AND p.status='active'`)
+    .bind(p.organizationId,...body.components.map(item=>item.variantId)).first<{n:number}>();
+  if(Number(valid?.n??0)!==body.components.length)fail('INVALID_BUNDLE_COMPONENT','Components must be active, whole-unit, stock-tracked items without serial or batch tracking.',422);
+  const ts=now(),stmts:D1PreparedStatement[]=[
+    c.env.DB.prepare('UPDATE variants SET is_bundle=1,track_stock=0 WHERE id=? AND organization_id=?').bind(bundleId,p.organizationId),
+    c.env.DB.prepare('DELETE FROM bundle_components WHERE organization_id=? AND bundle_variant_id=?').bind(p.organizationId,bundleId)
+  ];
+  for(const component of body.components)stmts.push(c.env.DB.prepare('INSERT INTO bundle_components(organization_id,bundle_variant_id,component_variant_id,quantity,created_at) VALUES(?,?,?,?,?)').bind(p.organizationId,bundleId,component.variantId,component.quantity,ts));
+  stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)').bind(apiId(),p.organizationId,p.userId,'catalog.bundle.updated',bundleId,JSON.stringify(body),ts));
+  try{await c.env.DB.batch(stmts);}catch(error){if(String(error).includes('INVALID_BUNDLE_COMPONENT'))fail('INVALID_BUNDLE_COMPONENT','A component became ineligible before the bundle was saved.',409);sqlError(error);}
+  return c.json(asData((await bundleDefinitions(c,bundleId))[0]),200);
+});
+
+inventoryIntelligence.delete('/catalog/variants/:id/bundle',async c=>{
+  const p=requirePermission(c,'catalog:write'),bundleId=c.req.param('id'),ts=now();
+  const result=await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM bundle_components WHERE organization_id=? AND bundle_variant_id=?').bind(p.organizationId,bundleId),
+    c.env.DB.prepare('UPDATE variants SET is_bundle=0,track_stock=1 WHERE id=? AND organization_id=? AND is_bundle=1').bind(bundleId,p.organizationId),
+    c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) SELECT ?,?,?,\'catalog.bundle.disabled\',?,? WHERE changes()=1').bind(apiId(),p.organizationId,p.userId,bundleId,ts)
+  ]);
+  if(Number(result[1]?.meta.changes??0)!==1)fail('NOT_FOUND','Bundle not found.',404);
+  return c.json(asData({variantId:bundleId,isBundle:false}));
 });
 
 const bulkEditSchema=z.object({
