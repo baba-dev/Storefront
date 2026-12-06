@@ -718,3 +718,16 @@ export const offlineRecoveryApi = {
     one<{ id: string; resolution: string; alreadyReviewed: boolean }>(
       '/api/v1/offline-recovery/reviews', { method: 'POST', json: body }),
 };
+
+export type ExchangeRequest={
+ idempotencyKey:string;items:{orderItemId:string;quantity:number;restock:boolean}[];reason:string;
+ expectedRefundMinor:number;expectedPayouts:import('./types').ReturnQuote['payouts'];
+ replacement:import('@storefront/contracts').CheckoutRequest;settlementConfirmed:true;externalSettlementAttested?:boolean;
+};
+export type ExchangeResult={id:string;originalOrderId:string;replacement:{id:string;orderNumber:string;totalMinor:number};refund:{id:string;amountMinor:number};cashNetMinor:number};
+export type ExchangeLink={id:string;originalOrderId:string;replacementOrderId:string;originalOrderNumber:string;replacementOrderNumber:string;refundId:string;createdAt:number};
+export const exchangeApi={
+ commit:(orderId:string,body:ExchangeRequest)=>one<ExchangeResult>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchanges',{method:'POST',idempotencyKey:body.idempotencyKey,json:body}),
+ links:(orderId:string)=>one<ExchangeLink[]>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchanges'),
+ review:(orderId:string,body:{idempotencyKey:string;resolution:'settlement_not_made'|'settlement_reconciled_outside_storefront';note:string})=>one<{id:string;alreadyReviewed:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchange-reviews',{method:'POST',idempotencyKey:body.idempotencyKey,json:body}),
+};

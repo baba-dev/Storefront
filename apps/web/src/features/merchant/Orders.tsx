@@ -16,7 +16,8 @@ import { ReceiptActions } from '../register/Receipt';
 import { useLineLabels } from '../../lib/useLineLabels';
 import { offlineDB, pendingReturnKey, listPendingReturns, putPendingReturn, finishPendingReturn, useLiveQuery, type PendingReturn } from '../../lib/offline-db';
 import { StorefrontApiError } from '../../lib/api';
-import { fetchReturnQuote,reviewReturn } from '../../api/live';
+import { fetchReturnQuote,reviewReturn,exchangeApi } from '../../api/live';
+import { ExchangeDialog,isPendingExchange } from './ExchangeDialog';
 
 export const statusTone = (s: Order['status']): Tone => s === 'completed' ? 'success' : s === 'partially_returned' ? 'warn' : s === 'returned' || s === 'voided' ? 'danger' : 'info';
 const statusLabel = (s: Order['status']) => s.replace('_', ' ');
@@ -43,7 +44,7 @@ export function Orders() {
   return (
     <div className="page">
       <PageHead title="Sales & orders" subtitle={lookup ? 'Find the original sale, then choose Return items.' : 'Every sale recorded by the server for this store.'} />
-      {can('sales:refund')&&pending.length>0?<Banner tone="warn" title="Refund recovery required"><ul className="list">{pending.map(row=><li key={row.key}><Link to={'/orders/'+row.orderId}>Recover {row.orderNumber}</Link></li>)}</ul>Do not pay out again. Recover the original request.</Banner>:null}
+      {can('sales:refund')&&pending.length>0?<Banner tone="warn" title="Refund or exchange recovery required"><ul className="list">{pending.map(row=><li key={row.key}><Link to={'/orders/'+row.orderId}>Recover {row.orderNumber}</Link></li>)}</ul>Do not pay out again. Recover the original request.</Banner>:null}
       {lookup ? <Banner tone="info" title="Returns.">Search by receipt number or customer, open the sale and choose “Return items”.</Banner> : null}
       <Panel flush>
         <div className="toolbar">
@@ -116,6 +117,7 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
         if(verified.user.id!==accountId||verified.organization?.id!==organizationId)throw new StorefrontApiError('REFUND_SCOPE_CHANGED','Sign in to the original business and operator.',403);
         const existing=await offlineDB.pendingReturns.get(pendingReturnKey(accountId,organizationId,order.id));
         if(existing){
+          if(isPendingExchange(existing))throw Error('Recover the saved exchange before starting a refund.');
           saved.current=existing;setUnknown(true);
           const original=JSON.parse(existing.bodyJson) as ReturnBody;
           if(original.idempotencyKey!==existing.idempotencyKey)throw new StorefrontApiError('RETURN_JOURNAL_CORRUPT','Saved refund reference is inconsistent. Do not issue another refund.',409);
@@ -190,6 +192,9 @@ export function OrderDetail() {
   const receipt = useQuery({ queryKey: ['receipt', id, order.data?.status, order.data?.payments.length], enabled: false, queryFn: () => api.getReceipt(id) });
   const [rcpt, setRcpt] = useState(false);
   const [ret, setRet] = useState(false);
+  const [exchange,setExchange]=useState(false);
+  const exchangePending=isPendingExchange(pending);
+  const links=useQuery({queryKey:['exchanges',id],queryFn:()=>exchangeApi.links(id),enabled:mode==='live'&&can('sales:read')&&!!id,retry:false});
   const labelOf = useLineLabels(order.data?.lines ?? []);
 
   return (
@@ -201,7 +206,7 @@ export function OrderDetail() {
           <>
             <PageHead eyebrow={formatDateTime(o.createdAt)} title={`Order ${o.number}`} subtitle={<><StatusBadge tone={statusTone(o.status)}>{statusLabel(o.status)}</StatusBadge> {o.customerName ? `· ${o.customerName}` : '· Walk-in customer'}{o.cashier ? ` · cashier ${o.cashier}` : ''}</>}
               actions={<><Button variant="secondary" icon={<Printer size={18} aria-hidden />} onClick={async () => { await receipt.refetch(); setRcpt(true); }} loading={receipt.isFetching}>Receipt</Button>
-                {can('sales:refund') ? <Button variant="secondary" icon={<RotateCcw size={18} aria-hidden />} disabled={fullyReturned&&!pending} onClick={() => setRet(true)}>{pending?'Recover refund':'Return items'}</Button> : null}</>} />
+                {can('sales:refund')&&!exchangePending ? <Button variant="secondary" icon={<RotateCcw size={18} aria-hidden />} disabled={fullyReturned&&!pending} onClick={() => setRet(true)}>{pending?'Recover refund':'Return items'}</Button> : null}{mode==='live'&&can('sales:refund')&&can('sales:create')&&(!pending||exchangePending)?<Button variant="secondary" disabled={fullyReturned&&!exchangePending} onClick={()=>setExchange(true)}>{exchangePending?'Recover exchange':'Exchange items'}</Button>:null}</>} />
             {receipt.isError ? <ErrorPanel error={receipt.error} /> : null}
             <div className="grid-2">
               <Panel title="Items" flush>
@@ -217,7 +222,9 @@ export function OrderDetail() {
                 <Panel title="Payments"><ul className="list">{o.payments.map((p) => <li key={p.id}><span>{p.amountMinor < 0 ? 'Refund · ' : ''}{tenderLabel[p.method]}{p.reference ? <small style={{ display: 'block' }}>Ref: {p.reference}</small> : null}{p.confirmedBy === 'cashier' && p.method !== 'cash' ? <small style={{ display: 'block' }}>Confirmed manually by cashier</small> : null}</span><span className="mono">{fmt(p.amountMinor)}</span></li>)}</ul></Panel>
               </div>
             </div>
-            <ReturnDialog order={o} open={ret} pending={pending} onClose={() => setRet(false)} />
+            {links.data?.length?<Panel title="Linked exchanges"><ul className="list">{links.data.map(e=><li key={e.id}><span>{e.originalOrderId===o.id?'Replacement sale':'Original sale'}</span><Link to={'/orders/'+(e.originalOrderId===o.id?e.replacementOrderId:e.originalOrderId)}>{e.originalOrderId===o.id?e.replacementOrderNumber:e.originalOrderNumber}</Link></li>)}</ul></Panel>:null}
+            <ReturnDialog order={o} open={ret&&!exchangePending} pending={exchangePending?null:pending} onClose={() => setRet(false)} />
+            <ExchangeDialog order={o} open={exchange} pending={exchangePending?pending:null} onClose={()=>setExchange(false)} />
             <Dialog wide open={rcpt && !!receipt.data} onClose={() => setRcpt(false)} title="Receipt" footer={<Button onClick={() => setRcpt(false)}>Close</Button>}>{receipt.data ? <ReceiptActions receipt={receipt.data} /> : null}</Dialog>
           </>
         );

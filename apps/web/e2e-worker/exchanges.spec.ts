@@ -22,3 +22,18 @@ test('exchange commits linked sale and refund exactly once and rolls back stale 
  await post(request,path+'/exchanges',second,m,409,key2);
  expect((await get<{data:{orderCount:number;refundedMinor:number}}>(request,'/reports/summary')).data).toMatchObject({orderCount:2,refundedMinor:2500});
 });
+
+test('cash drawer rejection rolls back the replacement sale, refund and inventory together',async({request})=>{
+ const m=await registerMerchant(request,'Exchange Batch Rollback'),orig=await createStockedVariant(request,m,1),next=await createStockedVariant(request,m,1),old=await openRegister(request,m,0);
+ const sold=checkoutPayload(old,orig),sale=await post<{data:{id:string}}>(request,'/checkout',sold,m,201,sold.idempotencyKey);
+ const closeKey=crypto.randomUUID();await post(request,'/register-sessions/'+old+'/close',{closingCashMinor:2500,idempotencyKey:closeKey},m,200,closeKey);
+ const shift=await openRegister(request,m,0),path='/orders/'+sale.data.id,order=await get<{data:{items:{id:string}[]}}>(request,path);
+ const items=[{orderItemId:order.data.items[0]!.id,quantity:1,restock:true}],refund=await post<{data:{amountMinor:number;payouts:unknown[]}}>(request,path+'/return-quote',{items},m,200);
+ const key=crypto.randomUUID(),lines=[{variantId:next,quantity:1}],quote=await post<{data:{quoteToken:string;totalMinor:number}}>(request,'/checkout/quote',{idempotencyKey:key,registerSessionId:shift,lines},m,200);
+ const body={idempotencyKey:key,items,reason:'Return for replacement',expectedRefundMinor:refund.data.amountMinor,expectedPayouts:refund.data.payouts,settlementConfirmed:true,externalSettlementAttested:true,replacement:{idempotencyKey:key,registerSessionId:shift,lines,quoteToken:quote.data.quoteToken,expectedPayableMinor:quote.data.totalMinor,tender:{method:'external_card',amountMinor:quote.data.totalMinor,attestedByCashier:true}}};
+ await post(request,path+'/exchanges',body,m,409,key);
+ expect((await get<{data:{orderCount:number;refundedMinor:number}}>(request,'/reports/summary')).data).toMatchObject({orderCount:1,refundedMinor:0});
+ const inventory=(await get<{data:{variantId:string;quantity:number}[]}>(request,'/inventory?storeId='+m.storeId)).data;
+ expect(inventory.find(x=>x.variantId===orig)?.quantity).toBe(0);expect(inventory.find(x=>x.variantId===next)?.quantity).toBe(1);
+ expect((await get<{data:unknown[]}>(request,path+'/exchanges')).data).toHaveLength(0);
+});
