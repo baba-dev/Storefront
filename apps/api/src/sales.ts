@@ -727,14 +727,15 @@ async function returnPayable(c:ApiContext,order:Awaited<ReturnType<typeof loadOr
   const paid=(order.payments as Record<string,unknown>[]).map(p=>({method:p.method as RefundPayout['method'],amountMinor:Number(p.amountMinor)}));
   try{payouts=allocateOriginalTenderRefund(amountMinor,paid,already.results);}catch{return fail('REFUND_TENDER_CAPACITY','Original tender balances cannot cover this refund; manager reconciliation is required.',409);}
  }
- return {amountMinor,roundingMinor:amountMinor-rawMinor,payouts};
+ return {amountMinor,roundingMinor:amountMinor-rawMinor,payouts,priorRefundMinor:Number(history?.amount??0)};
 }
 sales.post('/orders/:id/return-quote',async c=>{
  const p=requirePermission(c,'sales:refund'),body=parseBody(await jsonBody(c),z.object({items:returnItemsSchema}));
  const order=await loadOrder(c,c.req.param('id'));
  // loadOrder and role guard bind the quote to the current business.
  void p;
- return c.json(asData(await returnPayable(c,order,body.items,true)));
+ const {amountMinor,roundingMinor,payouts}=await returnPayable(c,order,body.items,true);
+ return c.json(asData({amountMinor,roundingMinor,payouts}));
 });
 
 const returnRequestSchema=z.object({
@@ -820,7 +821,17 @@ async function prepareReturn(c:ApiContext,orderId:string,body:z.infer<typeof ret
     taxMinor: taxRefundMinor, method: body.method, refundVerification: 'cashier_attested',
     cashSessionId: hasCash||body.method==='cash' ? body.registerSessionId : null, createdAt: timestamp,
   });
-  stmts.push(c.env.DB.prepare('INSERT INTO checkout_key_fences(organization_id,request_key,kind,created_at) VALUES(?,?,?,?)').bind(p.organizationId,fenceKey,'checkout',timestamp));
+  // Guard the whole original-order refund snapshot, not just the selected items.
+  // Otherwise concurrent disjoint returns can both miss the final rounding adjustment.
+  stmts.push(c.env.DB.prepare(`INSERT INTO checkout_key_fences(organization_id,request_key,kind,created_at)
+   VALUES(?,?,CASE WHEN EXISTS(SELECT 1 FROM orders WHERE id=? AND organization_id=? AND status IN ('completed','partially_returned'))
+   AND COALESCE((SELECT SUM(amount_minor) FROM refunds WHERE order_id=? AND organization_id=?),0)=?
+   AND NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(
+    SELECT 1 FROM order_items oi LEFT JOIN returned_quantities rq ON rq.order_item_id=oi.id
+    WHERE oi.order_id=? AND oi.id=json_extract(j.value,'$.id') AND COALESCE(rq.quantity,0)=json_extract(j.value,'$.quantity')))
+   THEN 'checkout' ELSE 'stale_refund' END,?)`)
+   .bind(p.organizationId,fenceKey,order.id,p.organizationId,order.id,p.organizationId,payable.priorRefundMinor,
+    JSON.stringify([...returned].map(([id,quantity])=>({id,quantity}))),order.id,timestamp));
   stmts.push(c.env.DB.prepare(
     'INSERT INTO refunds(id,organization_id,order_id,actor_id,amount_minor,reason,method,cash_session_id,cogs_reversed_minor,created_at,rounding_minor) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
   ).bind(refundId, p.organizationId, order.id, p.userId, totalMinor, body.reason, body.method,
@@ -873,6 +884,7 @@ sales.post('/orders/:id/returns',async c=>{
     }
     const fenced=await c.env.DB.prepare('SELECT kind FROM checkout_key_fences WHERE organization_id=? AND request_key=?').bind(p.organizationId,fenceKey).first<{kind:string}>();
     if(fenced?.kind==='review')fail('REFUND_ALREADY_REVIEWED','This refund was reconciled by a manager. Do not repeat the payout.',409);
+    if(String(err).includes('CHECK constraint failed')&&String(err).includes('kind'))fail('REFUND_STALE','Another return changed the original order. Reconcile any payout before retrying.',409);
     sqlError(err);
   }
   return c.json(response, 201);
