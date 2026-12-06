@@ -103,7 +103,7 @@ export type CheckoutBody = {
 };
 export type ReturnBody = {
   idempotencyKey: Id; registerSessionId?: Id; overrideToken?: string; attestedByCashier?: boolean; reason: string; restock: boolean;
-  lines: { orderLineId: Id; quantity: number }[];
+  lines: { orderLineId: Id; quantity: number; restock?: boolean }[];
   refundTender: TenderMethod;
 };
 export type ReportSummary = {

@@ -736,6 +736,9 @@ sales.post('/orders/:id/returns', async c => {
     override = await verifyOverrideToken(c, body.overrideToken, 'refund', body.registerSessionId);
   }
   const p = override ? actor : requirePermission(c,'sales:refund');
+  const fenceKey='refund:'+body.idempotencyKey;
+  const existingFence=await c.env.DB.prepare('SELECT kind FROM checkout_key_fences WHERE organization_id=? AND request_key=?').bind(p.organizationId,fenceKey).first<{kind:string}>();
+  if(existingFence?.kind==='review')fail('REFUND_ALREADY_REVIEWED','This refund was reconciled by a manager. Do not repeat the payout.',409);
   const order = await loadOrder(c, orderId);
   if (!['completed', 'partially_returned'].includes(order.status))
     fail('ORDER_NOT_REFUNDABLE', 'Order is not eligible for another refund.', 409);
@@ -768,6 +771,7 @@ sales.post('/orders/:id/returns', async c => {
     taxMinor: taxRefundMinor, method: body.method, refundVerification: 'cashier_attested',
     cashSessionId: body.method === 'cash' ? body.registerSessionId : null, createdAt: timestamp,
   });
+  stmts.push(c.env.DB.prepare('INSERT INTO checkout_key_fences(organization_id,request_key,kind,created_at) VALUES(?,?,?,?)').bind(p.organizationId,fenceKey,'checkout',timestamp));
   stmts.push(c.env.DB.prepare(
     'INSERT INTO refunds(id,organization_id,order_id,actor_id,amount_minor,reason,method,cash_session_id,cogs_reversed_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)'
   ).bind(refundId, p.organizationId, order.id, p.userId, totalMinor, body.reason, body.method,
@@ -807,9 +811,41 @@ sales.post('/orders/:id/returns', async c => {
       if (competing.hash === hash) return c.json(JSON.parse(competing.response));
       fail('DUPLICATE_IDEMPOTENCY_CONFLICT', 'Refund reference was used for another request.', 409);
     }
+    const fenced=await c.env.DB.prepare('SELECT kind FROM checkout_key_fences WHERE organization_id=? AND request_key=?').bind(p.organizationId,fenceKey).first<{kind:string}>();
+    if(fenced?.kind==='review')fail('REFUND_ALREADY_REVIEWED','This refund was reconciled by a manager. Do not repeat the payout.',409);
     sqlError(err);
   }
   return c.json(response, 201);
+});
+
+sales.post('/orders/:id/return-reviews',async c=>{
+ const p=requirePermission(c,'sales:refund'),orderId=c.req.param('id');
+ const body=parseBody(await jsonBody(c),z.object({
+  idempotencyKey:id,resolution:z.enum(['payout_not_made','payout_reconciled_outside_storefront']),
+  note:z.string().trim().min(12).max(600)
+ }));
+ if(c.req.header('Idempotency-Key')!==body.idempotencyKey)fail('IDEMPOTENCY_REQUIRED','Review requires the original refund reference.',422);
+ await loadOrder(c,orderId);
+ const fenceKey='refund:'+body.idempotencyKey,detail=JSON.stringify({orderId,...body});
+ const findCommitted=()=>c.env.DB.prepare('SELECT refund_id FROM refund_request_keys WHERE organization_id=? AND key=?').bind(p.organizationId,body.idempotencyKey).first();
+ const findReview=()=>c.env.DB.prepare("SELECT id,detail_json AS detail FROM audit_log WHERE organization_id=? AND action='refund.recovery_reviewed' AND target_id=? LIMIT 1").bind(p.organizationId,fenceKey).first<{id:string;detail:string}>();
+ if(await findCommitted())fail('REFUND_ALREADY_RECORDED','The original refund was recorded. Recover the original request instead of reviewing it.',409);
+ const prior=await findReview();
+ if(prior){if(prior.detail!==detail)fail('RECOVERY_REVIEW_CONFLICT','This refund reference was reviewed differently.',409);return c.json(asData({id:prior.id,alreadyReviewed:true}));}
+ const reviewId=apiId(),timestamp=now();
+ try{await c.env.DB.batch([
+   c.env.DB.prepare(`INSERT INTO checkout_key_fences(organization_id,request_key,kind,created_at)
+    VALUES(?,?,CASE WHEN NOT EXISTS(SELECT 1 FROM refund_request_keys WHERE organization_id=? AND key=?) THEN 'review' ELSE 'refund_already_recorded' END,?)`)
+    .bind(p.organizationId,fenceKey,p.organizationId,body.idempotencyKey,timestamp),
+   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind(reviewId,p.organizationId,p.userId,'refund.recovery_reviewed',fenceKey,detail,timestamp)
+ ]);}catch(e){
+   if(await findCommitted())fail('REFUND_ALREADY_RECORDED','The original refund was recorded. Recover the original request.',409);
+   const concurrent=await findReview();
+   if(concurrent){if(concurrent.detail!==detail)fail('RECOVERY_REVIEW_CONFLICT','This refund reference was reviewed differently.',409);return c.json(asData({id:concurrent.id,alreadyReviewed:true}));}
+   sqlError(e);
+ }
+ return c.json(asData({id:reviewId,alreadyReviewed:false}),201);
 });
 
 sales.get('/reports/summary', async c => {
