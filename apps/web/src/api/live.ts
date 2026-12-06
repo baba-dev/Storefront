@@ -2,7 +2,7 @@ import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
   Api, AuditLogEntry, CashierReportRow, CatalogBulkEdit, CatalogBulkPreviewRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product, ReorderSuggestion,
-  ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, SerialItem, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
+  ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, SerialItem, InventoryBatch, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
 import { chunkCatalogProducts, mergeImportPreview, parseImportRequest } from './catalog-import';
@@ -421,6 +421,10 @@ export const liveApi: Api = {
   registerSerialItems: async (body) => {await one('/api/v1/inventory/serials',{method:'POST',json:body});},
   updateSerialItem: async (id,body) => {await one('/api/v1/inventory/serials/'+id,{method:'PATCH',json:body});},
   updateVariantTrackingMode: async (id,mode) => {await one('/api/v1/catalog/variants/'+id+'/tracking-mode',{method:'PUT',json:{mode}});},
+  listInventoryBatches: async (storeId,variantId) => (await many<InventoryBatch>('/api/v1/inventory/batches'+qs({storeId,variantId}))).map(r=>({...r,receivedAt:iso(Number(r.receivedAt)),expiryAt:r.expiryAt?iso(Number(r.expiryAt)):null})),
+  registerInventoryBatch: async body => {await one('/api/v1/inventory/batches',{method:'POST',json:body});},
+  updateInventoryBatch: async (id,body) => {await one('/api/v1/inventory/batches/'+id,{method:'PATCH',json:body});},
+  updateVariantBatchTracking: async (id,enabled) => {await one('/api/v1/catalog/variants/'+id+'/batch-tracking',{method:'PUT',json:{enabled}});},
   adjustInventory: async (body, idempotencyKey) => {
     const result = await one<{ balance?: { quantity: number; avgCostMinor?: number; totalCostMinor?: number } }>('/api/v1/inventory/adjustments',
       { method: 'POST', json: body, idempotencyKey });
@@ -613,7 +617,7 @@ export const liveApi: Api = {
         idempotencyKey: body.idempotencyKey, registerSessionId: body.registerSessionId,
         overrideToken: body.overrideToken,
         reason: body.reason, method: body.expectedPayouts?'original':body.refundTender, attestedByCashier: body.attestedByCashier,expectedRefundMinor:body.expectedRefundMinor,expectedPayouts:body.expectedPayouts,
-        items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: line.restock ?? body.restock,serialItemIds:line.serialItemIds })),
+        items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: line.restock ?? body.restock,serialItemIds:line.serialItemIds,batchReturns:line.batchReturns })),
       },
     });
     try { return normalizeOrder(await one<Order>('/api/v1/orders/' + id)); }
@@ -732,7 +736,7 @@ export type OfflineRecoveryReview = {
   resolution: 'cash_refunded' | 'cash_not_taken' | 'handled_in_another_order';
   note: string; orderId?: string;
 };
-export function fetchReturnQuote(orderId:string,items:{orderItemId:string;quantity:number;restock:boolean;serialItemIds?:string[]}[],signal?:AbortSignal){
+export function fetchReturnQuote(orderId:string,items:{orderItemId:string;quantity:number;restock:boolean;serialItemIds?:string[];batchReturns?:{id:string;quantity:number}[]}[],signal?:AbortSignal){
  return one<import('./types').ReturnQuote>('/api/v1/orders/'+encodeURIComponent(orderId)+'/return-quote',{method:'POST',json:{items},signal});
 }
 export async function reviewReturn(orderId:string,body:{idempotencyKey:string;resolution:'payout_not_made'|'payout_reconciled_outside_storefront';note:string}){
@@ -746,7 +750,7 @@ export const offlineRecoveryApi = {
 };
 
 export type ExchangeRequest={
- idempotencyKey:string;items:{orderItemId:string;quantity:number;restock:boolean;serialItemIds?:string[]}[];reason:string;
+ idempotencyKey:string;items:{orderItemId:string;quantity:number;restock:boolean;serialItemIds?:string[];batchReturns?:{id:string;quantity:number}[]}[];reason:string;
  expectedRefundMinor:number;expectedPayouts:import('./types').ReturnQuote['payouts'];
  replacement:import('@storefront/contracts').CheckoutRequest;settlementConfirmed:true;externalSettlementAttested?:boolean;
 };

@@ -318,12 +318,13 @@ inventoryIntelligence.post('/inventory/serials',async c=>{
   const keys=body.identifiers.map(serialKey);
   if(keys.some(k=>!k)||new Set(keys).size!==keys.length)fail('VALIDATION_ERROR','Duplicate serial or IMEI in this registration.',422);
   if(body.kind==='imei'&&body.identifiers.some(v=>!validImei(serialKey(v))))fail('INVALID_IMEI','IMEI values must be valid 15-digit identifiers with a correct check digit.',422);
-  const variant=await c.env.DB.prepare(`SELECT v.track_stock AS trackStock,COALESCE(sb.quantity,0) AS onHand,
+  const variant=await c.env.DB.prepare(`SELECT v.track_stock AS trackStock,v.batch_tracking AS batchTracking,COALESCE(sb.quantity,0) AS onHand,
     (SELECT COUNT(*) FROM serial_items si WHERE si.organization_id=v.organization_id AND si.store_id=? AND si.variant_id=v.id AND si.status IN ('in_stock','repair','returned')) AS activeSerials
     FROM variants v LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.store_id=? AND sb.variant_id=v.id
-    WHERE v.id=? AND v.organization_id=?`).bind(body.storeId,body.storeId,body.variantId,p.organizationId).first<{trackStock:number;onHand:number;activeSerials:number}>();
+    WHERE v.id=? AND v.organization_id=?`).bind(body.storeId,body.storeId,body.variantId,p.organizationId).first<{trackStock:number;batchTracking:number;onHand:number;activeSerials:number}>();
   if(!variant)fail('NOT_FOUND','Item or store stock was not found.',404);
   if(!variant.trackStock)fail('UNTRACKED_STOCK_MOVEMENT','Enable stock tracking before registering exact units.',409);
+  if(variant.batchTracking)fail('TRACKING_MODE_CONFLICT','Serial and batch tracking are mutually exclusive.',409);
   if(Number(variant.activeSerials)+body.identifiers.length>Number(variant.onHand))fail('SERIAL_STOCK_MISMATCH','Registered in-stock identifiers cannot exceed stock on hand.',409);
   const ts=now(),created=body.identifiers.map((identifier,index)=>({id:apiId(),identifier,key:keys[index]!}));
   const stmts:D1PreparedStatement[]=[c.env.DB.prepare("UPDATE variants SET tracking_mode='serial' WHERE id=? AND organization_id=?").bind(body.variantId,p.organizationId)];
@@ -354,15 +355,79 @@ inventoryIntelligence.patch('/inventory/serials/:id',async c=>{
 inventoryIntelligence.put('/catalog/variants/:id/tracking-mode',async c=>{
   const p=requirePermission(c,'inventory:write'),variantId=c.req.param('id');
   const body=parseBody(await jsonBody(c),z.object({mode:z.enum(['none','serial'])}));
-  const variant=await c.env.DB.prepare('SELECT track_stock AS trackStock,tracking_mode AS trackingMode FROM variants WHERE id=? AND organization_id=?').bind(variantId,p.organizationId).first<{trackStock:number;trackingMode:string}>();
+  const variant=await c.env.DB.prepare('SELECT track_stock AS trackStock,tracking_mode AS trackingMode,batch_tracking AS batchTracking FROM variants WHERE id=? AND organization_id=?').bind(variantId,p.organizationId).first<{trackStock:number;trackingMode:string;batchTracking:number}>();
   if(!variant)fail('NOT_FOUND','Variant not found.',404);
-  if(body.mode==='serial'&&!variant.trackStock)fail('UNTRACKED_STOCK_MOVEMENT','Serial items must track stock.',409);
+  if(body.mode==='serial'&&(!variant.trackStock||variant.batchTracking))fail('TRACKING_MODE_CONFLICT','Serial tracking requires stock tracking and cannot be combined with batch tracking.',409);
   if(body.mode==='none'){
     const active=await c.env.DB.prepare("SELECT 1 FROM serial_items WHERE organization_id=? AND variant_id=? AND status<>'retired' LIMIT 1").bind(p.organizationId,variantId).first();
     if(active)fail('SERIAL_TRACKING_IN_USE','Retire all serial records before disabling serial tracking.',409);
   }
   await c.env.DB.prepare('UPDATE variants SET tracking_mode=? WHERE id=? AND organization_id=?').bind(body.mode,variantId,p.organizationId).run();
   return c.json(asData({variantId,trackingMode:body.mode}));
+});
+
+const batchKey=(value:string)=>value.trim().toUpperCase().replace(/\s+/g,' ');
+inventoryIntelligence.get('/inventory/batches',async c=>{
+  const p=requirePermission(c,'inventory:read'),storeId=c.req.query('storeId')??'',variantId=c.req.query('variantId')??'';
+  if(!id.safeParse(storeId).success)fail('VALIDATION_ERROR','A valid store is required.',422);
+  const rows=await c.env.DB.prepare(`SELECT b.id,b.store_id AS storeId,b.variant_id AS variantId,b.batch_number AS batchNumber,
+    b.expiry_at AS expiryAt,b.quantity,b.status,b.note,b.received_at AS receivedAt,p.name AS productName,v.name AS variantName,v.sku
+    FROM inventory_batches b JOIN variants v ON v.id=b.variant_id AND v.organization_id=b.organization_id
+    JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
+    WHERE b.organization_id=? AND b.store_id=? AND (?='' OR b.variant_id=?)
+    ORDER BY CASE WHEN b.expiry_at IS NULL THEN 1 ELSE 0 END,b.expiry_at,b.received_at`)
+    .bind(p.organizationId,storeId,variantId,variantId).all<Record<string,unknown>>();
+  return c.json(asData(rows.results));
+});
+
+inventoryIntelligence.post('/inventory/batches',async c=>{
+  const p=requirePermission(c,'inventory:write');
+  const body=parseBody(await jsonBody(c),z.object({storeId:id,variantId:id,batchNumber:z.string().trim().min(1).max(80),
+    quantity:z.number().int().positive().max(100000000),expiryAt:z.number().int().positive().nullish(),note:z.string().trim().max(500).optional()}));
+  const variant=await c.env.DB.prepare(`SELECT v.track_stock AS trackStock,v.tracking_mode AS trackingMode,COALESCE(sb.quantity,0) AS onHand,
+    COALESCE((SELECT SUM(b.quantity) FROM inventory_batches b WHERE b.organization_id=v.organization_id AND b.store_id=? AND b.variant_id=v.id),0) AS assigned
+    FROM variants v JOIN stores s ON s.id=? AND s.organization_id=v.organization_id
+    LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.store_id=s.id AND sb.variant_id=v.id
+    WHERE v.id=? AND v.organization_id=?`).bind(body.storeId,body.storeId,body.variantId,p.organizationId)
+    .first<{trackStock:number;trackingMode:string;onHand:number;assigned:number}>();
+  if(!variant)fail('NOT_FOUND','Item or store not found.',404);
+  if(!variant.trackStock)fail('UNTRACKED_STOCK_MOVEMENT','Enable stock tracking before assigning batches.',409);
+  if(variant.trackingMode==='serial')fail('TRACKING_MODE_CONFLICT','Serial and batch tracking cannot be enabled on the same item.',409);
+  if(Number(variant.assigned)+body.quantity>Number(variant.onHand))fail('BATCH_STOCK_MISMATCH','Batch quantities cannot exceed stock on hand.',409);
+  const batchId=apiId(),ts=now();
+  try{await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO inventory_batches(id,organization_id,store_id,variant_id,batch_number,batch_key,expiry_at,quantity,status,note,received_at,created_by,updated_at)
+      VALUES(?,?,?,?,?,?,?,?, 'active',?,?,?,?)`).bind(batchId,p.organizationId,body.storeId,body.variantId,body.batchNumber,batchKey(body.batchNumber),body.expiryAt??null,body.quantity,body.note??null,ts,p.userId,ts),
+    c.env.DB.prepare('UPDATE variants SET batch_tracking=1 WHERE id=? AND organization_id=?').bind(body.variantId,p.organizationId),
+    c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+      .bind(apiId(),p.organizationId,p.userId,'inventory.batch.registered',batchId,JSON.stringify({storeId:body.storeId,variantId:body.variantId,quantity:body.quantity,expiryAt:body.expiryAt??null}),ts)
+  ]);}catch(error){sqlError(error);}
+  return c.json(asData({id:batchId,...body,status:'active',receivedAt:ts}),201);
+});
+
+inventoryIntelligence.patch('/inventory/batches/:id',async c=>{
+  const p=requirePermission(c,'inventory:write'),batchId=c.req.param('id');
+  const body=parseBody(await jsonBody(c),z.object({status:z.enum(['active','quarantined']).optional(),expiryAt:z.number().int().positive().nullish(),note:z.string().trim().max(500).nullish()}));
+  const current=await c.env.DB.prepare('SELECT status,expiry_at AS expiryAt,note,quantity FROM inventory_batches WHERE id=? AND organization_id=?').bind(batchId,p.organizationId).first<{status:string;expiryAt:number|null;note:string|null;quantity:number}>();
+  if(!current)fail('NOT_FOUND','Batch not found.',404);
+  if(current.quantity===0&&body.status==='active')fail('BATCH_EXHAUSTED','An exhausted batch cannot be activated.',409);
+  const status=body.status??current.status,expiryAt=body.expiryAt===undefined?current.expiryAt:body.expiryAt,note=body.note===undefined?current.note:body.note,ts=now();
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE inventory_batches SET status=?,expiry_at=?,note=?,updated_at=? WHERE id=? AND organization_id=?').bind(status,expiryAt,note,ts,batchId,p.organizationId),
+    c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)').bind(apiId(),p.organizationId,p.userId,'inventory.batch.updated',batchId,JSON.stringify({status,expiryAt}),ts)
+  ]);
+  return c.json(asData({id:batchId,status,expiryAt,note}));
+});
+
+inventoryIntelligence.put('/catalog/variants/:id/batch-tracking',async c=>{
+  const p=requirePermission(c,'inventory:write'),variantId=c.req.param('id');
+  const body=parseBody(await jsonBody(c),z.object({enabled:z.boolean()}));
+  const variant=await c.env.DB.prepare('SELECT track_stock AS trackStock,tracking_mode AS trackingMode FROM variants WHERE id=? AND organization_id=?').bind(variantId,p.organizationId).first<{trackStock:number;trackingMode:string}>();
+  if(!variant)fail('NOT_FOUND','Variant not found.',404);
+  if(body.enabled&&(!variant.trackStock||variant.trackingMode==='serial'))fail('TRACKING_MODE_CONFLICT','Batch tracking requires stock tracking and cannot be combined with serial tracking.',409);
+  if(!body.enabled){const active=await c.env.DB.prepare("SELECT 1 FROM inventory_batches WHERE organization_id=? AND variant_id=? AND quantity>0 LIMIT 1").bind(p.organizationId,variantId).first();if(active)fail('BATCH_TRACKING_IN_USE','Exhaust or quarantine all remaining batches before disabling tracking.',409);}
+  await c.env.DB.prepare('UPDATE variants SET batch_tracking=? WHERE id=? AND organization_id=?').bind(body.enabled?1:0,variantId,p.organizationId).run();
+  return c.json(asData({variantId,batchTracking:body.enabled}));
 });
 
 const bulkEditSchema=z.object({

@@ -6,7 +6,7 @@ export type CartLine = {
   variantId: string; name: string; sku: string; unitPriceMinor: number; taxRateBps: number; taxMode?:'exclusive'|'inclusive'; quantity: number;
   /** Absolute line discount in minor units (cashier-entered; the server validates and may refuse). */
   discountMinor: number; trackStock: boolean;
-  trackingMode?:'none'|'serial';serialItemIds?:string[];serialNumbers?:string[];
+  trackingMode?:'none'|'serial';batchTracking?:boolean;serialItemIds?:string[];serialNumbers?:string[];
 };
 export type OrderDiscount = { kind: 'percent'; value: number } | { kind: 'amount'; valueMinor: number } | null;
 export type CartState = { lines: CartLine[]; orderDiscount: OrderDiscount; customer: { id: string; name: string } | null };
