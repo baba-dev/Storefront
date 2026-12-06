@@ -84,6 +84,12 @@ export async function fetchCheckoutQuote(body:CheckoutQuoteRequest,signal?:Abort
   return one<CheckoutQuote>('/api/v1/checkout/quote',{method:'POST',json:body,signal});
 }
 
+export const receiptShareApi={
+ create:(orderId:string,body:{id:string;kind:'standard'|'gift'})=>one<{id:string;token:string;expiresAt:number}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/receipt-shares',{method:'POST',json:body}),
+ revoke:(orderId:string)=>one<{revoked:number}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/receipt-shares/revoke',{method:'POST',json:{}}),
+ email:(orderId:string,body:{shareId:string;email:string})=>one<{status:'accepted';alreadyAccepted:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/receipt-shares/email',{method:'POST',json:body}),
+};
+
 export const liveApi: Api = {
   mode: 'live',
   me: async () => adoptMe(await one<Me | ServerSession>('/api/v1/auth/me')),

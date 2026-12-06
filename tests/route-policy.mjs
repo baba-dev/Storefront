@@ -9,7 +9,7 @@ export const routePolicy=Object.fromEntries(Object.entries({
  public:[
   'POST /auth/register','POST /auth/login','POST /auth/verification/resend',
   'POST /auth/verify-email','POST /auth/forgot-password','POST /auth/reset-password',
-  'POST /auth/invitations/accept','POST /webhooks/woocommerce/:connectionId'
+  'POST /auth/invitations/accept','POST /webhooks/woocommerce/:connectionId','POST /receipt-shares/redeem'
  ],
  session:[
   'GET /auth/me','POST /auth/logout','POST /auth/select-organization',
@@ -33,7 +33,7 @@ export const routePolicy=Object.fromEntries(Object.entries({
   'POST /inventory/adjustments','POST /inventory/revalue','PATCH /inventory/threshold','POST /inventory/transfers','POST /inventory/transfers/:id/receive',
   'POST /suppliers','PATCH /suppliers/:id','POST /purchase-orders','POST /purchase-orders/:id/receive'
  ],
- 'sales:create':['POST /checkout','POST /checkout/quote','GET /customers','POST /customers','GET /customers/:id'],
+ 'sales:create':['POST /checkout','POST /checkout/quote','POST /orders/:id/receipt-shares','POST /orders/:id/receipt-shares/revoke','POST /orders/:id/receipt-shares/email','GET /customers','POST /customers','GET /customers/:id'],
  'sales:read':['PATCH /customers/:id','GET /orders','GET /orders/:id','GET /orders/:id/receipt'],
  'sales:refund':['POST /orders/:id/returns','POST /offline-recovery/reviews'],
  'register:open':['GET /register-sessions','POST /register-sessions/open','GET /register-sessions/active','POST /register-sessions/:id/drawer-open'],
