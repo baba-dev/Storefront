@@ -9,10 +9,10 @@ Phase N extends the existing tenant-scoped stock ledger. It does not introduce w
 - Every line must be counted before submission.
 - Submission does not change inventory.
 - Only an owner or manager may approve or reject a submitted count.
-- Approval computes every delta against the live balance inside the D1 transaction. A movement trigger rejects raced or fabricated deltas.
+- Approval verifies the opening quantity and version for every line in the same D1 batch, including zero-discrepancy lines. Any intervening stock or valuation change requires rejecting and reopening the count. A movement trigger rejects raced or fabricated deltas.
 - All approved deltas are ordinary immutable stock movements linked to the count. Moving-WAC guards still apply, and the whole batch rolls back on any stale valuation.
 - Approved counts are idempotent. Repeating approval returns the existing result without another movement.
 
 ## Rollout gate
 
-Apply `0038_inventory_counts.sql` only through the protected migration workflow. Verify a draft, submitted, rejected, approved, zero-discrepancy, negative-discrepancy, and concurrent-stock-change count on staging before activation.
+Apply `0042_inventory_counts.sql` only through the protected migration workflow. Verify a draft, submitted, rejected, approved, zero-discrepancy, negative-discrepancy, and concurrent-stock-change count on staging before activation.

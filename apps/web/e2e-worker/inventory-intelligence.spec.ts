@@ -30,3 +30,15 @@ test.describe('Phase N retail inventory intelligence · real Worker + D1',()=>{
     expect(replay.data.status).toBe('approved');
   });
 });
+
+test('count approval cannot overwrite an intervening sale or stock adjustment',async({request})=>{
+ const m=await registerMerchant(request,'Count Stale Snapshot'),v=await createStockedVariant(request,m,5);
+ const count=await post<{data:{id:string}}>(request,'/inventory/counts',{storeId:m.storeId,kind:'cycle',name:'Stale count',variantIds:[v]},m);
+ const path='/inventory/counts/'+count.data.id;
+ const edit=await request.patch('/api/v1'+path+'/lines/'+v,{data:{countedQuantity:5},headers:{'x-csrf-token':m.csrfToken}});expect(edit.status()).toBe(200);
+ await post(request,path+'/submit',{},m,200);
+ await post(request,'/inventory/adjustments',{storeId:m.storeId,variantId:v,delta:-1,reason:'damaged'},m,201,crypto.randomUUID());
+ const rejected=await post<{error:{code:string}}>(request,path+'/approve',{},m,409);expect(rejected.error.code).toBe('COUNT_APPROVAL_STALE');
+ expect((await get<{data:{variantId:string;quantity:number}[]}>(request,'/inventory?storeId='+m.storeId)).data.find(x=>x.variantId===v)?.quantity).toBe(4);
+ expect((await get<{data:{status:string}}>(request,path)).data.status).toBe('submitted');
+});
