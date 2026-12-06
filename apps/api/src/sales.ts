@@ -10,7 +10,7 @@ import {
   quoteSale,
   type SaleVariant,
 } from '@storefront/domain';
-import { checkoutRequestSchema } from '@storefront/contracts';
+import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuoteRequest } from '@storefront/contracts';
 import type { AppEnv, ApiContext } from './types';
 import { asData, apiId, now, fail, jsonBody, pageLimit, parseBody, principal, requirePermission, sqlError } from './types';
 import { pepper, sha256 } from './security';
@@ -350,6 +350,68 @@ sales.post('/register-sessions/:id/close', async c => {
   return c.json(asData({ id: sessionId, closedAt: timestamp, closingCashMinor: body.closingCashMinor }));
 });
 
+async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:string){
+  const p=principal(c),session={storeId};
+  const variantIds = body.lines.map(line => line.variantId);
+  const chunks:Record<string,unknown>[][]=[];
+  for(let offset=0;offset<variantIds.length;offset+=80){
+  const group=variantIds.slice(offset,offset+80),placeholders=group.map(()=>'?').join(',');
+  const fetched = await c.env.DB.prepare(`SELECT v.id,v.name,v.sku,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,
+ v.currency,v.tax_mode AS taxMode,v.track_stock AS trackStock,COALESCE(sb.quantity,0) AS available,
+ COALESCE(sb.version,0) AS stockVersion,COALESCE(sb.total_cost_minor,0) AS totalCostMinor,COALESCE(sb.avg_cost_minor,0) AS avgCostMinor
+ FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id AND p.status='active'
+ LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.variant_id=v.id AND sb.store_id=?
+ WHERE v.organization_id=? AND v.id IN (${placeholders})`).bind(session.storeId, p.organizationId, ...group).all<Record<string,unknown>>();
+  chunks.push(fetched.results);
+  }
+  const variants = new Map<string, SaleVariant>();
+  const costPool = new Map<string, { onHand: number; totalCostMinor: number; avgCostMinor: number; costMinor: number; trackStock: boolean }>();
+  for (const value of chunks.flat()) {
+    const vid = String(value.id);
+    const trackStock = Boolean(value.trackStock);
+    const available = Number(value.available);
+    const costMinor = Number(value.costMinor ?? 0);
+    variants.set(vid, {
+      id: vid, name: String(value.name), sku: value.sku === null ? null : String(value.sku),
+      priceMinor: Number(value.priceMinor), costMinor,
+      taxRateBps: Number(value.taxRateBps),
+      currency: String(value.currency), taxMode: value.taxMode === 'inclusive' ? 'inclusive' : 'exclusive',
+      trackStock, available,
+    });
+    costPool.set(vid, {
+      onHand: available,
+      totalCostMinor: Number(value.totalCostMinor ?? 0),
+      avgCostMinor: Number(value.avgCostMinor ?? 0),
+      costMinor,
+      trackStock,
+    });
+  }
+
+  return {variants,costPool,snapshot:chunks.flat().map(v=>({id:String(v.id),price:Number(v.priceMinor),tax:Number(v.taxRateBps),mode:String(v.taxMode),currency:String(v.currency),tracked:Number(v.trackStock),name:String(v.name),sku:v.sku===null?null:String(v.sku),cost:Number(v.costMinor??0),version:Number(v.stockVersion),available:Number(v.available),pool:Number(v.totalCostMinor),avg:Number(v.avgCostMinor)})).sort((a,b)=>a.id.localeCompare(b.id))};
+}
+
+type CheckoutCatalog=Awaited<ReturnType<typeof checkoutCatalog>>;
+async function quoteSignature(c:ApiContext,body:CheckoutQuoteRequest,storeId:string,rounding:number,snapshot:CheckoutCatalog['snapshot'],expires:number){
+ const p=principal(c),encoder=new TextEncoder();
+ const value=JSON.stringify(['storefront-checkout-quote-v1',p.organizationId,p.userId,storeId,body.registerSessionId,body.idempotencyKey,body.customerId??null,body.lines.map(l=>[l.variantId,l.quantity,l.discountMinor??0]),rounding,snapshot,expires]);
+ const key=await crypto.subtle.importKey('raw',encoder.encode(pepper(c)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
+}
+function equalSignature(a:string,b:string){if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
+sales.post('/checkout/quote',async c=>{
+ const p=requirePermission(c,'sales:create'),body=parseBody(await jsonBody(c),checkoutQuoteRequestSchema);
+ const session=await activeSession(c,body.registerSessionId);
+ if(body.customerId&&!await c.env.DB.prepare('SELECT id FROM customers WHERE id=? AND organization_id=?').bind(body.customerId,p.organizationId).first())fail('CUSTOMER_NOT_FOUND','Customer is not part of this business.',404);
+ const org=await c.env.DB.prepare('SELECT cash_rounding_minor AS rounding FROM organizations WHERE id=?').bind(p.organizationId).first<{rounding:number}>();
+ const rounding=Number(org?.rounding??0),catalog=await checkoutCatalog(c,body,session.storeId);
+ let quote:ReturnType<typeof quoteSale>;
+ try{quote=quoteSale(body.lines,catalog.variants,{method:'cash',amountMinor:Number.MAX_SAFE_INTEGER},{cashRoundingMinor:0});}
+ catch(e){const msg=e instanceof Error?e.message:'Invalid quote';if(msg.includes('INSUFFICIENT_STOCK'))fail('STOCK_CONFLICT','Insufficient inventory for this sale.',409);fail('INVALID_CHECKOUT',msg,422);}
+ const expiresAt=now()+300;
+ const sig=await quoteSignature(c,body,session.storeId,rounding,catalog.snapshot,expiresAt);
+ return c.json(asData({quoteToken:expiresAt+'.'+sig,expiresAt,currency:quote!.currency,cashRoundingMinor:rounding,...quote!.totals,lines:quote!.lines.map(l=>({variantId:l.variantId,quantity:l.quantity,unitPriceMinor:l.unitPriceMinor,discountMinor:l.discountMinor,taxMinor:l.taxMinor,taxMode:l.taxMode,totalMinor:l.totalMinor}))}));
+});
+
 sales.post('/checkout', async c => {
   const p = requirePermission(c,'sales:create');
   const body = parseBody(await jsonBody(c), checkoutRequestSchema);
@@ -388,34 +450,12 @@ sales.post('/checkout', async c => {
     c.env.DB.prepare('SELECT name,code,timezone FROM stores WHERE id=? AND organization_id=?')
       .bind(session.storeId, p.organizationId).first<{ name: string; code: string | null; timezone: string }>(),
   ]);
-  const variantIds = body.lines.map(line => line.variantId), placeholders = variantIds.map(() => '?').join(',');
-  const fetched = await c.env.DB.prepare(`SELECT v.id,v.name,v.sku,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,
- v.currency,v.tax_mode AS taxMode,v.track_stock AS trackStock,COALESCE(sb.quantity,0) AS available,
- COALESCE(sb.total_cost_minor,0) AS totalCostMinor,COALESCE(sb.avg_cost_minor,0) AS avgCostMinor
- FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id AND p.status='active'
- LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.variant_id=v.id AND sb.store_id=?
- WHERE v.organization_id=? AND v.id IN (${placeholders})`).bind(session.storeId, p.organizationId, ...variantIds).all();
-  const variants = new Map<string, SaleVariant>();
-  const costPool = new Map<string, { onHand: number; totalCostMinor: number; avgCostMinor: number; costMinor: number; trackStock: boolean }>();
-  for (const value of fetched.results as Record<string, unknown>[]) {
-    const vid = String(value.id);
-    const trackStock = Boolean(value.trackStock);
-    const available = Number(value.available);
-    const costMinor = Number(value.costMinor ?? 0);
-    variants.set(vid, {
-      id: vid, name: String(value.name), sku: value.sku === null ? null : String(value.sku),
-      priceMinor: Number(value.priceMinor), costMinor,
-      taxRateBps: Number(value.taxRateBps),
-      currency: String(value.currency), taxMode: value.taxMode === 'inclusive' ? 'inclusive' : 'exclusive',
-      trackStock, available,
-    });
-    costPool.set(vid, {
-      onHand: available,
-      totalCostMinor: Number(value.totalCostMinor ?? 0),
-      avgCostMinor: Number(value.avgCostMinor ?? 0),
-      costMinor,
-      trackStock,
-    });
+  const {variants,costPool,snapshot}=await checkoutCatalog(c,body,session.storeId);
+  if(body.quoteToken){
+    const [expiry,signature]=body.quoteToken.split('.'),expires=Number(expiry);
+    if(expires<now())fail('QUOTE_EXPIRED','The original payment quote expired. Verify any payment already received before starting a new sale.',409);
+    const expected=await quoteSignature(c,body,session.storeId,Number(orgRow?.cashRoundingMinor??0),snapshot,expires);
+    if(!equalSignature(expected,signature??''))fail('QUOTE_CHANGED','The original cart, price, tax or stock quote changed. Reconcile any payment already received.',409);
   }
   let quote: ReturnType<typeof quoteSale>;
   try {
@@ -425,6 +465,10 @@ sales.post('/checkout', async c => {
     if (message.includes('INSUFFICIENT_STOCK')) fail('STOCK_CONFLICT', 'Insufficient inventory for this sale.', 409);
     fail('INVALID_CHECKOUT', message, 422);
   }
+  // Legacy journals omit this field and must retain their existing request hash.
+  // New clients assert the amount the operator saw; only the server quote sets prices.
+  if (body.expectedPayableMinor !== undefined && body.expectedPayableMinor !== quote!.totals.totalMinor)
+    fail('PAYABLE_CHANGED', 'The payable amount changed. Verify any cash or external payment already received before creating a new sale.', 409);
   let orderCostTotalMinor = 0;
   const lineCogs = quote!.lines.map((line) => {
     const state = costPool.get(line.variantId);
@@ -460,8 +504,19 @@ sales.post('/checkout', async c => {
   const responseEnvelope = asData(responsePayload);
 
   const statements: D1PreparedStatement[] = [
-    c.env.DB.prepare('INSERT INTO checkout_key_fences(organization_id,request_key,kind,created_at) VALUES(?,?,?,?)')
-      .bind(p.organizationId, body.idempotencyKey, 'checkout', timestamp),
+    c.env.DB.prepare(`INSERT INTO checkout_key_fences(organization_id,request_key,kind,created_at)
+      VALUES(?,?,CASE WHEN EXISTS(SELECT 1 FROM organizations WHERE id=? AND cash_rounding_minor=?)
+       AND NOT EXISTS(SELECT 1 FROM json_each(?) j
+        WHERE NOT EXISTS(SELECT 1 FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id AND p.status='active'
+         LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.variant_id=v.id AND sb.store_id=?
+         WHERE v.organization_id=? AND v.id=json_extract(j.value,'$.id') AND v.price_minor=json_extract(j.value,'$.price')
+          AND v.tax_rate_bps=json_extract(j.value,'$.tax') AND v.tax_mode=json_extract(j.value,'$.mode')
+          AND v.currency=json_extract(j.value,'$.currency') AND v.track_stock=json_extract(j.value,'$.tracked')
+          AND v.name=json_extract(j.value,'$.name') AND v.sku IS json_extract(j.value,'$.sku') AND v.cost_minor=json_extract(j.value,'$.cost')
+          AND (?=0 OR (COALESCE(sb.version,0)=json_extract(j.value,'$.version') AND COALESCE(sb.quantity,0)=json_extract(j.value,'$.available')
+          AND COALESCE(sb.total_cost_minor,0)=json_extract(j.value,'$.pool') AND COALESCE(sb.avg_cost_minor,0)=json_extract(j.value,'$.avg')))))
+       THEN 'checkout' ELSE 'stale_quote' END,?)`)
+      .bind(p.organizationId,body.idempotencyKey,p.organizationId,Number(orgRow?.cashRoundingMinor??0),JSON.stringify(snapshot),session.storeId,p.organizationId,body.quoteToken?1:0,timestamp),
     c.env.DB.prepare(`INSERT INTO store_counters(organization_id,store_id,fiscal_year_code,next_seq) VALUES(?,?,?,1)
      ON CONFLICT(organization_id,store_id,fiscal_year_code) DO UPDATE SET next_seq=store_counters.next_seq+1`)
       .bind(p.organizationId, session.storeId, fyCode),
@@ -506,6 +561,12 @@ sales.post('/checkout', async c => {
       'A manager already reconciled this offline payment. Do not replay it or take payment again.', 409);
     const msg = String(err);
     if (msg.includes('SESSION_CLOSED')) fail('SESSION_CLOSED', 'Register was closed before checkout completed.', 409);
+    if(msg.includes('CHECK constraint failed')&&msg.includes('kind')){
+      const fresh=await checkoutCatalog(c,body,session.storeId);
+      if(body.lines.some(line=>{const v=fresh.variants.get(line.variantId);return v?.trackStock&&v.available<line.quantity;}))
+        fail('STOCK_CONFLICT','Insufficient inventory for this sale.',409);
+      fail('QUOTE_CHANGED','The catalog or inventory changed during checkout. No order was committed.',409);
+    }
     sqlError(err);
   }
   const created = await c.env.DB.prepare('SELECT order_number AS orderNumber FROM orders WHERE id=?').bind(orderId).first<{ orderNumber: string | null }>();

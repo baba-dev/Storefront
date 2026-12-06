@@ -1,0 +1,7 @@
+# M2 first slice — payable amount guard
+
+The current register sends its displayed payable amount (including applicable cash rounding) with the immutable journal body. This is an assertion, never an authoritative price. The Worker recomputes the quote and rejects a mismatched assertion before order, cash, inventory, sequence or COGS writes. Previously committed requests replay before quote validation; legacy journals omit the optional assertion to preserve their request hashes. A mismatch remains a rejected journal entry requiring cash/external tender reconciliation; never automatically resubmit a changed amount with a new key. The demo service mirrors the assertion.
+
+This is NOT the complete M2 tender lifecycle or a server-issued pre-payment quote. It does not guarantee all line details match the UI if the payable is unchanged; does not prevent concurrent catalog edits after quote computation; does not move or verify funds. Legacy clients and old journals may omit the assertion. Complete M2 with server-issued quotes bound to tenant, session, line snapshots, discounts and tender policy, transactional quote fencing, quote-expiry UI, recovery/compatibility gates and provider integrations later. No new migration or live tender activation.
+
+Verify unchanged-price cash and mixed tender/rounding, mismatch with adequate cash (no side effects), zero total, exact replay, legacy clients and offline journal recovery using exact-head CI and real Worker browser tests. No L3 bypass.

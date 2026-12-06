@@ -96,6 +96,8 @@ export type CheckoutBody = {
   lines: { variantId: Id; quantity: number; discountMinor?: number }[];
   tender: CheckoutTenderLine;
   tenders?: CheckoutTenderLine[];
+  expectedPayableMinor?: Money;
+  quoteToken?: string;
   customerId?: Id;
   overrideToken?: string;
 };

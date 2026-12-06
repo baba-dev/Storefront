@@ -57,8 +57,10 @@ test('expired server session during cart checkout never becomes a recorded payme
     headers:{'x-csrf-token':owner.csrfToken},
   });
   expect(loggedOut.status()).toBe(200);
+  let checkoutRequests=0;
+  page.on('request',req=>{if(req.method()==='POST'&&new URL(req.url()).pathname==='/api/v1/checkout')checkoutRequests++;});
   await page.getByTestId('pay').click();
-  await page.getByTestId('charge').click();
   await expect(page).toHaveURL(/\/signin/);
+  expect(checkoutRequests).toBe(0);
   expect((await page.request.get('/api/v1/orders')).status()).toBe(401);
 });
