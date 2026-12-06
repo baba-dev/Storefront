@@ -28,7 +28,7 @@ async function countDetail(c: ApiContext, countId: string) {
     JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
     WHERE l.count_id=? AND l.organization_id=? ORDER BY p.name,v.name`)
     .bind(countId,p.organizationId).all<Record<string,unknown>>();
-  return {...header,lines:lines.results};
+  return {...header,lines:header.status==='draft'?lines.results.map(l=>({...l,expectedQuantity:null,expectedVersion:null,discrepancyQuantity:null})):lines.results};
 }
 
 inventoryIntelligence.get('/inventory/counts',async c=>{
@@ -43,7 +43,7 @@ inventoryIntelligence.get('/inventory/counts',async c=>{
     FROM inventory_counts c LEFT JOIN inventory_count_lines l ON l.count_id=c.id
     WHERE c.organization_id=? AND c.store_id=? GROUP BY c.id ORDER BY c.created_at DESC LIMIT 100`)
     .bind(p.organizationId,storeId).all<Record<string,unknown>>();
-  return c.json(asData(rows.results));
+  return c.json(asData(rows.results.map(row=>row.status==='draft'?{...row,absoluteDiscrepancy:null}:row)));
 });
 
 inventoryIntelligence.get('/inventory/counts/:id',async c=>{
@@ -173,8 +173,8 @@ inventoryIntelligence.post('/inventory/counts/:id/approve',async c=>{
       fail('COUNT_APPROVAL_STALE','Stock changed after the count opened. No adjustments were committed. Reject this count and start a new count of the affected stock.',409);
     sqlError(error);
   }
-  const final=await countDetail(c,countId);if(final.status!=='approved')fail('COUNT_LOCKED','Count is no longer submitted.',409);
-  return c.json(asData(final));
+  const final=await countHeader(c,countId);if(final.status!=='approved')fail('COUNT_LOCKED','Count is no longer submitted.',409);
+  return c.json(asData(await countDetail(c,countId)));
 });
 
 inventoryIntelligence.post('/inventory/counts/:id/reject',async c=>{

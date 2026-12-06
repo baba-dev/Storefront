@@ -1,7 +1,7 @@
 name: Real Worker browser gate
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'feat/pr-n*']
   push:
     branches: [main]
 permissions:

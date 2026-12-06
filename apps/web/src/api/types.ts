@@ -51,13 +51,13 @@ export type InventoryMovement = {
 export type InventoryCountStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
 export type InventoryCountLine = {
   variantId: Id; productName: string; variantName: string; sku: string | null;
-  expectedQuantity: number; expectedVersion: number; countedQuantity: number | null;
+  expectedQuantity: number | null; expectedVersion: number | null; countedQuantity: number | null;
   discrepancyQuantity: number | null; updatedAt: string;
 };
 export type InventoryCount = {
   id: Id; storeId: Id; kind: 'cycle' | 'full'; name: string; status: InventoryCountStatus;
   note: string | null; createdAt: string; updatedAt: string; submittedAt?: string | null; approvedAt?: string | null;
-  lineCount?: number; countedCount?: number; absoluteDiscrepancy?: number; lines?: InventoryCountLine[];
+  lineCount?: number; countedCount?: number; absoluteDiscrepancy?: number | null; lines?: InventoryCountLine[];
 };
 export type TenderMethod = 'cash' | 'external_card' | 'manual_upi';
 export type RegisterSessionSummary = {

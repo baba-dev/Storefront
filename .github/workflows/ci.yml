@@ -3,7 +3,7 @@ on:
   push:
     branches: [main, 'chore/**', 'feat/**']
   pull_request:
-    branches: [main, 'chore/**']
+    branches: [main, 'chore/**', 'feat/pr-n*']
 concurrency:
   group: storefront-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true

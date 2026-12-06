@@ -9,7 +9,7 @@ test.describe('Phase N retail inventory intelligence · real Worker + D1',()=>{
       storeId:merchant.storeId,kind:'cycle',name:'Phone shelf cycle count',variantIds:[variantId],
     },merchant);
     expect(created.data.status).toBe('draft');
-    expect(created.data.lines).toEqual([expect.objectContaining({variantId,expectedQuantity:5})]);
+    expect(created.data.lines).toEqual([expect.objectContaining({variantId,expectedQuantity:null,expectedVersion:null,discrepancyQuantity:null})]);
 
     const patch=await request.patch(`/api/v1/inventory/counts/${created.data.id}/lines/${variantId}`,{
       data:{countedQuantity:3},headers:{'x-csrf-token':merchant.csrfToken},
