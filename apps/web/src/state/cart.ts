@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { calculateCart } from '@storefront/domain';
+import { calculateCart,calculateLine } from '@storefront/domain';
 import type { Scope } from '../lib/offline-db';
 
 export type CartLine = {
@@ -7,7 +7,10 @@ export type CartLine = {
   /** Absolute line discount in minor units (cashier-entered; the server validates and may refuse). */
   discountMinor: number; trackStock: boolean;
   trackingMode?:'none'|'serial';serialItemIds?:string[];serialNumbers?:string[];
+  measurementMode?:'unit'|'weighted';quantityScale?:number;priceBasisQuantity?:number;quantityStep?:number;unit?:string;
 };
+export const lineGrossMinor=(line:Pick<CartLine,'variantId'|'quantity'|'unitPriceMinor'|'priceBasisQuantity'>)=>calculateLine({...line,discountMinor:0,taxRateBps:0,priceBasisQuantity:line.priceBasisQuantity??1}).subtotalMinor;
+export const displayQuantity=(line:Pick<CartLine,'quantity'|'quantityScale'|'unit'>)=>line.quantityScale&&line.quantityScale>1?`${(line.quantity/line.quantityScale).toLocaleString(undefined,{maximumFractionDigits:3})} ${line.unit??''}`.trim():String(line.quantity);
 export type OrderDiscount = { kind: 'percent'; value: number } | { kind: 'amount'; valueMinor: number } | null;
 export type CartState = { lines: CartLine[]; orderDiscount: OrderDiscount; customer: { id: string; name: string } | null };
 
@@ -38,12 +41,12 @@ export const useCart = create<Store>((set) => ({
     lines: qty <= 0 ? s.lines.filter((l) => l.variantId !== variantId) : s.lines.map((l) => {
       if(l.variantId!==variantId)return l;
       const nextQty=l.trackingMode==='serial'?Math.min(l.serialItemIds?.length??0,qty):Math.min(100000,qty);
-      return {...l,quantity:nextQty,discountMinor:Math.min(l.discountMinor,l.unitPriceMinor*nextQty),
+      return {...l,quantity:nextQty,discountMinor:Math.min(l.discountMinor,lineGrossMinor({...l,quantity:nextQty})),
         ...(l.trackingMode==='serial'?{serialItemIds:l.serialItemIds?.slice(0,nextQty),serialNumbers:l.serialNumbers?.slice(0,nextQty)}:{})};
     }),
   })),
   remove: (variantId) => set((s) => ({ lines: s.lines.filter((l) => l.variantId !== variantId) })),
-  setLineDiscount: (variantId, minor) => set((s) => ({ lines: s.lines.map((l) => (l.variantId === variantId ? { ...l, discountMinor: Math.max(0, Math.min(minor, l.unitPriceMinor * l.quantity)) } : l)) })),
+  setLineDiscount: (variantId, minor) => set((s) => ({ lines: s.lines.map((l) => (l.variantId === variantId ? { ...l, discountMinor: Math.max(0, Math.min(minor, lineGrossMinor(l))) } : l)) })),
   setOrderDiscount: (orderDiscount) => set({ orderDiscount }),
   setCustomer: (customer) => set({ customer }),
   clear: () => set({ ...empty }),
@@ -57,7 +60,7 @@ export const scopeKeyOf = (s: Scope): string => `${s.accountId}:${s.organization
  * with the contract's per-line `discountMinor`. Pure + deterministic: the sum always equals the input.
  */
 export function allocateOrderDiscount(lines: readonly { unitPriceMinor: number; quantity: number; discountMinor: number }[], totalDiscountMinor: number): number[] {
-  const capacity = lines.map((l) => Math.max(0, l.unitPriceMinor * l.quantity - l.discountMinor));
+  const capacity = lines.map((l) => Math.max(0, lineGrossMinor(l as CartLine) - l.discountMinor));
   const totalCap = capacity.reduce((a, b) => a + b, 0);
   const target = Math.min(Math.max(0, Math.floor(totalDiscountMinor)), totalCap);
   if (target === 0 || totalCap === 0) return lines.map(() => 0);
@@ -74,7 +77,7 @@ export function allocateOrderDiscount(lines: readonly { unitPriceMinor: number; 
 
 export function orderDiscountMinor(lines: readonly CartLine[], d: OrderDiscount): number {
   if (!d) return 0;
-  const net = lines.reduce((a, l) => a + l.unitPriceMinor * l.quantity - l.discountMinor, 0);
+  const net = lines.reduce((a, l) => a + lineGrossMinor(l) - l.discountMinor, 0);
   if (d.kind === 'amount') return Math.min(d.valueMinor, net);
   return Math.min(net, Math.round((net * Math.min(100, Math.max(0, d.value))) / 100));
 }
@@ -89,6 +92,6 @@ export function effectiveLineDiscounts(state: CartState): number[] {
 export function estimateTotals(state: CartState) {
   if (state.lines.length === 0) return { subtotalMinor: 0, discountMinor: 0, taxMinor: 0, totalMinor: 0 };
   const discounts = effectiveLineDiscounts(state);
-  return calculateCart(state.lines.map((l, i) => ({ variantId: l.variantId, quantity: l.quantity, unitPriceMinor: l.unitPriceMinor, discountMinor: discounts[i], taxRateBps: l.taxRateBps, taxMode:l.taxMode??'exclusive' })));
+  return calculateCart(state.lines.map((l, i) => ({ variantId: l.variantId, quantity: l.quantity, unitPriceMinor: l.unitPriceMinor, discountMinor: discounts[i], taxRateBps: l.taxRateBps, taxMode:l.taxMode??'exclusive',priceBasisQuantity:l.priceBasisQuantity??1 })));
 }
-export const cartItemCount = (lines: readonly CartLine[]) => lines.reduce((a, l) => a + l.quantity, 0);
+export const cartItemCount = (lines: readonly CartLine[]) => lines.reduce((a, l) => a + (l.measurementMode==='weighted'?1:l.quantity), 0);

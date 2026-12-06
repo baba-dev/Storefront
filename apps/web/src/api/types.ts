@@ -37,6 +37,7 @@ export type Variant = {
   taxRateBps?: number; taxMode?: 'exclusive' | 'inclusive'; trackStock: boolean; allowBackorder?: boolean;
   trackingMode?: 'none'|'serial';
   batchTracking?: boolean;
+  measurementMode?:'unit'|'weighted';quantityScale?:number;priceBasisQuantity?:number;quantityStep?:number;scalePlu?:string|null;selectedQuantity?:number;
   selectedSerialItem?: {id:Id;identifier:string;kind:'serial'|'imei';warrantyMonths:number};
 };
 export type Product = {
@@ -46,6 +47,7 @@ export type Product = {
 export type InventoryItem = {
   variantId: Id; storeId: Id; onHand: number; lowStockThreshold?: number;
   avgCostMinor?: Money; totalCostMinor?: Money; retailValueMinor?: Money;
+  measurementMode?:'unit'|'weighted';quantityScale?:number;priceBasisQuantity?:number;quantityStep?:number;unit?:string;
 };
 export type InventoryMovement = {
   id: Id; variantId: Id; storeId: Id; delta: number; reason: string; note?: string | null; actor?: string;
@@ -65,6 +67,7 @@ export type InventoryCountLine = {
   variantId: Id; productName: string; variantName: string; sku: string | null;
   expectedQuantity: number; expectedVersion: number; countedQuantity: number | null;
   discrepancyQuantity: number | null; updatedAt: string;
+  quantityScale?:number;quantityStep?:number;unit?:string;
 };
 export type InventoryCount = {
   id: Id; storeId: Id; kind: 'cycle' | 'full'; name: string; status: InventoryCountStatus;
@@ -106,6 +109,7 @@ export type OrderLine = {
   id: Id; variantId: Id; name: string; sku: string; quantity: number;
   unitPriceMinor: Money; discountMinor: Money; taxMinor: Money; totalMinor: Money;
   taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: Money; returnedQuantity?: number;
+  quantityScale?:number;priceBasisQuantity?:number;unit?:string;
   serials?: Array<{id:Id;identifier:string;kind:'serial'|'imei';status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyExpiresAt?:string|null}>;
 };
 export type Payment = {
@@ -333,7 +337,8 @@ export interface Api {
   registerInventoryBatch(body:{storeId:Id;variantId:Id;batchNumber:string;quantity:number;expiryAt?:number|null;note?:string}):Promise<void>;
   updateInventoryBatch(id:Id,body:{status?:'active'|'quarantined';expiryAt?:number|null;note?:string|null}):Promise<void>;
   updateVariantBatchTracking(id:Id,enabled:boolean):Promise<void>;
-  adjustInventory(body: { storeId: Id; variantId: Id; delta: number; reason: string; note?: string; unitCostMinor?: Money }, idempotencyKey: Id): Promise<InventoryItem>;
+  updateVariantMeasurement(id:Id,body:{mode:'unit'}|{mode:'weighted';unit:'kg'|'l';scalePlu:string;quantityStep:number}):Promise<void>;
+  adjustInventory(body: { storeId: Id; variantId: Id; delta: number; reason: string; note?: string; unitCostMinor?: Money;totalCostMinor?:Money }, idempotencyKey: Id): Promise<InventoryItem>;
   revalueInventory(body: { storeId: Id; variantId: Id; newUnitCostMinor: Money; reason: string }): Promise<InventoryItem>;
   createTransfer(body: { fromStoreId: Id; toStoreId: Id; lines: { variantId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<Transfer>;
   receiveTransfer(id: Id): Promise<Transfer>;

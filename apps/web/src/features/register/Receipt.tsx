@@ -35,7 +35,7 @@ export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy,
       {o.lines.map((l) => (
         <div key={l.id} style={{ marginBottom: 4 }}>
           <div>{labelOf(l).name}{labelOf(l).sku ? ` (${labelOf(l).sku})` : ''}</div>
-          <div className="r-row"><span>{l.quantity} × {fmt(l.unitPriceMinor)}{l.discountMinor ? ` (−${fmt(l.discountMinor)})` : ''}</span><span>{fmt(l.totalMinor)}</span></div>
+          <div className="r-row"><span>{l.quantityScale&&l.quantityScale>1?`${l.quantity/l.quantityScale} ${l.unit??''}`:l.quantity} × {fmt(l.unitPriceMinor)}{l.quantityScale&&l.quantityScale>1?`/${l.unit??'unit'}`:''}{l.discountMinor ? ` (−${fmt(l.discountMinor)})` : ''}</span><span>{fmt(l.totalMinor)}</span></div>
         </div>
       ))}
       <hr />

@@ -50,3 +50,12 @@ Apply `0038_inventory_counts.sql` only through the protected migration workflow.
 - Batch allocation, decrement, order snapshot, stock movement and sale commit in the same D1 transaction. A concurrent change rolls the entire sale back.
 - Quarantined and expired batches remain visible for action but are excluded from sale availability.
 - Returns are attributed to the original sale batches. Restock restores those batches; damaged returns preserve the return audit without increasing available batch stock.
+
+## N6 weighted products, units and scale barcodes
+
+- Weighted quantities are integer base units: grams for kg products and millilitres for litre products. Catalog price and cost remain per kg/litre with a 1000-unit basis.
+- Measurement mode can change only at zero stock. Existing ledger quantities are never silently reinterpreted.
+- Scale labels use checksum-valid EAN-13 codes with prefixes 20–29, a five-digit tenant-unique PLU and five-digit base-unit quantity.
+- Manual product selection cannot fabricate a weighted quantity; the register requires a verified scale barcode, after which an operator may edit using the configured increment.
+- Line subtotal, discount capacity, tax and COGS use fixed-point `BigInt` arithmetic and integer minor units. No binary float enters the financial ledger.
+- Order and receipt lines snapshot quantity scale, price basis and unit so later catalog changes do not rewrite historic sales.

@@ -100,6 +100,7 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
   useEffect(() => { if (open) { setQty({}); setSerials({}); setRestock(true); setDispositions({}); setReason(REASONS[0]!); setTender(order.payments.find(p=>p.amountMinor>0)?.method??'cash'); setError(null); setUnknown(false); setDone(false); setKey(newId()); setCashShiftId(null); setManuallyConfirmed(false); saved.current=null; setReviewOpen(false);setReviewNote('');setReviewed(false); } }, [open]);
 
   const remaining = (l: OrderLine) => l.quantity - (l.returnedQuantity ?? 0);
+  const shown=(l:OrderLine,n:number)=>l.quantityScale&&l.quantityScale>1?`${n/l.quantityScale} ${l.unit??''}`:String(n);
   const selected = order.lines.filter((l) => (qty[l.id] ?? 0) > 0);
   const refundEstimate = selected.reduce((a, l) => a + Math.round(l.totalMinor * (qty[l.id] ?? 0) / l.quantity), 0);
   const recovering=!!pending||unknown;
@@ -160,14 +161,14 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
           {recovering&&mode==='live'&&(pending||saved.current)?<div className="stack"><Button variant="secondary" disabled={mutation.isPending||review.isPending} onClick={()=>setReviewOpen(!reviewOpen)}>{reviewOpen?'Cancel review':'Manager reconciliation'}</Button>{reviewOpen?<><Banner tone="warn" title="Verify the actual payout first">This review permanently blocks the original refund reference. It does not move money, restock items, or alter reported sales. If the refund was already recorded, recover it instead.</Banner><Field label="Verified outcome"><Select value={reviewResolution} disabled={review.isPending} onChange={e=>setReviewResolution(e.target.value as typeof reviewResolution)}><option value="payout_not_made">No payout was made</option><option value="payout_reconciled_outside_storefront">Payout reconciled outside Storefront</option></Select></Field><Field label="Reconciliation evidence"><Input value={reviewNote} maxLength={600} disabled={review.isPending} onChange={e=>setReviewNote(e.target.value)}/></Field><Button variant="danger" disabled={reviewNote.trim().length<12||review.isPending} loading={review.isPending} onClick={()=>review.mutate()}>Record manager decision</Button></>:null}</div>:null}
           <ul className="list">{order.lines.map((l) => {
             const eligible = l.serials?.filter((serial) => serial.status === 'sold') ?? [];
-            return <li key={l.id}><div><strong>{l.name}</strong><small style={{ display: 'block' }}>{l.quantity} sold{l.returnedQuantity ? ` · ${l.returnedQuantity} already returned` : ''} · {fmt(l.totalMinor)}</small>
+            return <li key={l.id}><div><strong>{l.name}</strong><small style={{ display: 'block' }}>{shown(l,l.quantity)} sold{l.returnedQuantity ? ` · ${shown(l,l.returnedQuantity)} already returned` : ''} · {fmt(l.totalMinor)}</small>
               {eligible.length ? <div className="row" style={{ flexWrap: 'wrap', marginTop: 8 }}>{eligible.map((serial) => {
                 const checked=(serials[l.id]??[]).includes(serial.id);
                 return <Checkbox key={serial.id} checked={checked} disabled={recovering||mutation.isPending} label={`${serial.kind.toUpperCase()} ${serial.identifier}`} onChange={(e)=>{
                   const next=e.target.checked?[...(serials[l.id]??[]),serial.id]:(serials[l.id]??[]).filter(id=>id!==serial.id);
                   setSerials({...serials,[l.id]:next}); setQty({...qty,[l.id]:next.length});
                 }}/>;})}</div>:null}</div>
-              <Field label="Return qty"><Input type="number" min={0} max={remaining(l)} step={1} disabled={remaining(l) === 0 || recovering || mutation.isPending || eligible.length>0} value={qty[l.id] ?? 0} onChange={(e) => setQty({ ...qty, [l.id]: Math.max(0, Math.min(remaining(l), Math.floor(Number(e.target.value) || 0))) })} style={{ width: 100 }} /></Field>
+              <Field label={`Return qty${l.quantityScale&&l.quantityScale>1?` (${l.unit})`:''}`}><Input type="number" min={0} max={l.quantityScale&&l.quantityScale>1?remaining(l)/l.quantityScale:remaining(l)} step={l.quantityScale&&l.quantityScale>1?0.001:1} disabled={remaining(l) === 0 || recovering || mutation.isPending || eligible.length>0} value={l.quantityScale&&l.quantityScale>1?(qty[l.id]??0)/l.quantityScale:(qty[l.id] ?? 0)} onChange={(e) => {const raw=l.quantityScale&&l.quantityScale>1?Math.round((Number(e.target.value)||0)*l.quantityScale):Math.floor(Number(e.target.value)||0);setQty({ ...qty, [l.id]: Math.max(0, Math.min(remaining(l),raw)) });}} style={{ width: 100 }} /></Field>
               {(qty[l.id]??0)>0?<Checkbox checked={dispositions[l.id]??restock} onChange={e=>setDispositions(d=>({...d,[l.id]:e.target.checked}))} label={`Restock ${l.name}`} disabled={recovering||mutation.isPending}/>:null}</li>;})}</ul>
           <div className="sf-form-grid">
             <Field label="Reason"><Select value={reason} onChange={(e) => setReason(e.target.value)} disabled={recovering||mutation.isPending}>{REASONS.map((r) => <option key={r}>{r}</option>)}</Select></Field>
@@ -208,7 +209,7 @@ export function OrderDetail() {
               <Panel title="Items" flush>
                 <DataGrid<OrderLine> caption="Order lines" rows={o.lines} rowKey={(l) => l.id} columns={[
                   { key: 'n', header: 'Item', render: (l) => <><span className="cell-strong">{labelOf(l).name}</span><span className="cell-sub">{labelOf(l).sku}</span></> },
-                  { key: 'q', header: 'Qty', align: 'right', render: (l) => <>{l.quantity}{l.returnedQuantity ? <span className="cell-sub">{l.returnedQuantity} returned</span> : null}</> },
+                  { key: 'q', header: 'Qty', align: 'right', render: (l) => <>{l.quantityScale&&l.quantityScale>1?`${l.quantity/l.quantityScale} ${l.unit??''}`:l.quantity}{l.returnedQuantity ? <span className="cell-sub">{l.quantityScale&&l.quantityScale>1?`${l.returnedQuantity/l.quantityScale} ${l.unit??''}`:l.returnedQuantity} returned</span> : null}</> },
                   { key: 'u', header: 'Unit', align: 'right', render: (l) => fmt(l.unitPriceMinor) },
                   { key: 't', header: 'Total', align: 'right', render: (l) => fmt(l.totalMinor) },
                 ]} />

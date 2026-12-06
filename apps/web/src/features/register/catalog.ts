@@ -9,6 +9,7 @@ export type Sellable = {
   imageUrl?: string | null; variantId: string; productId: string; productName: string; variantName: string; name: string; sku: string; barcode: string | null; barcodeAliases?: string[];
   priceMinor: number; taxRateBps: number; taxMode?:'exclusive'|'inclusive'; categoryId: string | null; trackStock: boolean; allowBackorder: boolean;
   trackingMode?:'none'|'serial';serialItemId?:string;serialNumber?:string;
+  measurementMode?:'unit'|'weighted';quantityScale?:number;priceBasisQuantity?:number;quantityStep?:number;unit?:string;selectedQuantity?:number;
 };
 export type CatalogResult = { items: Sellable[]; fromCache: boolean; cachedAt: number | null };
 
@@ -22,6 +23,7 @@ export function flattenProducts(products: Product[], org: Organization | null): 
         sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? org?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: p.categoryId ?? null,
         trackStock: v.trackStock, allowBackorder: !!v.allowBackorder,
         trackingMode:v.trackingMode??'none',serialItemId:v.selectedSerialItem?.id,serialNumber:v.selectedSerialItem?.identifier,
+        measurementMode:v.measurementMode??'unit',quantityScale:v.quantityScale??1,priceBasisQuantity:v.priceBasisQuantity??1,quantityStep:v.quantityStep??1,unit:v.unit??'pcs',selectedQuantity:v.selectedQuantity,
       });
     }
   }

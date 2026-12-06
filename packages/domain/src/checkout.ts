@@ -6,6 +6,7 @@ export type SaleVariant = Readonly<{
   id: string; name: string; sku: string | null;
   priceMinor: number; costMinor?: number; taxRateBps: number; taxMode?: 'exclusive' | 'inclusive';
   available: number; trackStock: boolean; currency: string;
+  priceBasisQuantity?:number;quantityScale?:number;quantityStep?:number;unit?:string;
 }>;
 export type RequestedSaleLine = Readonly<{
   variantId: string; quantity: number; discountMinor?: number;
@@ -34,12 +35,13 @@ export function quoteSale(
     const amounts = calculateLine({
       variantId: variant.id, quantity: request.quantity,
       unitPriceMinor: variant.priceMinor, discountMinor: request.discountMinor,
-      taxRateBps: variant.taxRateBps, taxMode: variant.taxMode ?? 'exclusive',
+      taxRateBps: variant.taxRateBps, taxMode: variant.taxMode ?? 'exclusive',priceBasisQuantity:variant.priceBasisQuantity??1,
     });
     const costMinorSnapshot = variant.costMinor ?? 0;
     return {
       variantId: variant.id, nameSnapshot: variant.name, skuSnapshot: variant.sku,
       quantity: request.quantity, currency: variant.currency,
+      quantityScale:variant.quantityScale??1,quantityStep:variant.quantityStep??1,priceBasisQuantity:variant.priceBasisQuantity??1,unitSnapshot:variant.unit??'pcs',
       unitPriceMinor: variant.priceMinor, costMinorSnapshot,
       taxMode: variant.taxMode ?? 'exclusive',
       taxableMinor: (variant.taxMode ?? 'exclusive') === 'inclusive'
@@ -54,7 +56,7 @@ export function quoteSale(
     acc.discountMinor += line.discountMinor;
     acc.taxMinor += line.taxMinor;
     acc.totalMinor += line.totalMinor;
-    acc.costTotalMinor += line.costMinorSnapshot * line.quantity;
+    acc.costTotalMinor += Number((BigInt(line.costMinorSnapshot)*BigInt(line.quantity)+BigInt(line.priceBasisQuantity)/2n)/BigInt(line.priceBasisQuantity));
     if (Object.values(acc).some((n) => !Number.isSafeInteger(n))) throw new RangeError('money overflow');
     return acc;
   }, { subtotalMinor: 0, discountMinor: 0, taxMinor: 0, totalMinor: 0, costTotalMinor: 0 });

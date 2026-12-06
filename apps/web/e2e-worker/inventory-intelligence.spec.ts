@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { checkoutPayload, createStockedVariant, get, openRegister, post, registerMerchant } from './support';
+import { checkoutPayload, createStockedVariant, get, openRegister, post, put, registerMerchant } from './support';
 
 test.describe('Phase N retail inventory intelligence · real Worker + D1',()=>{
   test('durable blind count requires submission and posts one atomic approved discrepancy',async({request})=>{
@@ -100,5 +100,24 @@ test.describe('Phase N retail inventory intelligence · real Worker + D1',()=>{
     expect(batches.data.find(batch=>batch.batchNumber==='EARLY')).toEqual(expect.objectContaining({quantity:0,status:'exhausted'}));
     expect(batches.data.find(batch=>batch.batchNumber==='LATE')).toEqual(expect.objectContaining({quantity:1,status:'active'}));
     expect(batches.data.find(batch=>batch.batchNumber==='NO-EXPIRY')).toEqual(expect.objectContaining({quantity:1,status:'active'}));
+  });
+
+  test('scale barcode sells fixed-point weighted stock without floating money',async({request})=>{
+    const merchant=await registerMerchant(request,'Weighted Retail');
+    const product=await post<{data:{variantId:string}}>(request,'/products',{name:'Loose almonds',sku:'ALMOND-KG',priceMinor:2500,currency:'INR',taxRateBps:0},merchant);
+    const variantId=product.data.variantId,plu='12345';
+    await put(request,'/catalog/variants/'+variantId+'/measurement',{mode:'weighted',unit:'kg',scalePlu:plu,quantityStep:5},merchant);
+    await post(request,'/inventory/adjustments',{storeId:merchant.storeId,variantId,delta:2500,reason:'Weighted fixture',totalCostMinor:3000},merchant);
+    const base='21'+plu+'00750',sum=[...base].reduce((n,ch,i)=>n+Number(ch)*(i%2===0?1:3),0),code=base+String((10-sum%10)%10);
+    const lookup=await get<{data:{id:string;selectedQuantity:number;quantityScale:number;priceBasisQuantity:number}}>(request,'/inventory/scale-lookup?code='+code);
+    expect(lookup.data).toMatchObject({id:variantId,selectedQuantity:750,quantityScale:1000,priceBasisQuantity:1000});
+    const shift=await openRegister(request,merchant),key=crypto.randomUUID();
+    const sale={registerSessionId:shift,idempotencyKey:key,lines:[{variantId,quantity:750}],tender:{method:'cash',amountMinor:1875}};
+    const committed=await post<{data:{id:string;totalMinor:number}}>(request,'/checkout',sale,merchant,201,key);
+    expect(committed.data.totalMinor).toBe(1875);
+    const order=await get<{data:{items:Array<{quantity:number;quantityScale:number;priceBasisQuantity:number;unit:string;totalMinor:number}>}}>(request,'/orders/'+committed.data.id);
+    expect(order.data.items[0]).toMatchObject({quantity:750,quantityScale:1000,priceBasisQuantity:1000,unit:'kg',totalMinor:1875});
+    const stock=await get<{data:Array<{variantId:string;quantity:number}>}>(request,`/inventory?storeId=${merchant.storeId}`);
+    expect(stock.data.find(row=>row.variantId===variantId)?.quantity).toBe(1750);
   });
 });
