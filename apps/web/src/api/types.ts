@@ -48,6 +48,17 @@ export type InventoryMovement = {
   id: Id; variantId: Id; storeId: Id; delta: number; reason: string; note?: string | null; actor?: string;
   createdAt: string; reference?: string | null; unitCostMinor?: Money; costDeltaMinor?: number;
 };
+export type InventoryCountStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
+export type InventoryCountLine = {
+  variantId: Id; productName: string; variantName: string; sku: string | null;
+  expectedQuantity: number; expectedVersion: number; countedQuantity: number | null;
+  discrepancyQuantity: number | null; updatedAt: string;
+};
+export type InventoryCount = {
+  id: Id; storeId: Id; kind: 'cycle' | 'full'; name: string; status: InventoryCountStatus;
+  note: string | null; createdAt: string; updatedAt: string; submittedAt?: string | null; approvedAt?: string | null;
+  lineCount?: number; countedCount?: number; absoluteDiscrepancy?: number; lines?: InventoryCountLine[];
+};
 export type TenderMethod = 'cash' | 'external_card' | 'manual_upi';
 export type RegisterSessionSummary = {
   orderCount: number; totalMinor: Money; byTender: { method: TenderMethod; amountMinor: Money }[];
@@ -272,6 +283,13 @@ export interface Api {
   listInventory(storeId: Id): Promise<InventoryItem[]>;
   updateStockThreshold(body: { storeId: Id; variantId: Id; lowStockThreshold: number }): Promise<void>;
   listMovements(storeId: Id, variantId?: Id): Promise<InventoryMovement[]>;
+  listInventoryCounts(storeId: Id): Promise<InventoryCount[]>;
+  getInventoryCount(id: Id): Promise<InventoryCount>;
+  createInventoryCount(body: { storeId: Id; kind: 'cycle' | 'full'; name: string; note?: string; variantIds?: Id[] }): Promise<InventoryCount>;
+  setInventoryCountLine(countId: Id, variantId: Id, countedQuantity: number): Promise<void>;
+  submitInventoryCount(id: Id): Promise<InventoryCount>;
+  approveInventoryCount(id: Id): Promise<InventoryCount>;
+  rejectInventoryCount(id: Id, note: string): Promise<InventoryCount>;
   adjustInventory(body: { storeId: Id; variantId: Id; delta: number; reason: string; note?: string; unitCostMinor?: Money }, idempotencyKey: Id): Promise<InventoryItem>;
   revalueInventory(body: { storeId: Id; variantId: Id; newUnitCostMinor: Money; reason: string }): Promise<InventoryItem>;
   createTransfer(body: { fromStoreId: Id; toStoreId: Id; lines: { variantId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<Transfer>;

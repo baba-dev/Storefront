@@ -9,12 +9,12 @@ const history=(length=28)=>JSON.stringify([{success:true,results:
 const response=(value)=>JSON.stringify([{success:true,results:[{violations:value}]}]);
 const clean=()=>Object.fromEntries(CHECKS.map(c=>[c.id,response(0)]));
 
-test('L1 matches migration prefix and reports nine pending hashed migrations',()=>{
+test('L1 matches migration prefix and reports every pending hashed migration',()=>{
  const p=migrationBaseline(history());
+ const expected=inventory().slice(28);
  assert.equal(p.appliedCount,28);
- assert.equal(p.pending.length,9);
- assert.equal(p.pending[0].name,'0029_pos_core_settings.sql');
- assert.equal(p.pending.at(-1).name,'0037_variant_scan_codes.sql');
+ assert.equal(p.pending.length,expected.length);
+ assert.deepEqual(p.pending.map(x=>x.name),expected.map(x=>x.name));
  assert.ok(p.pending.every(x=>/^[a-f0-9]{64}$/.test(x.sha256)));
 });
 test('audit uses only fixed SELECT/CTE statements and never returns records or merchant identifiers',()=>{
@@ -27,8 +27,10 @@ test('audit uses only fixed SELECT/CTE statements and never returns records or m
   assert.doesNotMatch(c.sql,/\b(INSERT|DELETE|DROP|ALTER|UPDATE|CREATE|REPLACE|PRAGMA)\b/i);
  }
  const result=audit(history(),clean(),SHA);
+ const expected=inventory().slice(28);
  assert.equal(result.decision,'DATA_PREFLIGHT_CLEAN');
- assert.equal(result.schema.pending.length,9);
+ assert.equal(result.schema.pending.length,expected.length);
+ assert.deepEqual(result.schema.pending.map(x=>x.name),expected.map(x=>x.name));
  assert.equal(result.summary.failed_blockers,0);
  assert.equal(result.summary.review_required,0);
  assert.equal(result.mutation_performed,false);

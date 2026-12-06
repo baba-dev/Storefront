@@ -9,6 +9,7 @@ import billing from './billing';
 import media from './media';
 import purchasing from './purchasing';
 import offlineRecovery from './offline-recovery';
+import inventoryIntelligence from './inventory-intelligence';
 import {sweepWoo} from './woo-runner';
 
 const app = new Hono<AppEnv>();
@@ -43,6 +44,7 @@ commerce.route('/',billing);
 commerce.route('/',media);
 commerce.route('/',purchasing);
 commerce.route('/',offlineRecovery);
+commerce.route('/',inventoryIntelligence);
 app.route('/api/v1',commerce);
 
 app.onError((error,c)=>{

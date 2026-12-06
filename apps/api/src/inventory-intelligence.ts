@@ -1,0 +1,190 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { allocateCogsOutflow } from '@storefront/domain';
+import type { AppEnv, ApiContext } from './types';
+import { apiId, asData, fail, jsonBody, now, parseBody, principal, requirePermission, sqlError } from './types';
+
+const inventoryIntelligence = new Hono<AppEnv>();
+const id = z.string().uuid();
+
+async function countHeader(c: ApiContext, countId: string) {
+  const p = principal(c);
+  const row = await c.env.DB.prepare(`SELECT id,store_id AS storeId,kind,name,status,note,
+    created_by AS createdBy,submitted_by AS submittedBy,approved_by AS approvedBy,rejected_by AS rejectedBy,
+    created_at AS createdAt,updated_at AS updatedAt,submitted_at AS submittedAt,approved_at AS approvedAt,rejected_at AS rejectedAt
+    FROM inventory_counts WHERE id=? AND organization_id=?`).bind(countId,p.organizationId).first<Record<string,unknown>>();
+  if (!row) fail('NOT_FOUND','Inventory count not found.',404);
+  return row;
+}
+
+async function countDetail(c: ApiContext, countId: string) {
+  const p = principal(c);
+  const header = await countHeader(c,countId);
+  const lines = await c.env.DB.prepare(`SELECT l.variant_id AS variantId,p.name AS productName,v.name AS variantName,v.sku,
+    l.expected_quantity AS expectedQuantity,l.expected_version AS expectedVersion,
+    l.counted_quantity AS countedQuantity,l.discrepancy_quantity AS discrepancyQuantity,l.updated_at AS updatedAt
+    FROM inventory_count_lines l
+    JOIN variants v ON v.id=l.variant_id AND v.organization_id=l.organization_id
+    JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
+    WHERE l.count_id=? AND l.organization_id=? ORDER BY p.name,v.name`)
+    .bind(countId,p.organizationId).all<Record<string,unknown>>();
+  return {...header,lines:lines.results};
+}
+
+inventoryIntelligence.get('/inventory/counts',async c=>{
+  const p=requirePermission(c,'inventory:read'),storeId=c.req.query('storeId')??'';
+  if(!id.safeParse(storeId).success)fail('VALIDATION_ERROR','A valid store is required.',422);
+  const store=await c.env.DB.prepare('SELECT 1 FROM stores WHERE id=? AND organization_id=?').bind(storeId,p.organizationId).first();
+  if(!store)fail('NOT_FOUND','Store not found.',404);
+  const rows=await c.env.DB.prepare(`SELECT c.id,c.store_id AS storeId,c.kind,c.name,c.status,c.note,
+    c.created_at AS createdAt,c.updated_at AS updatedAt,c.submitted_at AS submittedAt,c.approved_at AS approvedAt,
+    COUNT(l.variant_id) AS lineCount,SUM(CASE WHEN l.counted_quantity IS NOT NULL THEN 1 ELSE 0 END) AS countedCount,
+    COALESCE(SUM(ABS(COALESCE(l.discrepancy_quantity,0))),0) AS absoluteDiscrepancy
+    FROM inventory_counts c LEFT JOIN inventory_count_lines l ON l.count_id=c.id
+    WHERE c.organization_id=? AND c.store_id=? GROUP BY c.id ORDER BY c.created_at DESC LIMIT 100`)
+    .bind(p.organizationId,storeId).all<Record<string,unknown>>();
+  return c.json(asData(rows.results));
+});
+
+inventoryIntelligence.get('/inventory/counts/:id',async c=>{
+  requirePermission(c,'inventory:read');
+  return c.json(asData(await countDetail(c,c.req.param('id'))));
+});
+
+inventoryIntelligence.post('/inventory/counts',async c=>{
+  const p=requirePermission(c,'inventory:write');
+  const body=parseBody(await jsonBody(c),z.object({
+    storeId:id,kind:z.enum(['cycle','full']),name:z.string().trim().min(1).max(120),
+    note:z.string().trim().max(500).optional(),variantIds:z.array(id).max(500).optional()
+  }));
+  const store=await c.env.DB.prepare('SELECT 1 FROM stores WHERE id=? AND organization_id=?').bind(body.storeId,p.organizationId).first();
+  if(!store)fail('NOT_FOUND','Store not found.',404);
+  const variantIds=body.kind==='full'?undefined:body.variantIds;
+  if(body.kind==='cycle'&&(!variantIds||variantIds.length===0))fail('VALIDATION_ERROR','Choose at least one item for a cycle count.',422);
+  if(variantIds&&new Set(variantIds).size!==variantIds.length)fail('VALIDATION_ERROR','Duplicate count item.',422);
+  if(variantIds){
+    const placeholders=variantIds.map(()=>'?').join(',');
+    const eligible=await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM variants v
+      JOIN products pr ON pr.id=v.product_id AND pr.organization_id=v.organization_id
+      WHERE v.organization_id=? AND v.id IN (${placeholders}) AND v.track_stock=1 AND pr.status='active'`)
+      .bind(p.organizationId,...variantIds).first<{n:number}>();
+    if(Number(eligible?.n??0)!==variantIds.length)fail('VALIDATION_ERROR','One or more selected items are not active stock-tracked variants.',422);
+  }else{
+    const eligible=await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM variants v
+      JOIN products pr ON pr.id=v.product_id AND pr.organization_id=v.organization_id
+      WHERE v.organization_id=? AND v.track_stock=1 AND pr.status='active'`).bind(p.organizationId).first<{n:number}>();
+    if(Number(eligible?.n??0)===0)fail('VALIDATION_ERROR','No active stock-tracked items are available to count.',422);
+  }
+  const countId=apiId(),ts=now();
+  const stmts:D1PreparedStatement[]=[c.env.DB.prepare(`INSERT INTO inventory_counts
+    (id,organization_id,store_id,kind,name,status,note,created_by,created_at,updated_at)
+    VALUES(?,?,?,?,?,'draft',?,?,?,?)`).bind(countId,p.organizationId,body.storeId,body.kind,body.name,body.note??null,p.userId,ts,ts)];
+  if(variantIds){
+    for(const variantId of variantIds)stmts.push(c.env.DB.prepare(`INSERT INTO inventory_count_lines
+      (count_id,organization_id,variant_id,expected_quantity,expected_version,updated_at)
+      SELECT ?,?,v.id,COALESCE(sb.quantity,0),COALESCE(sb.version,0),?
+      FROM variants v JOIN products pr ON pr.id=v.product_id AND pr.organization_id=v.organization_id
+      LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.store_id=? AND sb.variant_id=v.id
+      WHERE v.id=? AND v.organization_id=? AND v.track_stock=1 AND pr.status='active'`)
+      .bind(countId,p.organizationId,ts,body.storeId,variantId,p.organizationId));
+  }else{
+    stmts.push(c.env.DB.prepare(`INSERT INTO inventory_count_lines
+      (count_id,organization_id,variant_id,expected_quantity,expected_version,updated_at)
+      SELECT ?,?,v.id,COALESCE(sb.quantity,0),COALESCE(sb.version,0),?
+      FROM variants v JOIN products pr ON pr.id=v.product_id AND pr.organization_id=v.organization_id
+      LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.store_id=? AND sb.variant_id=v.id
+      WHERE v.organization_id=? AND v.track_stock=1 AND pr.status='active'`)
+      .bind(countId,p.organizationId,ts,body.storeId,p.organizationId));
+  }
+  stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind(apiId(),p.organizationId,p.userId,'inventory.count.created',countId,JSON.stringify({storeId:body.storeId,kind:body.kind}),ts));
+  await c.env.DB.batch(stmts);
+  return c.json(asData(await countDetail(c,countId)),201);
+});
+
+inventoryIntelligence.patch('/inventory/counts/:id/lines/:variantId',async c=>{
+  const p=requirePermission(c,'inventory:write'),countId=c.req.param('id'),variantId=c.req.param('variantId');
+  const body=parseBody(await jsonBody(c),z.object({countedQuantity:z.number().int().min(0).max(100000000)}));
+  const ts=now();
+  const result=await c.env.DB.prepare(`UPDATE inventory_count_lines SET counted_quantity=?,
+    discrepancy_quantity=?-expected_quantity,updated_at=? WHERE count_id=? AND variant_id=? AND organization_id=?
+    AND EXISTS(SELECT 1 FROM inventory_counts c WHERE c.id=count_id AND c.organization_id=? AND c.status='draft')`)
+    .bind(body.countedQuantity,body.countedQuantity,ts,countId,variantId,p.organizationId,p.organizationId).run();
+  if(result.meta.changes!==1)fail('COUNT_LOCKED','Count line was not found or the count is no longer editable.',409);
+  await c.env.DB.prepare('UPDATE inventory_counts SET updated_at=? WHERE id=? AND organization_id=?').bind(ts,countId,p.organizationId).run();
+  return c.json(asData({countId,variantId,...body}));
+});
+
+inventoryIntelligence.post('/inventory/counts/:id/submit',async c=>{
+  const p=requirePermission(c,'inventory:write'),countId=c.req.param('id'),ts=now();
+  try{
+    const result=await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE inventory_counts SET status='submitted',submitted_by=?,submitted_at=?,updated_at=? WHERE id=? AND organization_id=? AND status='draft'")
+        .bind(p.userId,ts,ts,countId,p.organizationId),
+      c.env.DB.prepare("INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) SELECT ?,?,?, 'inventory.count.submitted',?,? WHERE changes()=1")
+        .bind(apiId(),p.organizationId,p.userId,countId,ts)
+    ]);
+    if(resultsChanged(result)===0)fail('COUNT_LOCKED','Only a draft count can be submitted.',409);
+  }catch(error){
+    if(String(error).includes('COUNT_INCOMPLETE'))fail('COUNT_INCOMPLETE','Every item needs a count before submission.',409);
+    throw error;
+  }
+  return c.json(asData(await countDetail(c,countId)));
+});
+
+function resultsChanged(results:D1Result<unknown>[]):number{return Number(results[0]?.meta.changes??0);}
+
+inventoryIntelligence.post('/inventory/counts/:id/approve',async c=>{
+  const p=requirePermission(c,'inventory:write'),countId=c.req.param('id');
+  if(p.role!=='owner'&&p.role!=='manager')fail('FORBIDDEN','A manager or owner must approve stock discrepancies.',403);
+  const header=await countHeader(c,countId);
+  if(header.status==='approved')return c.json(asData(await countDetail(c,countId)));
+  if(header.status!=='submitted')fail('COUNT_LOCKED','Only a submitted count can be approved.',409);
+  const lines=await c.env.DB.prepare(`SELECT l.variant_id AS variantId,l.counted_quantity AS countedQuantity,
+    COALESCE(sb.quantity,0) AS liveQuantity,COALESCE(sb.total_cost_minor,0) AS totalCostMinor,
+    COALESCE(sb.avg_cost_minor,v.cost_minor,0) AS avgCostMinor
+    FROM inventory_count_lines l JOIN variants v ON v.id=l.variant_id AND v.organization_id=l.organization_id
+    LEFT JOIN stock_balances sb ON sb.organization_id=l.organization_id AND sb.store_id=? AND sb.variant_id=l.variant_id
+    WHERE l.count_id=? AND l.organization_id=?`).bind(String(header.storeId),countId,p.organizationId)
+    .all<{variantId:string;countedQuantity:number;liveQuantity:number;totalCostMinor:number;avgCostMinor:number}>();
+  const ts=now(),stmts:D1PreparedStatement[]=[];
+  for(const line of lines.results){
+    const delta=Number(line.countedQuantity)-Number(line.liveQuantity);
+    if(delta===0)continue;
+    let unitCostMinor=Number(line.avgCostMinor??0),costDeltaMinor=0;
+    if(delta>0)costDeltaMinor=delta*unitCostMinor;
+    else{
+      const out=allocateCogsOutflow(Number(line.liveQuantity),Number(line.totalCostMinor),-delta,unitCostMinor);
+      unitCostMinor=out.unitCostMinor;costDeltaMinor=-out.totalCostMinor;
+    }
+    stmts.push(c.env.DB.prepare(`INSERT INTO stock_movements
+      (id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at)
+      VALUES(?,?,?,?,?,'inventory_count',?,?,?,?,?)`).bind(apiId(),p.organizationId,header.storeId,line.variantId,delta,countId,unitCostMinor,costDeltaMinor,ts));
+  }
+  stmts.push(c.env.DB.prepare("UPDATE inventory_counts SET status='approved',approved_by=?,approved_at=?,updated_at=? WHERE id=? AND organization_id=? AND status='submitted'")
+    .bind(p.userId,ts,ts,countId,p.organizationId));
+  stmts.push(c.env.DB.prepare("INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) SELECT ?,?,?, 'inventory.count.approved',?,?,? WHERE changes()=1")
+    .bind(apiId(),p.organizationId,p.userId,countId,JSON.stringify({adjustedLines:stmts.length-1}),ts));
+  try{await c.env.DB.batch(stmts);}catch(error){
+    if(String(error).includes('COUNT_APPROVAL_STALE')||String(error).includes('WAC_COST_STALE'))
+      fail('COUNT_APPROVAL_STALE','Stock changed during approval. No count adjustments were committed; refresh and approve again.',409);
+    sqlError(error);
+  }
+  return c.json(asData(await countDetail(c,countId)));
+});
+
+inventoryIntelligence.post('/inventory/counts/:id/reject',async c=>{
+  const p=requirePermission(c,'inventory:write'),countId=c.req.param('id');
+  if(p.role!=='owner'&&p.role!=='manager')fail('FORBIDDEN','A manager or owner must reject a submitted count.',403);
+  const body=parseBody(await jsonBody(c),z.object({note:z.string().trim().min(3).max(500)})),ts=now();
+  const results=await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE inventory_counts SET status='rejected',note=?,rejected_by=?,rejected_at=?,updated_at=? WHERE id=? AND organization_id=? AND status='submitted'")
+      .bind(body.note,p.userId,ts,ts,countId,p.organizationId),
+    c.env.DB.prepare("INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) SELECT ?,?,?, 'inventory.count.rejected',?,?,? WHERE changes()=1")
+      .bind(apiId(),p.organizationId,p.userId,countId,JSON.stringify({note:body.note}),ts)
+  ]);
+  if(resultsChanged(results)===0)fail('COUNT_LOCKED','Only a submitted count can be rejected.',409);
+  return c.json(asData(await countDetail(c,countId)));
+});
+
+export default inventoryIntelligence;

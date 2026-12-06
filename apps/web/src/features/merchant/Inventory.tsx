@@ -14,6 +14,7 @@ import { fuzzySearch } from '../../lib/fuzzy';
 import { StorefrontApiError } from '../../lib/api';
 import { minorDigits, parseMajor } from '../../lib/money';
 import { isOutcomeUnknown } from '../../state/sales-queue';
+import { InventoryCounts } from './InventoryCounts';
 
 type Row = { variantId: string; name: string; sku: string; barcode: string | null; onHand: number; threshold: number; track: boolean; avgCostMinor?: number; totalCostMinor?: number };
 const REASONS = [['received', 'Stock received'], ['damaged', 'Damaged'], ['lost', 'Lost / stolen'], ['correction', 'Count correction'], ['other', 'Other']] as const;
@@ -379,6 +380,7 @@ export function Inventory() {
   const [tab, setTab] = useState('stock');
   const storeId = workspace.storeId;
   const showValuation = can('reports:read') || can('catalog:price');
+  const { rows } = useRows(storeId);
   if (!storeId) return <div className="page"><EmptyState title="Choose a store">Pick a store from the top bar to manage its inventory.</EmptyState></div>;
   return (
     <div className="page">
@@ -387,7 +389,7 @@ export function Inventory() {
         { id: 'stock', label: 'Stock', panel: <StockTab storeId={storeId} /> },
         ...(showValuation ? [{ id: 'valuation', label: 'Valuation', panel: <ValuationTab storeId={storeId} /> }] : []),
         { id: 'history', label: 'History', panel: <MovementsTab storeId={storeId} /> },
-        { id: 'stocktake', label: 'Stocktake', panel: <StocktakeTab storeId={storeId} /> },
+        { id: 'stocktake', label: 'Counts', panel: <InventoryCounts storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
         { id: 'transfers', label: 'Transfers', panel: <TransfersTab storeId={storeId} /> },
       ]} />
     </div>

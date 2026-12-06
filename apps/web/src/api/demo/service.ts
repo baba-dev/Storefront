@@ -11,7 +11,7 @@ import {
 import { StorefrontApiError } from '../../lib/api';
 import type { CatalogImportProductInput } from '@storefront/contracts';
 import type {
-  Api, AuditLogEntry, CashierReportRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
+  Api, AuditLogEntry, CashierReportRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
   RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
@@ -26,6 +26,7 @@ type DB = {
   returnCogs?: Record<string, { amountReversed: number; storeId: string; createdAt: string; byVariant: Record<string, number> }[]>;
   cashMovements?: Record<string, number>; cashMovementEntries?: Record<string, CashMovement[]>; suppliers?: Supplier[]; purchaseOrders?: PurchaseOrderDetail[]; receipts?: Record<string, string>;
   pins?: Record<string, string>; auditLog?: AuditLogEntry[]; activeUserId?: string;
+  inventoryCounts?: InventoryCount[];
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -442,6 +443,48 @@ export const demoApi: Api = {
   listMovements: (storeId, variantId) => run(() => db.movements
     .filter((m) => m.storeId === storeId && (!variantId || m.variantId === variantId))
     .map((m) => db.role === 'cashier' ? (({ unitCostMinor: _u, costDeltaMinor: _d, ...rest }) => rest)(m) : m), 'inventory:read'),
+  listInventoryCounts: (storeId) => run(() => (db.inventoryCounts ?? []).filter((c) => c.storeId === storeId), 'inventory:read'),
+  getInventoryCount: (idv) => run(() => (db.inventoryCounts ?? []).find((c) => c.id === idv) ?? fail(404,'NOT_FOUND','Inventory count not found.'), 'inventory:read'),
+  createInventoryCount: (body) => run(() => {
+    db.inventoryCounts ??= [];
+    const chosen = body.kind === 'full'
+      ? db.inventory.filter((i) => i.storeId === body.storeId).map((i) => i.variantId)
+      : (body.variantIds ?? []);
+    if (!chosen.length) fail(422,'VALIDATION_ERROR','Choose at least one item.');
+    const createdAt=new Date().toISOString();
+    const count:InventoryCount={id:uid(),storeId:body.storeId,kind:body.kind,name:body.name,status:'draft',note:body.note??null,createdAt,updatedAt:createdAt,
+      lineCount:chosen.length,countedCount:0,absoluteDiscrepancy:0,lines:chosen.map((variantId)=>{
+        const found=findVariant(variantId),expected=stock(body.storeId,variantId).onHand;
+        return {variantId,productName:found?.p.name??'Item',variantName:found?.v.name??'Default',sku:found?.v.sku??null,expectedQuantity:expected,expectedVersion:0,countedQuantity:null,discrepancyQuantity:null,updatedAt:createdAt};
+      })};
+    db.inventoryCounts.unshift(count);return count;
+  },'inventory:write'),
+  setInventoryCountLine: (countId,variantId,countedQuantity) => run(() => {
+    const count=(db.inventoryCounts??[]).find((c)=>c.id===countId)??fail(404,'NOT_FOUND','Inventory count not found.');
+    if(count.status!=='draft')fail(409,'COUNT_LOCKED','Count is no longer editable.');
+    const line=count.lines?.find((l)=>l.variantId===variantId)??fail(404,'NOT_FOUND','Count line not found.');
+    line.countedQuantity=countedQuantity;line.discrepancyQuantity=countedQuantity-line.expectedQuantity;line.updatedAt=new Date().toISOString();
+    count.countedCount=count.lines?.filter((l)=>l.countedQuantity!==null).length??0;
+  },'inventory:write'),
+  submitInventoryCount: (idv) => run(() => {
+    const count=(db.inventoryCounts??[]).find((c)=>c.id===idv)??fail(404,'NOT_FOUND','Inventory count not found.');
+    if(count.status!=='draft'||count.lines?.some((l)=>l.countedQuantity===null))fail(409,'COUNT_INCOMPLETE','Every item needs a count.');
+    count.status='submitted';count.submittedAt=new Date().toISOString();return count;
+  },'inventory:write'),
+  approveInventoryCount: (idv) => run(() => {
+    if(db.role!=='owner'&&db.role!=='manager')fail(403,'FORBIDDEN','A manager or owner must approve discrepancies.');
+    const count=(db.inventoryCounts??[]).find((c)=>c.id===idv)??fail(404,'NOT_FOUND','Inventory count not found.');
+    if(count.status==='approved')return count;
+    if(count.status!=='submitted')fail(409,'COUNT_LOCKED','Only a submitted count can be approved.');
+    for(const line of count.lines??[]){const live=stock(count.storeId,line.variantId);const delta=(line.countedQuantity??live.onHand)-live.onHand;if(delta)move(count.storeId,line.variantId,delta,'inventory_count',count.id.slice(0,8));}
+    count.status='approved';count.approvedAt=new Date().toISOString();return count;
+  },'inventory:write'),
+  rejectInventoryCount: (idv,note) => run(() => {
+    if(db.role!=='owner'&&db.role!=='manager')fail(403,'FORBIDDEN','A manager or owner must reject counts.');
+    const count=(db.inventoryCounts??[]).find((c)=>c.id===idv)??fail(404,'NOT_FOUND','Inventory count not found.');
+    if(count.status!=='submitted')fail(409,'COUNT_LOCKED','Only a submitted count can be rejected.');
+    count.status='rejected';count.note=note;return count;
+  },'inventory:write'),
   adjustInventory: (body, key) => run(() => {
     const prior = db.idem[`adj:${key}`];
     if (prior) return stock(body.storeId, body.variantId);
