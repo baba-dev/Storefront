@@ -32,3 +32,12 @@ Apply `0038_inventory_counts.sql` only through the protected migration workflow.
 - The server returns a row-by-row preview with catalog versions. Commit is idempotent and all-or-nothing.
 - A concurrent item edit invalidates the preview through `CATALOG_BULK_STALE`; no partial catalog update is committed.
 - Category and active/archive changes are catalog concerns only. Stock, prior sale snapshots, WAC balances and accounting history are untouched.
+
+## N4 serial, IMEI and warranty
+
+- Serial/IMEI registration is store and variant scoped and cannot exceed physical stock on hand.
+- IMEI values require a valid 15-digit Luhn check digit; normalized identifiers are tenant-unique.
+- Registering the first exact unit enables serial tracking for that variant. A serial-tracked item can only enter the cart through an exact serial/IMEI scan.
+- Checkout requires exactly one available identifier per sold unit. The order-line link, stock movement, sale and identifier state transition commit atomically.
+- Warranty duration is snapshotted into the immutable order-item serial link at sale time. Later policy edits do not rewrite prior warranties.
+- Serial tracking cannot be disabled while non-retired records exist. A sold identifier cannot be manually returned to stock; it must use the audited order-return path.

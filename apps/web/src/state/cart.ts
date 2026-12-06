@@ -6,6 +6,7 @@ export type CartLine = {
   variantId: string; name: string; sku: string; unitPriceMinor: number; taxRateBps: number; taxMode?:'exclusive'|'inclusive'; quantity: number;
   /** Absolute line discount in minor units (cashier-entered; the server validates and may refuse). */
   discountMinor: number; trackStock: boolean;
+  trackingMode?:'none'|'serial';serialItemIds?:string[];serialNumbers?:string[];
 };
 export type OrderDiscount = { kind: 'percent'; value: number } | { kind: 'amount'; valueMinor: number } | null;
 export type CartState = { lines: CartLine[]; orderDiscount: OrderDiscount; customer: { id: string; name: string } | null };
@@ -29,11 +30,17 @@ export const useCart = create<Store>((set) => ({
   add: (line, qty = 1) => set((s) => {
     if (!Number.isSafeInteger(qty) || qty <= 0) return s;
     const existing = s.lines.find((l) => l.variantId === line.variantId);
-    if (existing) return { lines: s.lines.map((l) => (l.variantId === line.variantId ? { ...l, quantity: Math.min(100000, l.quantity + qty) } : l)) };
+    if (existing) return { lines: s.lines.map((l) => (l.variantId === line.variantId ? { ...l, quantity: Math.min(100000, l.quantity + qty),
+      serialItemIds:[...(l.serialItemIds??[]),...(line.serialItemIds??[])],serialNumbers:[...(l.serialNumbers??[]),...(line.serialNumbers??[])] } : l)) };
     return { lines: [...s.lines, { ...line, quantity: Math.min(100000,qty), discountMinor: 0 }] };
   }),
   setQty: (variantId, qty) => set((s) => !Number.isSafeInteger(qty) ? s : ({
-    lines: qty <= 0 ? s.lines.filter((l) => l.variantId !== variantId) : s.lines.map((l) => (l.variantId === variantId ? { ...l, quantity: Math.min(100000, qty), discountMinor: Math.min(l.discountMinor, l.unitPriceMinor * qty) } : l)),
+    lines: qty <= 0 ? s.lines.filter((l) => l.variantId !== variantId) : s.lines.map((l) => {
+      if(l.variantId!==variantId)return l;
+      const nextQty=l.trackingMode==='serial'?Math.min(l.serialItemIds?.length??0,qty):Math.min(100000,qty);
+      return {...l,quantity:nextQty,discountMinor:Math.min(l.discountMinor,l.unitPriceMinor*nextQty),
+        ...(l.trackingMode==='serial'?{serialItemIds:l.serialItemIds?.slice(0,nextQty),serialNumbers:l.serialNumbers?.slice(0,nextQty)}:{})};
+    }),
   })),
   remove: (variantId) => set((s) => ({ lines: s.lines.filter((l) => l.variantId !== variantId) })),
   setLineDiscount: (variantId, minor) => set((s) => ({ lines: s.lines.map((l) => (l.variantId === variantId ? { ...l, discountMinor: Math.max(0, Math.min(minor, l.unitPriceMinor * l.quantity)) } : l)) })),

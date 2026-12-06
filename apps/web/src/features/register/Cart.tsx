@@ -126,14 +126,14 @@ export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, b
             return (
               <li key={l.variantId} className="cart-line" data-testid="cart-line">
                 <div className="cart-line-top">
-                  <div><div className="cart-line-name">{l.name}</div><small>{l.sku} · {fmt(l.unitPriceMinor)} each</small></div>
+                  <div><div className="cart-line-name">{l.name}</div><small>{l.sku} · {fmt(l.unitPriceMinor)} each</small>{l.serialNumbers?.length?<small className="cell-sub">{l.serialNumbers.map(s=>`Serial ${s}`).join(' · ')}</small>:null}</div>
                   <strong className="mono">{fmt(l.unitPriceMinor * l.quantity - l.discountMinor)}</strong>
                 </div>
                 <div className="row-between">
                   <div className="qty" role="group" aria-label={`Quantity for ${l.name}`}>
                     <button type="button" aria-label={`Decrease quantity of ${l.name}`} onClick={() => cart.setQty(l.variantId, l.quantity - 1)}><Minus size={18} aria-hidden /></button>
-                    <button type="button" className="qty-value" aria-label={`Quantity ${l.quantity}. Edit`} onClick={() => setQtyLine(l)}>{l.quantity}</button>
-                    <button type="button" aria-label={`Increase quantity of ${l.name}`} disabled={!quantityAllowed(l.quantity,l.quantity+1,avail)} onClick={() => cart.setQty(l.variantId, l.quantity + 1)}><Plus size={18} aria-hidden /></button>
+                    <button type="button" className="qty-value" aria-label={`Quantity ${l.quantity}. Edit`} disabled={l.trackingMode==='serial'} onClick={() => setQtyLine(l)}>{l.quantity}</button>
+                    <button type="button" aria-label={`Increase quantity of ${l.name}`} disabled={l.trackingMode==='serial'||!quantityAllowed(l.quantity,l.quantity+1,avail)} title={l.trackingMode==='serial'?'Scan another serial or IMEI':''} onClick={() => cart.setQty(l.variantId, l.quantity + 1)}><Plus size={18} aria-hidden /></button>
                   </div>
                   <div className="row" style={{ gap: 2 }}><LineDiscount line={l} /><IconButton compact label={`Remove ${l.name}`} onClick={() => cart.remove(l.variantId)}><Trash2 size={17} /></IconButton></div>
                 </div>

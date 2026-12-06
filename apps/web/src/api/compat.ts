@@ -38,6 +38,7 @@ export function normalizeVariant(raw: ServerVariant | Variant): Variant {
     barcode: raw.barcode ?? null, barcodeAliases: raw.barcodeAliases ?? [], priceMinor: raw.priceMinor, costMinor: raw.costMinor ?? 0, currency: raw.currency,
     unit: raw.unit ?? 'pcs', taxCode: raw.taxCode ?? null,
     taxRateBps: raw.taxRateBps ?? 0, taxMode: raw.taxMode ?? 'exclusive', trackStock: !!raw.trackStock,
+    trackingMode:raw.trackingMode??'none',selectedSerialItem:raw.selectedSerialItem,
   };
 }
 /** Product photos are private, same-origin and authenticated: the browser sends the session cookie with the <img> request. */
@@ -94,7 +95,7 @@ export function normalizeCustomer(raw: Customer & { createdAt?: number | string 
 type ServerOrder = (SaleOrderSummary | SaleOrderDetail) & {
   cashierId?: string; cashierEmail?: string | null; customerId?: string | null; customerName?: string | null; customerTaxId?: string | null;
   orderNumber?: string | null; roundingMinor?: number; paymentMethods?: SaleTenderMethod[];
-  items?: Array<{ id: string; variantId: string | null; name: string; sku: string | null; quantity: number; unitPriceMinor: number; discountMinor: number; taxMinor: number; totalMinor: number; taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: number; returnedQuantity?: number }>;
+  items?: Array<{ id: string; variantId: string | null; name: string; sku: string | null; quantity: number; unitPriceMinor: number; discountMinor: number; taxMinor: number; totalMinor: number; taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: number; returnedQuantity?: number; serials?:Array<{id:string;identifier:string;kind:'serial'|'imei';status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyExpiresAt?:number|null}> }>;
   payments?: Array<{ id: string; method: SaleTenderMethod; amountMinor: number; changeMinor?: number; status: string; reference?: string | null; verification?: 'cashier_attested' | 'provider_verified'; attestedByUserId?: string | null }>;
 };
 export function normalizeOrder(raw: Order | ServerOrder): Order {
@@ -126,6 +127,7 @@ export function normalizeOrder(raw: Order | ServerOrder): Order {
       quantity: line.quantity, unitPriceMinor: line.unitPriceMinor, discountMinor: line.discountMinor,
       taxMinor: line.taxMinor, totalMinor: line.totalMinor, taxMode: line.taxMode ?? 'exclusive',
       taxableMinor: line.taxableMinor, returnedQuantity: line.returnedQuantity ?? 0,
+      serials:line.serials?.map(s=>({...s,warrantyExpiresAt:s.warrantyExpiresAt?iso(s.warrantyExpiresAt):null})),
     })),
     payments: (o.payments ?? []).map((pay) => ({
       id: pay.id, method: pay.method, amountMinor: pay.amountMinor, changeMinor: pay.changeMinor ?? 0,

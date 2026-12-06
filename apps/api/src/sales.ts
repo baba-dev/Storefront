@@ -357,7 +357,7 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
   for(let offset=0;offset<variantIds.length;offset+=80){
   const group=variantIds.slice(offset,offset+80),placeholders=group.map(()=>'?').join(',');
   const fetched = await c.env.DB.prepare(`SELECT v.id,v.name,v.sku,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,
- v.currency,v.tax_mode AS taxMode,v.track_stock AS trackStock,COALESCE(sb.quantity,0) AS available,
+ v.currency,v.tax_mode AS taxMode,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,COALESCE(sb.quantity,0) AS available,
  COALESCE(sb.version,0) AS stockVersion,COALESCE(sb.total_cost_minor,0) AS totalCostMinor,COALESCE(sb.avg_cost_minor,0) AS avgCostMinor
  FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id AND p.status='active'
  LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.variant_id=v.id AND sb.store_id=?
@@ -365,6 +365,7 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
   chunks.push(fetched.results);
   }
   const variants = new Map<string, SaleVariant>();
+  const trackingModes = new Map<string,'none'|'serial'>();
   const costPool = new Map<string, { onHand: number; totalCostMinor: number; avgCostMinor: number; costMinor: number; trackStock: boolean }>();
   for (const value of chunks.flat()) {
     const vid = String(value.id);
@@ -378,6 +379,7 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
       currency: String(value.currency), taxMode: value.taxMode === 'inclusive' ? 'inclusive' : 'exclusive',
       trackStock, available,
     });
+    trackingModes.set(vid,value.trackingMode==='serial'?'serial':'none');
     costPool.set(vid, {
       onHand: available,
       totalCostMinor: Number(value.totalCostMinor ?? 0),
@@ -387,7 +389,7 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
     });
   }
 
-  return {variants,costPool,snapshot:chunks.flat().map(v=>({id:String(v.id),price:Number(v.priceMinor),tax:Number(v.taxRateBps),mode:String(v.taxMode),currency:String(v.currency),tracked:Number(v.trackStock),name:String(v.name),sku:v.sku===null?null:String(v.sku),cost:Number(v.costMinor??0),version:Number(v.stockVersion),available:Number(v.available),pool:Number(v.totalCostMinor),avg:Number(v.avgCostMinor)})).sort((a,b)=>a.id.localeCompare(b.id))};
+  return {variants,trackingModes,costPool,snapshot:chunks.flat().map(v=>({id:String(v.id),price:Number(v.priceMinor),tax:Number(v.taxRateBps),mode:String(v.taxMode),currency:String(v.currency),tracked:Number(v.trackStock),tracking:String(v.trackingMode),name:String(v.name),sku:v.sku===null?null:String(v.sku),cost:Number(v.costMinor??0),version:Number(v.stockVersion),available:Number(v.available),pool:Number(v.totalCostMinor),avg:Number(v.avgCostMinor)})).sort((a,b)=>a.id.localeCompare(b.id))};
 }
 
 type CheckoutCatalog=Awaited<ReturnType<typeof checkoutCatalog>>;
@@ -450,12 +452,24 @@ sales.post('/checkout', async c => {
     c.env.DB.prepare('SELECT name,code,timezone FROM stores WHERE id=? AND organization_id=?')
       .bind(session.storeId, p.organizationId).first<{ name: string; code: string | null; timezone: string }>(),
   ]);
-  const {variants,costPool,snapshot}=await checkoutCatalog(c,body,session.storeId);
+  const {variants,trackingModes,costPool,snapshot}=await checkoutCatalog(c,body,session.storeId);
   if(body.quoteToken){
     const [expiry,signature]=body.quoteToken.split('.'),expires=Number(expiry);
     if(expires<now())fail('QUOTE_EXPIRED','The original payment quote expired. Verify any payment already received before starting a new sale.',409);
     const expected=await quoteSignature(c,body,session.storeId,Number(orgRow?.cashRoundingMinor??0),snapshot,expires);
     if(!equalSignature(expected,signature??''))fail('QUOTE_CHANGED','The original cart, price, tax or stock quote changed. Reconcile any payment already received.',409);
+  }
+  const requestedSerialIds=body.lines.flatMap(line=>line.serialItemIds??[]);
+  if(new Set(requestedSerialIds).size!==requestedSerialIds.length)fail('DUPLICATE_SERIAL','A serial or IMEI cannot be sold twice in one transaction.',422);
+  const serialRows=requestedSerialIds.length?await c.env.DB.prepare(`SELECT id,variant_id AS variantId,store_id AS storeId,identifier,kind,warranty_months AS warrantyMonths,status
+    FROM serial_items WHERE organization_id=? AND id IN (${requestedSerialIds.map(()=>'?').join(',')})`).bind(p.organizationId,...requestedSerialIds)
+    .all<{id:string;variantId:string;storeId:string;identifier:string;kind:string;warrantyMonths:number;status:string}>():{results:[]};
+  const serialById=new Map(serialRows.results.map(row=>[row.id,row]));
+  for(const line of body.lines){
+    const ids=line.serialItemIds??[],mode=trackingModes.get(line.variantId)??'none';
+    if(mode==='serial'&&ids.length!==line.quantity)fail('SERIAL_REQUIRED','Scan one in-stock serial or IMEI for every serialized unit.',422);
+    if(mode!=='serial'&&ids.length)fail('SERIAL_NOT_ALLOWED','Serial identifiers were supplied for an item that does not use serial tracking.',422);
+    for(const serialId of ids){const serial=serialById.get(serialId);if(!serial||serial.variantId!==line.variantId||serial.storeId!==session.storeId||serial.status!=='in_stock')fail('SERIAL_UNAVAILABLE','A selected serial or IMEI is no longer available at this store.',409);}
   }
   let quote: ReturnType<typeof quoteSale>;
   try {
@@ -512,6 +526,7 @@ sales.post('/checkout', async c => {
          WHERE v.organization_id=? AND v.id=json_extract(j.value,'$.id') AND v.price_minor=json_extract(j.value,'$.price')
           AND v.tax_rate_bps=json_extract(j.value,'$.tax') AND v.tax_mode=json_extract(j.value,'$.mode')
           AND v.currency=json_extract(j.value,'$.currency') AND v.track_stock=json_extract(j.value,'$.tracked')
+          AND v.tracking_mode=json_extract(j.value,'$.tracking')
           AND v.name=json_extract(j.value,'$.name') AND v.sku IS json_extract(j.value,'$.sku') AND v.cost_minor=json_extract(j.value,'$.cost')
           AND (?=0 OR (COALESCE(sb.version,0)=json_extract(j.value,'$.version') AND COALESCE(sb.quantity,0)=json_extract(j.value,'$.available')
           AND COALESCE(sb.total_cost_minor,0)=json_extract(j.value,'$.pool') AND COALESCE(sb.avg_cost_minor,0)=json_extract(j.value,'$.avg')))))
@@ -530,8 +545,16 @@ sales.post('/checkout', async c => {
   for (let idx = 0; idx < quote!.lines.length; idx += 1) {
     const line = quote!.lines[idx]!;
     const cogs = lineCogs[idx]!;
+    const orderItemId=apiId();
     statements.push(c.env.DB.prepare(`INSERT INTO order_items(id,order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,discount_minor,tax_minor,total_minor,tax_mode,taxable_minor,cost_minor_snapshot,cogs_total_minor) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(apiId(), orderId, line.variantId, line.nameSnapshot, line.skuSnapshot, line.quantity, line.unitPriceMinor, line.discountMinor, line.taxMinor, line.totalMinor, line.taxMode, line.taxableMinor, cogs.unitCostMinor, cogs.cogsTotalMinor));
+      .bind(orderItemId, orderId, line.variantId, line.nameSnapshot, line.skuSnapshot, line.quantity, line.unitPriceMinor, line.discountMinor, line.taxMinor, line.totalMinor, line.taxMode, line.taxableMinor, cogs.unitCostMinor, cogs.cogsTotalMinor));
+    for(const serialId of body.lines[idx]?.serialItemIds??[]){
+      const serial=serialById.get(serialId)!;
+      const warrantyExpiresAt=serial.warrantyMonths>0?timestamp+serial.warrantyMonths*30*86400:null;
+      statements.push(c.env.DB.prepare(`INSERT INTO order_item_serials
+        (order_item_id,serial_item_id,organization_id,store_id,identifier_snapshot,warranty_expires_at) VALUES(?,?,?,?,?,?)`)
+        .bind(orderItemId,serial.id,p.organizationId,session.storeId,serial.identifier,warrantyExpiresAt));
+    }
     if (variants.get(line.variantId)?.trackStock) {
       statements.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
         .bind(apiId(), p.organizationId, session.storeId, line.variantId, -line.quantity, 'sale', orderId, cogs.unitCostMinor, -cogs.cogsTotalMinor, timestamp));
@@ -567,6 +590,7 @@ sales.post('/checkout', async c => {
         fail('STOCK_CONFLICT','Insufficient inventory for this sale.',409);
       fail('QUOTE_CHANGED','The catalog or inventory changed during checkout. No order was committed.',409);
     }
+    if (msg.includes('SERIAL_UNAVAILABLE')) fail('SERIAL_UNAVAILABLE','A selected serial or IMEI was sold or moved before checkout completed. No sale was committed.',409);
     sqlError(err);
   }
   const created = await c.env.DB.prepare('SELECT order_number AS orderNumber FROM orders WHERE id=?').bind(orderId).first<{ orderNumber: string | null }>();
@@ -664,7 +688,13 @@ async function loadOrder(c: ApiContext, orderId: string) {
  COALESCE(rq.quantity,0) AS returnedQuantity FROM order_items oi
  LEFT JOIN returned_quantities rq ON rq.order_item_id=oi.id WHERE oi.order_id=?`).bind(orderId).all();
   const payments = await c.env.DB.prepare('SELECT id,method,amount_minor AS amountMinor,change_minor AS changeMinor,status,reference,verification,attested_by_user_id AS attestedByUserId FROM order_payments WHERE order_id=?').bind(orderId).all();
-  return { ...order, items: items.results, payments: payments.results };
+  const serials=await c.env.DB.prepare(`SELECT ois.order_item_id AS orderItemId,ois.serial_item_id AS id,ois.identifier_snapshot AS identifier,
+    si.kind,si.status,ois.warranty_expires_at AS warrantyExpiresAt FROM order_item_serials ois JOIN serial_items si ON si.id=ois.serial_item_id
+    WHERE ois.organization_id=? AND ois.order_item_id IN (SELECT id FROM order_items WHERE order_id=?)`).bind(p.organizationId,orderId)
+    .all<{orderItemId:string;id:string;identifier:string;kind:string;status:string;warrantyExpiresAt:number|null}>();
+  const byItem=new Map<string,typeof serials.results>();
+  for(const serial of serials.results)byItem.set(serial.orderItemId,[...(byItem.get(serial.orderItemId)??[]),serial]);
+  return { ...order, items: (items.results as Record<string,unknown>[]).map(item=>({...item,serials:byItem.get(String(item.id))??[]})), payments: payments.results };
 }
 
 function stripOrderCosts(order: Awaited<ReturnType<typeof loadOrder>>, role: string) {
@@ -700,7 +730,8 @@ sales.post('/orders/:id/returns', async c => {
     overrideToken: z.string().min(16).max(256).optional(),
     reason: z.string().trim().min(3).max(250),
     method: z.enum(['cash', 'external_card', 'manual_upi']), attestedByCashier: z.boolean().optional(),
-    items: z.array(z.object({ orderItemId: id, quantity: z.number().int().positive(), restock: z.boolean().default(false) })).min(1).max(100),
+    items: z.array(z.object({ orderItemId: id, quantity: z.number().int().positive(), restock: z.boolean().default(false),
+      serialItemIds: z.array(id).max(100).optional() })).min(1).max(100),
   });
   const body = parseBody(await jsonBody(c), schema);
   if (c.req.header('Idempotency-Key') !== body.idempotencyKey)
@@ -746,12 +777,25 @@ sales.post('/orders/:id/returns', async c => {
   const itemMap = new Map((order.items as Record<string, unknown>[]).map(item => [String(item.id), item]));
   const returned = new Map((order.items as Record<string, unknown>[]).map(item => [String(item.id), Number(item.returnedQuantity ?? 0)]));
   let totalMinor = 0, taxRefundMinor = 0, cogsReversedMinor = 0;
-  const allocations: { item: Record<string, unknown>; quantity: number; before: number; restock: boolean; amountMinor: number; taxMinor: number; cogsMinor: number }[] = [];
+  const allocations: { item: Record<string, unknown>; quantity: number; before: number; restock: boolean; serialItemIds: string[]; amountMinor: number; taxMinor: number; cogsMinor: number }[] = [];
+  const requestedSerials = new Set<string>();
   for (const requested of body.items) {
     const line = itemMap.get(requested.orderItemId);
     if (!line) fail('NOT_FOUND', 'Order item not found.', 404);
     const sold = Number(line.quantity), before = returned.get(requested.orderItemId) ?? 0;
     if (before + requested.quantity > sold) fail('REFUND_QUANTITY_EXCEEDED', 'Refund exceeds the purchased quantity.', 409);
+    const lineSerials = Array.isArray(line.serials) ? line.serials as Array<{id:string;status:string}> : [];
+    const serialItemIds = requested.serialItemIds ?? [];
+    if (lineSerials.length > 0) {
+      if (serialItemIds.length !== requested.quantity)
+        fail('RETURN_SERIAL_REQUIRED', 'Choose the exact serial or IMEI for every serialized unit being returned.', 422);
+      const eligible = new Set(lineSerials.filter(serial => serial.status === 'sold').map(serial => serial.id));
+      for (const serialId of serialItemIds) {
+        if (!eligible.has(serialId)) fail('SERIAL_UNAVAILABLE', 'A selected serial is not sold on this order line or was already returned.', 409);
+        if (requestedSerials.has(serialId)) fail('DUPLICATE_SERIAL', 'A serial cannot be returned twice in one request.', 422);
+        requestedSerials.add(serialId);
+      }
+    } else if (serialItemIds.length > 0) fail('SERIAL_NOT_TRACKED', 'This order line is not serial tracked.', 422);
     let allocation: { amountMinor: number; taxMinor: number };
     try {
       allocation = allocateRefundLine({ quantity: sold, totalMinor: Number(line.totalMinor), taxMinor: Number(line.taxMinor) }, before, requested.quantity);
@@ -764,7 +808,7 @@ sales.post('/orders/:id/returns', async c => {
     if (requested.restock && line.variantId) cogsReversedMinor += cogsMinor;
     if (!Number.isSafeInteger(totalMinor) || !Number.isSafeInteger(taxRefundMinor) || !Number.isSafeInteger(cogsReversedMinor))
       fail('AMOUNT_OVERFLOW', 'Refund exceeds supported currency precision.', 422);
-    allocations.push({ item: line, quantity: requested.quantity, before, restock: requested.restock, ...allocation!, cogsMinor });
+    allocations.push({ item: line, quantity: requested.quantity, before, restock: requested.restock, serialItemIds, ...allocation!, cogsMinor });
   }
   const response = asData({
     id: refundId, orderId: order.id, amountMinor: totalMinor,
@@ -788,6 +832,11 @@ sales.post('/orders/:id/returns', async c => {
       stmts.push(c.env.DB.prepare(
         'INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)'
       ).bind(apiId(), p.organizationId, order.storeId, entry.item.variantId, entry.quantity, 'return', refundId, unitCostMinor, entry.cogsMinor, timestamp));
+    }
+    for (const serialItemId of entry.serialItemIds) {
+      stmts.push(c.env.DB.prepare(`UPDATE serial_items SET status=?,updated_at=?
+        WHERE id=? AND organization_id=? AND sold_order_item_id=? AND status='sold'`)
+        .bind(entry.restock ? 'in_stock' : 'returned', timestamp, serialItemId, p.organizationId, entry.item.id));
     }
   }
   stmts.push(c.env.DB.prepare(`UPDATE orders

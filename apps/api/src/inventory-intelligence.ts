@@ -270,6 +270,96 @@ inventoryIntelligence.post('/inventory/alerts/:variantId/snooze',async c=>{
   return c.json(asData({variantId,storeId:body.storeId,snoozedUntil:until}));
 });
 
+const serialKey=(value:string)=>value.trim().toUpperCase().replace(/[\s-]+/g,'');
+const validImei=(value:string)=>{
+  if(!/^\d{15}$/.test(value))return false;
+  const digits=[...value].map(Number);let sum=0;
+  for(let i=0;i<14;i++){let n=digits[i]!;if(i%2===1){n*=2;if(n>9)n-=9;}sum+=n;}
+  return (10-(sum%10))%10===digits[14];
+};
+
+inventoryIntelligence.get('/inventory/serials',async c=>{
+  const p=requirePermission(c,'inventory:read'),storeId=c.req.query('storeId')??'',variantId=c.req.query('variantId')??'',status=c.req.query('status')??'';
+  if(storeId&&!id.safeParse(storeId).success)fail('VALIDATION_ERROR','Invalid store.',422);
+  if(storeId){const store=await c.env.DB.prepare('SELECT 1 FROM stores WHERE id=? AND organization_id=?').bind(storeId,p.organizationId).first();if(!store)fail('NOT_FOUND','Store not found.',404);}
+  const rows=await c.env.DB.prepare(`SELECT si.id,si.store_id AS storeId,si.variant_id AS variantId,si.kind,si.identifier,si.status,
+    si.warranty_months AS warrantyMonths,si.note,si.received_at AS receivedAt,si.sold_order_id AS soldOrderId,
+    si.sold_at AS soldAt,si.warranty_expires_at AS warrantyExpiresAt,p.name AS productName,v.name AS variantName,v.sku
+    FROM serial_items si JOIN variants v ON v.id=si.variant_id AND v.organization_id=si.organization_id
+    JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
+    WHERE si.organization_id=? AND (?='' OR si.store_id=?) AND (?='' OR si.variant_id=?) AND (?='' OR si.status=?)
+    ORDER BY si.updated_at DESC LIMIT 500`).bind(p.organizationId,storeId,storeId,variantId,variantId,status,status).all<Record<string,unknown>>();
+  return c.json(asData(rows.results));
+});
+
+inventoryIntelligence.get('/inventory/serials/lookup',async c=>{
+  const p=requirePermission(c,'catalog:read'),key=serialKey(c.req.query('code')??'');
+  if(!key||key.length>120)fail('VALIDATION_ERROR','Invalid serial or IMEI.',422);
+  const row=await c.env.DB.prepare(`SELECT si.id AS serialItemId,si.identifier,si.kind,si.warranty_months AS warrantyMonths,
+    v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,
+    v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,v.tracking_mode AS trackingMode
+    FROM serial_items si JOIN variants v ON v.id=si.variant_id AND v.organization_id=si.organization_id
+    JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
+    WHERE si.organization_id=? AND si.identifier_key=? AND si.status='in_stock' AND p.status='active'`).bind(p.organizationId,key).first<Record<string,unknown>>();
+  if(!row)return c.json(asData(null));
+  const {serialItemId,identifier,kind,warrantyMonths,...variant}=row;
+  return c.json(asData({...variant,selectedSerialItem:{id:serialItemId,identifier,kind,warrantyMonths}}));
+});
+
+inventoryIntelligence.post('/inventory/serials',async c=>{
+  const p=requirePermission(c,'inventory:write');
+  const body=parseBody(await jsonBody(c),z.object({storeId:id,variantId:id,kind:z.enum(['serial','imei']),
+    identifiers:z.array(z.string().trim().min(3).max(120)).min(1).max(200),warrantyMonths:z.number().int().min(0).max(120).default(0),note:z.string().trim().max(500).optional()}));
+  const keys=body.identifiers.map(serialKey);
+  if(new Set(keys).size!==keys.length)fail('VALIDATION_ERROR','Duplicate serial or IMEI in this registration.',422);
+  if(body.kind==='imei'&&body.identifiers.some(v=>!validImei(serialKey(v))))fail('INVALID_IMEI','IMEI values must be valid 15-digit identifiers with a correct check digit.',422);
+  const variant=await c.env.DB.prepare(`SELECT v.track_stock AS trackStock,COALESCE(sb.quantity,0) AS onHand,
+    (SELECT COUNT(*) FROM serial_items si WHERE si.organization_id=v.organization_id AND si.store_id=? AND si.variant_id=v.id AND si.status IN ('in_stock','repair','returned')) AS activeSerials
+    FROM variants v LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.store_id=? AND sb.variant_id=v.id
+    WHERE v.id=? AND v.organization_id=?`).bind(body.storeId,body.storeId,body.variantId,p.organizationId).first<{trackStock:number;onHand:number;activeSerials:number}>();
+  if(!variant)fail('NOT_FOUND','Item or store stock was not found.',404);
+  if(!variant.trackStock)fail('UNTRACKED_STOCK_MOVEMENT','Enable stock tracking before registering exact units.',409);
+  if(Number(variant.activeSerials)+body.identifiers.length>Number(variant.onHand))fail('SERIAL_STOCK_MISMATCH','Registered in-stock identifiers cannot exceed stock on hand.',409);
+  const ts=now(),created=body.identifiers.map((identifier,index)=>({id:apiId(),identifier,key:keys[index]!}));
+  const stmts:D1PreparedStatement[]=[c.env.DB.prepare("UPDATE variants SET tracking_mode='serial' WHERE id=? AND organization_id=?").bind(body.variantId,p.organizationId)];
+  for(const item of created)stmts.push(c.env.DB.prepare(`INSERT INTO serial_items
+    (id,organization_id,store_id,variant_id,kind,identifier,identifier_key,status,warranty_months,note,received_at,created_by,updated_at)
+    VALUES(?,?,?,?,?,?,?,'in_stock',?,?,?,?,?)`).bind(item.id,p.organizationId,body.storeId,body.variantId,body.kind,item.identifier,item.key,body.warrantyMonths,body.note??null,ts,p.userId,ts));
+  stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind(apiId(),p.organizationId,p.userId,'inventory.serials.registered',body.variantId,JSON.stringify({storeId:body.storeId,count:created.length,kind:body.kind}),ts));
+  try{await c.env.DB.batch(stmts);}catch(error){sqlError(error);}
+  return c.json(asData({created:created.map(i=>({id:i.id,identifier:i.identifier})),trackingMode:'serial'}),201);
+});
+
+inventoryIntelligence.patch('/inventory/serials/:id',async c=>{
+  const p=requirePermission(c,'inventory:write'),serialId=c.req.param('id');
+  const body=parseBody(await jsonBody(c),z.object({status:z.enum(['in_stock','repair','retired']).optional(),note:z.string().trim().max(500).nullish()}));
+  const row=await c.env.DB.prepare('SELECT status,note FROM serial_items WHERE id=? AND organization_id=?').bind(serialId,p.organizationId).first<{status:string;note:string|null}>();
+  if(!row)fail('NOT_FOUND','Serial item not found.',404);
+  const nextStatus=body.status??row.status;
+  if(row.status==='sold'&&nextStatus==='in_stock')fail('SERIAL_RETURN_REQUIRED','A sold serial must be returned through the order return workflow before it can re-enter stock.',409);
+  const ts=now();
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE serial_items SET status=?,note=?,updated_at=? WHERE id=? AND organization_id=?').bind(nextStatus,body.note===undefined?row.note:body.note,ts,serialId,p.organizationId),
+    c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)').bind(apiId(),p.organizationId,p.userId,'inventory.serial.updated',serialId,JSON.stringify({from:row.status,to:nextStatus}),ts)
+  ]);
+  return c.json(asData({id:serialId,status:nextStatus,note:body.note===undefined?row.note:body.note}));
+});
+
+inventoryIntelligence.put('/catalog/variants/:id/tracking-mode',async c=>{
+  const p=requirePermission(c,'inventory:write'),variantId=c.req.param('id');
+  const body=parseBody(await jsonBody(c),z.object({mode:z.enum(['none','serial'])}));
+  const variant=await c.env.DB.prepare('SELECT track_stock AS trackStock,tracking_mode AS trackingMode FROM variants WHERE id=? AND organization_id=?').bind(variantId,p.organizationId).first<{trackStock:number;trackingMode:string}>();
+  if(!variant)fail('NOT_FOUND','Variant not found.',404);
+  if(body.mode==='serial'&&!variant.trackStock)fail('UNTRACKED_STOCK_MOVEMENT','Serial items must track stock.',409);
+  if(body.mode==='none'){
+    const active=await c.env.DB.prepare("SELECT 1 FROM serial_items WHERE organization_id=? AND variant_id=? AND status<>'retired' LIMIT 1").bind(p.organizationId,variantId).first();
+    if(active)fail('SERIAL_TRACKING_IN_USE','Retire all serial records before disabling serial tracking.',409);
+  }
+  await c.env.DB.prepare('UPDATE variants SET tracking_mode=? WHERE id=? AND organization_id=?').bind(body.mode,variantId,p.organizationId).run();
+  return c.json(asData({variantId,trackingMode:body.mode}));
+});
+
 const bulkEditSchema=z.object({
   variantIds:z.array(id).min(1).max(500),
   price:z.discriminatedUnion('mode',[

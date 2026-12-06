@@ -35,6 +35,8 @@ export type Variant = {
   id: Id; productId: Id; name: string; sku: string; barcode?: string | null; barcodeAliases?: string[];
   priceMinor: Money; costMinor?: Money; currency: string; unit?: string; taxCode?: string | null;
   taxRateBps?: number; taxMode?: 'exclusive' | 'inclusive'; trackStock: boolean; allowBackorder?: boolean;
+  trackingMode?: 'none'|'serial';
+  selectedSerialItem?: {id:Id;identifier:string;kind:'serial'|'imei';warrantyMonths:number};
 };
 export type Product = {
   id: Id; name: string; categoryId?: Id | null; brand?: string | null; description?: string | null; imageUrl?: string | null; active: boolean;
@@ -47,6 +49,11 @@ export type InventoryItem = {
 export type InventoryMovement = {
   id: Id; variantId: Id; storeId: Id; delta: number; reason: string; note?: string | null; actor?: string;
   createdAt: string; reference?: string | null; unitCostMinor?: Money; costDeltaMinor?: number;
+};
+export type SerialItem = {
+  id:Id;storeId:Id;variantId:Id;kind:'serial'|'imei';identifier:string;status:'in_stock'|'sold'|'returned'|'repair'|'retired';
+  warrantyMonths:number;note:string|null;receivedAt:string;soldOrderId:Id|null;soldAt:string|null;warrantyExpiresAt:string|null;
+  productName?:string;variantName?:string;sku?:string|null;
 };
 export type InventoryCountStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
 export type InventoryCountLine = {
@@ -94,6 +101,7 @@ export type OrderLine = {
   id: Id; variantId: Id; name: string; sku: string; quantity: number;
   unitPriceMinor: Money; discountMinor: Money; taxMinor: Money; totalMinor: Money;
   taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: Money; returnedQuantity?: number;
+  serials?: Array<{id:Id;identifier:string;kind:'serial'|'imei';status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyExpiresAt?:string|null}>;
 };
 export type Payment = {
   id: Id; method: TenderMethod; amountMinor: Money; changeMinor?: Money;
@@ -121,7 +129,7 @@ export type CheckoutTenderLine = {
 };
 export type CheckoutBody = {
   registerSessionId: Id; idempotencyKey: Id;
-  lines: { variantId: Id; quantity: number; discountMinor?: number }[];
+  lines: { variantId: Id; quantity: number; discountMinor?: number; serialItemIds?: Id[] }[];
   tender: CheckoutTenderLine;
   tenders?: CheckoutTenderLine[];
   expectedPayableMinor?: Money;
@@ -131,7 +139,7 @@ export type CheckoutBody = {
 };
 export type ReturnBody = {
   idempotencyKey: Id; registerSessionId?: Id; overrideToken?: string; attestedByCashier?: boolean; reason: string; restock: boolean;
-  lines: { orderLineId: Id; quantity: number; restock?: boolean }[];
+  lines: { orderLineId: Id; quantity: number; restock?: boolean; serialItemIds?: Id[] }[];
   refundTender: TenderMethod;
 };
 export type ReportSummary = {
@@ -312,6 +320,10 @@ export interface Api {
   snoozeLowStockAlert(variantId: Id, storeId: Id, hours: number): Promise<void>;
   previewCatalogBulkUpdate(body: CatalogBulkEdit): Promise<{rows:CatalogBulkPreviewRow[];changedCount:number}>;
   commitCatalogBulkUpdate(body: CatalogBulkEdit, expectedVersions: Record<Id,number>, idempotencyKey: Id): Promise<{operationId:Id;updatedCount:number}>;
+  listSerialItems(storeId:Id,variantId?:Id,status?:SerialItem['status']):Promise<SerialItem[]>;
+  registerSerialItems(body:{storeId:Id;variantId:Id;kind:'serial'|'imei';identifiers:string[];warrantyMonths:number;note?:string}):Promise<void>;
+  updateSerialItem(id:Id,body:{status?:'in_stock'|'repair'|'retired';note?:string|null}):Promise<void>;
+  updateVariantTrackingMode(id:Id,mode:'none'|'serial'):Promise<void>;
   adjustInventory(body: { storeId: Id; variantId: Id; delta: number; reason: string; note?: string; unitCostMinor?: Money }, idempotencyKey: Id): Promise<InventoryItem>;
   revalueInventory(body: { storeId: Id; variantId: Id; newUnitCostMinor: Money; reason: string }): Promise<InventoryItem>;
   createTransfer(body: { fromStoreId: Id; toStoreId: Id; lines: { variantId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<Transfer>;

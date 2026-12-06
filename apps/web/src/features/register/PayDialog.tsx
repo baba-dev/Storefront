@@ -216,7 +216,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
       idempotencyKey: key,
       expectedPayableMinor: payableTotal,
       ...(mode==='live'&&online&&quote?{quoteToken:quote.quoteToken}:{}),
-      lines: cart.lines.map((l, i) => ({ variantId: l.variantId, quantity: l.quantity, ...(discounts[i] ? { discountMinor: discounts[i] } : {}) })),
+      lines: cart.lines.map((l, i) => ({ variantId: l.variantId, quantity: l.quantity, ...(discounts[i] ? { discountMinor: discounts[i] } : {}),...(l.serialItemIds?.length?{serialItemIds:l.serialItemIds}:{}) })),
       tender: primary,
       ...(tendersList.length > 1 ? { tenders: tendersList } : {}),
       ...(cart.customer ? { customerId: cart.customer.id } : {}),

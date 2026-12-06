@@ -2,7 +2,7 @@ import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
   Api, AuditLogEntry, CashierReportRow, CatalogBulkEdit, CatalogBulkPreviewRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product, ReorderSuggestion,
-  ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
+  ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, SerialItem, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
 import { chunkCatalogProducts, mergeImportPreview, parseImportRequest } from './catalog-import';
@@ -251,6 +251,8 @@ export const liveApi: Api = {
     return normalizeVariant(match);
   },
   findVariantByCode: async (code) => {
+    const serial=await one<ServerVariant|null>('/api/v1/inventory/serials/lookup'+qs({code}));
+    if(serial)return normalizeVariant(serial);
     const found = await many<ServerVariant>('/api/v1/variants' + qs({ barcode: code }));
     return found.length === 1 ? normalizeVariant(found[0]!) : null;
   },
@@ -404,6 +406,10 @@ export const liveApi: Api = {
   snoozeLowStockAlert: async (variantId,storeId,hours) => { await one('/api/v1/inventory/alerts/'+variantId+'/snooze',{method:'POST',json:{storeId,hours}}); },
   previewCatalogBulkUpdate: async (body:CatalogBulkEdit) => one<{rows:CatalogBulkPreviewRow[];changedCount:number}>('/api/v1/catalog/bulk-updates/preview',{method:'POST',json:body}),
   commitCatalogBulkUpdate: async (body,expectedVersions,idempotencyKey) => one('/api/v1/catalog/bulk-updates',{method:'POST',idempotencyKey,json:{...body,expectedVersions,idempotencyKey}}),
+  listSerialItems: async (storeId,variantId,status) => (await many<SerialItem>('/api/v1/inventory/serials'+qs({storeId,variantId,status}))).map(r=>({...r,receivedAt:iso(Number(r.receivedAt)),soldAt:r.soldAt?iso(Number(r.soldAt)):null,warrantyExpiresAt:r.warrantyExpiresAt?iso(Number(r.warrantyExpiresAt)):null})),
+  registerSerialItems: async (body) => {await one('/api/v1/inventory/serials',{method:'POST',json:body});},
+  updateSerialItem: async (id,body) => {await one('/api/v1/inventory/serials/'+id,{method:'PATCH',json:body});},
+  updateVariantTrackingMode: async (id,mode) => {await one('/api/v1/catalog/variants/'+id+'/tracking-mode',{method:'PUT',json:{mode}});},
   adjustInventory: async (body, idempotencyKey) => {
     const result = await one<{ balance?: { quantity: number; avgCostMinor?: number; totalCostMinor?: number } }>('/api/v1/inventory/adjustments',
       { method: 'POST', json: body, idempotencyKey });
@@ -596,7 +602,7 @@ export const liveApi: Api = {
         idempotencyKey: body.idempotencyKey, registerSessionId: body.registerSessionId,
         overrideToken: body.overrideToken,
         reason: body.reason, method: body.refundTender, attestedByCashier: body.attestedByCashier,
-        items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: line.restock ?? body.restock })),
+        items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: line.restock ?? body.restock, serialItemIds: line.serialItemIds })),
       },
     });
     try { return normalizeOrder(await one<Order>('/api/v1/orders/' + id)); }
