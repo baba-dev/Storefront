@@ -216,6 +216,31 @@ catalog.post('/variants/:id/barcode-aliases/remove',async c=>{
 catalog.get('/pos/bootstrap',async c=>{
  const p=requirePermission(c,'catalog:read'),storeId=c.req.query('storeId')??'';
  if(storeId)await belongsToStore(c,storeId);
+ // Explicit page mode keeps legacy API clients compatible and bounds each new register response.
+ if(c.req.query('paged')==='1'){
+  const cursor=c.req.query('cursor')??'',q=(c.req.query('search')??'').trim().toLowerCase(),category=c.req.query('categoryId')??'';
+  if((cursor&&!id.safeParse(cursor).success)||(category&&!id.safeParse(category).success)||q.length>120)fail('VALIDATION_ERROR','Invalid register catalog cursor, category or search.',422);
+  const limit=pageLimit(c.req.query('limit'));
+  const rows=await c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,
+   v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,${aliasJson('v')},
+   pr.name AS productName,pr.description AS productDescription,pr.brand AS productBrand,pr.category_id AS categoryId,pr.image_asset_id AS imageAssetId,pr.created_at AS createdAt
+   FROM variants v JOIN products pr ON pr.id=v.product_id AND pr.organization_id=v.organization_id AND pr.status='active'
+   WHERE v.organization_id=? AND v.id>? AND (?='' OR pr.category_id=?)
+   AND (?='' OR instr(lower(pr.name),?)>0 OR instr(lower(v.name),?)>0 OR instr(lower(COALESCE(v.sku,'')),?)>0 OR instr(lower(COALESCE(v.barcode,'')),?)>0
+   OR EXISTS(SELECT 1 FROM variant_scan_codes sc WHERE sc.organization_id=v.organization_id AND sc.variant_id=v.id AND instr(lower(sc.code),?)>0))
+   ORDER BY v.id LIMIT ?`).bind(p.organizationId,cursor,category,category,q,q,q,q,q,q,limit+1).all<Record<string,unknown>>();
+  const selected=rows.results.slice(0,limit),byProduct=new Map<string,Record<string,unknown>&{variants:Record<string,unknown>[]}>();
+  for(const row of selected){
+   const {productName,productDescription,productBrand,categoryId,imageAssetId,createdAt,...raw}=row;
+   const variant=withAliases(raw);
+   if(p.role==='cashier')delete variant.costMinor;
+   const pid=String(raw.productId),prior=byProduct.get(pid);
+   if(prior)prior.variants.push(variant);
+   else byProduct.set(pid,{id:pid,name:productName,description:productDescription,brand:productBrand,categoryId,imageAssetId,createdAt,status:'active',variants:[variant]});
+  }
+  const nextCursor=rows.results.length>limit?String(selected.at(-1)?.id):null;
+  return c.json(asData({categories:[],products:[...byProduct.values()],stock:[],nextCursor}));
+ }
  const [cats,prods,vars,stockRows]=await Promise.all([
   c.env.DB.prepare('SELECT id,name FROM categories WHERE organization_id=? ORDER BY name').bind(p.organizationId).all(),
   c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt FROM products WHERE organization_id=? ORDER BY name').bind(p.organizationId).all<Record<string,unknown>>(),

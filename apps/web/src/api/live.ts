@@ -178,12 +178,13 @@ export const liveApi: Api = {
   },
   listCategories: () => many<Category>('/api/v1/categories'),
   createCategory: (name) => one<Category>('/api/v1/categories', { method: 'POST', json: { name } }),
-  posBootstrap: async (storeId) => {
-    const raw = await one<{ categories: Category[]; products: Product[]; stock: ServerBalance[] }>('/api/v1/pos/bootstrap' + qs({ storeId }));
+  posBootstrap: async (storeId,page) => {
+    const raw = await one<{ categories: Category[]; products: Product[]; stock: ServerBalance[];nextCursor?:string|null }>('/api/v1/pos/bootstrap' + qs({ storeId,...(page?{paged:1,cursor:page.cursor,search:page.search,categoryId:page.categoryId,limit:page.limit}: {}) }));
     return {
       categories: raw.categories,
       products: raw.products.map((p) => normalizeProduct(p)),
       stock: raw.stock.map(normalizeInventory),
+      nextCursor:raw.nextCursor,
     };
   },
   listAllProducts: async (params) => {

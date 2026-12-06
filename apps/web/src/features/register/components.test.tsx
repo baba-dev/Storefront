@@ -8,6 +8,8 @@ import { giftReceiptText, receiptText } from '../../lib/receipt-text';
 import { useCart } from '../../state/cart';
 import { cashSuggestions } from './PayDialog';
 import { useScanner } from './useScanner';
+import { quantityAllowed, knownQuantityLimit } from './quantity';
+import { buildScanIndex, indexedExactMatches } from '../../lib/fuzzy';
 import {normalizeFavorites,toggleFavorite,canAcceptRegisterInput,moveFavorite,orderedFavorites} from './interaction';
 import type { Receipt } from '../../api';
 
@@ -97,12 +99,30 @@ describe('register input and favorites',()=>{
  it('normalizes bounded favorite ids',()=>{expect(normalizeFavorites(['a','a',null,'','b'])).toEqual(['a','b']);expect(toggleFavorite(['a','b'],'a')).toEqual(['b']);expect(toggleFavorite(['b'],'a')).toEqual(['a','b']);expect(normalizeFavorites(Array.from({length:60},(_,i)=>String(i)))).toHaveLength(50);});
 });
 
- describe('gift receipt privacy',()=>{
-  it('omits prices, payment references and customer identifiers',()=>{
-    const receipt={organization:{name:'Shop',taxId:'TAXPRIVATE',receiptFooter:'FOOTERPRIVATE'},store:{name:'Main'},order:{number:'R-1',createdAt:'2026-01-01T00:00:00Z',customerName:'PRIVATE CUSTOMER',customerTaxId:'CUSTOMERTAX',totalMinor:999999,lines:[{name:'Product',quantity:2,totalMinor:999999,returnedQuantity:1}],payments:[{reference:'PAYMENTPRIVATE',amountMinor:999999}]}} as unknown as Receipt;
-    const text=giftReceiptText(receipt,{demo:true});
-    expect(text).toContain('GIFT RECEIPT — NOT A TAX INVOICE');expect(text).toContain('2 × Product (1 returned)');expect(text).toContain('DEMO');
-    for(const secret of ['999999','PRIVATE CUSTOMER','CUSTOMERTAX','PAYMENTPRIVATE','TAXPRIVATE','FOOTERPRIVATE'])expect(text).not.toContain(secret);
+ describe('M1.2 register input policy',()=>{
+  it('enforces known stock and allows reductions even when stock has fallen',()=>{
+    expect(knownQuantityLimit(true,false,2)).toBe(2);
+    expect(knownQuantityLimit(true,true,2)).toBeUndefined();
+    expect(knownQuantityLimit(false,false,0)).toBeUndefined();
+    expect(quantityAllowed(2,3,2)).toBe(false);
+    expect(quantityAllowed(5,4,2)).toBe(true);
+    expect(quantityAllowed(0,3,2)).toBe(false);
+    expect(quantityAllowed(0,1,undefined)).toBe(true);
+    expect(quantityAllowed(0,1.5,undefined)).toBe(false);
+  });
+  it('indexes aliases without hiding ambiguity or duplicating the same row',()=>{
+    const a={name:'A',sku:'X-1',barcodeAliases:['X-1','other']};const b={name:'B',sku:'X-1'};
+    const index=buildScanIndex([a,b]);
+    expect(indexedExactMatches(index,'x-1')).toEqual([a,b]);
+    expect(indexedExactMatches(index,'other')).toEqual([a]);
+    expect(indexedExactMatches(index,'missing')).toEqual([]);
+  });
+  it('rejects fractional and invalid direct cart quantities',()=>{
+    const line={variantId:'m12',name:'Item',sku:'M12',unitPriceMinor:100,taxRateBps:0,trackStock:true};
+    const cart=useCart.getState();cart.clear();cart.add(line,NaN);cart.add(line,1.5);
+    expect(useCart.getState().lines).toHaveLength(0);
+    cart.add(line,100001);cart.setQty(line.variantId,Infinity);
+    expect(useCart.getState().lines[0]?.quantity).toBe(100000);cart.clear();
   });
 });
 
@@ -116,3 +136,13 @@ describe('register input and favorites',()=>{
     expect(moveFavorite(['a','b'],'x',1)).toEqual(['a','b']);
   });
 });
+
+ describe('gift receipt privacy',()=>{
+  it('omits prices, payment references and customer identifiers',()=>{
+    const receipt={organization:{name:'Shop',taxId:'TAXPRIVATE',receiptFooter:'FOOTERPRIVATE'},store:{name:'Main'},order:{number:'R-1',createdAt:'2026-01-01T00:00:00Z',customerName:'PRIVATE CUSTOMER',customerTaxId:'CUSTOMERTAX',totalMinor:999999,lines:[{name:'Product',quantity:2,totalMinor:999999,returnedQuantity:1}],payments:[{reference:'PAYMENTPRIVATE',amountMinor:999999}]}} as unknown as Receipt;
+    const text=giftReceiptText(receipt,{demo:true});
+    expect(text).toContain('GIFT RECEIPT — NOT A TAX INVOICE');expect(text).toContain('2 × Product (1 returned)');expect(text).toContain('DEMO');
+    for(const secret of ['999999','PRIVATE CUSTOMER','CUSTOMERTAX','PAYMENTPRIVATE','TAXPRIVATE','FOOTERPRIVATE'])expect(text).not.toContain(secret);
+  });
+});
+

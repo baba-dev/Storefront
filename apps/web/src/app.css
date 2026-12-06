@@ -101,7 +101,7 @@
 .cart-line-top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
 .cart-line-name { font-weight: 650; font-size: 14px; line-height: 1.35; }
 .qty { display: inline-flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; }
-.qty button { width: 44px; height: 44px; border: 0; background: transparent; display: grid; place-items: center; }
+.qty button { width: 45px; min-width: 45px; height: 45px; min-height: 45px; border: 0; background: transparent; display: grid; place-items: center; }
 .qty button:hover:not(:disabled) { background: var(--surface-soft); }
 .qty-value { min-width: 48px; height: 44px; border: 0; border-inline: 1px solid var(--line); background: transparent; font-weight: 700; font-variant-numeric: tabular-nums; }
 .cart-foot { border-top: 1px solid var(--line); padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); }
