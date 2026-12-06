@@ -279,6 +279,22 @@ export function createMockApi(opts: MockOptions = {}) {
         cashOutMinor:-events.filter(m=>m.amountMinor<0).reduce((a,m)=>a+m.amountMinor,0),
         cashRefundMinor:0,cashMovementCount:events.length,closeAuditCount:sess.closedAt?1:0,cashSnapshotDriftMinor:0 } });
     }
+    if(path==='/checkout/quote'&&method==='POST'){
+      const sess=s.sessions.find(x=>x.id===body.registerSessionId);
+      if(!sess||sess.closedAt)return err(route,409,'SESSION_CLOSED','Session is closed');
+      const lines=[];
+      let subtotalMinor=0,discountMinor=0,taxMinor=0,totalMinor=0;
+      for(const l of body.lines){
+        const v=s.products.flatMap(p=>p.variants).find(x=>x.id===l.variantId);
+        if(!v)return err(route,422,'INVALID_CHECKOUT','Unknown item');
+        if(v.trackStock&&(s.stock.get(v.id)??0)<l.quantity)return err(route,409,'STOCK_CONFLICT','Insufficient stock');
+        const sub=v.priceMinor*l.quantity,disc=l.discountMinor??0,tax=Math.round((sub-disc)*v.taxRateBps/10000),total=sub-disc+tax;
+        subtotalMinor+=sub;discountMinor+=disc;taxMinor+=tax;totalMinor+=total;
+        lines.push({variantId:v.id,quantity:l.quantity,unitPriceMinor:v.priceMinor,discountMinor:disc,taxMinor:tax,taxMode:'exclusive',totalMinor:total});
+      }
+      const expiresAt=Math.floor(Date.now()/1000)+300;
+      return json(route,200,{data:{quoteToken:expiresAt+'.'+'a'.repeat(64),expiresAt,currency:s.org?.currency??'USD',cashRoundingMinor:0,subtotalMinor,discountMinor,taxMinor,totalMinor,lines}});
+    }
     if (path === '/checkout' && method === 'POST') {
       s.checkoutCalls += 1;
       const key = req.headers()['idempotency-key'];

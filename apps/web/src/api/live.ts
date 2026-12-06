@@ -4,7 +4,7 @@ import type {
   Api, AuditLogEntry, CashierReportRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product,
   ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
-import { checkoutRequestSchema, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
+import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
 import { chunkCatalogProducts, mergeImportPreview, parseImportRequest } from './catalog-import';
 import { activeStore, activeRegister, normalizeAudit, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
 
@@ -78,6 +78,11 @@ const reportQuery = (p: { storeId?: string; from?: string; to?: string }) => {
   const to = p.to ? parse(p.to) + 86400 : undefined;
   return { storeId: p.storeId, from, to };
 };
+
+export async function fetchCheckoutQuote(body:CheckoutQuoteRequest,signal?:AbortSignal):Promise<CheckoutQuote>{
+  checkoutQuoteRequestSchema.parse(body);
+  return one<CheckoutQuote>('/api/v1/checkout/quote',{method:'POST',json:body,signal});
+}
 
 export const liveApi: Api = {
   mode: 'live',
@@ -530,8 +535,8 @@ export const liveApi: Api = {
   },
   checkout: async (body: CheckoutBody) => {
     const payload = body.tenders?.length
-      ? { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tenders: body.tenders, expectedPayableMinor: body.expectedPayableMinor }
-      : { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tender: body.tender, expectedPayableMinor: body.expectedPayableMinor };
+      ? { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tenders: body.tenders, expectedPayableMinor: body.expectedPayableMinor, quoteToken:body.quoteToken }
+      : { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tender: body.tender, expectedPayableMinor: body.expectedPayableMinor, quoteToken:body.quoteToken };
     checkoutRequestSchema.parse(payload);
     const result = await one<ServerReceipt>('/api/v1/checkout', {
       method: 'POST', json: payload, idempotencyKey: body.idempotencyKey,

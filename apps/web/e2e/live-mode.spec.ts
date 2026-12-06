@@ -179,8 +179,7 @@ test.describe('live mode against the real client (API mocked at the network edge
     await page.getByRole('button', { name: 'Open shift' }).click();
     await page.getByRole('button', { name: /Mock mug/ }).click();
     api.state.loggedIn = false; // server expires the session
-    await page.getByTestId('pay').click();
-    await page.getByTestId('charge').click();
+    await page.getByTestId('pay').click(); // quote verification must fail before payment submission
     await expect(page).toHaveURL(/\/signin/);
   });
 

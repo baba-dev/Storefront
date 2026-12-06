@@ -102,3 +102,20 @@ test.describe('commerce money and register race gates',()=>{
   }
  });
 });
+
+ test('server quote binds cart, actor, reference, tax and inventory snapshot; replay wins over expiry or later changes',async({request})=>{
+  const m=await registerMerchant(request,'Quote Integrity');const v=await createStockedVariant(request,m,3),shift=await openRegister(request,m);
+  const original=checkoutPayload(shift,v);
+  const quoteRequest={registerSessionId:shift,idempotencyKey:original.idempotencyKey,lines:original.lines};
+  const quote=await post<{data:{quoteToken:string;totalMinor:number;lines:Array<{unitPriceMinor:number}>}}>(request,'/checkout/quote',quoteRequest,m,200);
+  expect(quote.data.totalMinor).toBe(2500);expect(quote.data.lines[0]?.unitPriceMinor).toBe(2500);
+  const key2=crypto.randomUUID();
+  const wrong=await post<{error:{code:string}}>(request,'/checkout',{...original,idempotencyKey:key2,quoteToken:quote.data.quoteToken},m,409,key2);
+  expect(wrong.error.code).toBe('QUOTE_CHANGED');
+  const changed=await post<{error:{code:string}}>(request,'/checkout',{...original,lines:[{variantId:v,quantity:2}],quoteToken:quote.data.quoteToken},m,409,original.idempotencyKey);
+  expect(changed.error.code).toBe('QUOTE_CHANGED');
+  const body={...original,quoteToken:quote.data.quoteToken,expectedPayableMinor:2500};
+  const sale=await post<{data:{id:string}}>(request,'/checkout',body,m,201,original.idempotencyKey);
+  const replay=await post<{data:{id:string}}>(request,'/checkout',body,m,200,original.idempotencyKey);expect(replay.data.id).toBe(sale.data.id);
+  expect((await get<{data:{orderCount:number}}>(request,'/reports/summary')).data.orderCount).toBe(1);
+ });
