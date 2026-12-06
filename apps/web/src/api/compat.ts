@@ -38,7 +38,7 @@ export function normalizeVariant(raw: ServerVariant | Variant): Variant {
     barcode: raw.barcode ?? null, barcodeAliases: raw.barcodeAliases ?? [], priceMinor: raw.priceMinor, costMinor: raw.costMinor ?? 0, currency: raw.currency,
     unit: raw.unit ?? 'pcs', taxCode: raw.taxCode ?? null,
     taxRateBps: raw.taxRateBps ?? 0, taxMode: raw.taxMode ?? 'exclusive', trackStock: !!raw.trackStock,
-    trackingMode:raw.trackingMode??'none',batchTracking:!!raw.batchTracking,measurementMode:raw.measurementMode??'unit',quantityScale:raw.quantityScale??1,priceBasisQuantity:raw.priceBasisQuantity??1,quantityStep:raw.quantityStep??1,scalePlu:raw.scalePlu??null,selectedQuantity:raw.selectedQuantity,selectedSerialItem:raw.selectedSerialItem,
+    trackingMode:raw.trackingMode??'none',batchTracking:!!raw.batchTracking,measurementMode:raw.measurementMode??'unit',quantityScale:raw.quantityScale??1,priceBasisQuantity:raw.priceBasisQuantity??1,quantityStep:raw.quantityStep??1,scalePlu:raw.scalePlu??null,selectedQuantity:raw.selectedQuantity,isBundle:!!raw.isBundle,selectedSerialItem:raw.selectedSerialItem,
   };
 }
 /** Product photos are private, same-origin and authenticated: the browser sends the session cookie with the <img> request. */
@@ -95,7 +95,7 @@ export function normalizeCustomer(raw: Customer & { createdAt?: number | string 
 type ServerOrder = (SaleOrderSummary | SaleOrderDetail) & {
   cashierId?: string; cashierEmail?: string | null; customerId?: string | null; customerName?: string | null; customerTaxId?: string | null;
   orderNumber?: string | null; roundingMinor?: number; paymentMethods?: SaleTenderMethod[];
-  items?: Array<{ id: string; variantId: string | null; name: string; sku: string | null; quantity: number; unitPriceMinor: number; discountMinor: number; taxMinor: number; totalMinor: number; taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: number; returnedQuantity?: number; quantityScale?:number;priceBasisQuantity?:number;unit?:string; batches?:Array<{id:string;batchNumber:string;quantity:number;returnedQuantity:number;expiryAt?:number|null}>; serials?:Array<{id:string;identifier:string;kind:'serial'|'imei';status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyExpiresAt?:number|null}> }>;
+  items?: Array<{ id: string; variantId: string | null; name: string; sku: string | null; quantity: number; unitPriceMinor: number; discountMinor: number; taxMinor: number; totalMinor: number; taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: number; returnedQuantity?: number; bundleComponents?:Order['lines'][number]['bundleComponents']; quantityScale?:number;priceBasisQuantity?:number;unit?:string; batches?:Array<{id:string;batchNumber:string;quantity:number;returnedQuantity:number;expiryAt?:number|null}>; serials?:Array<{id:string;identifier:string;kind:'serial'|'imei';status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyExpiresAt?:number|null}> }>;
   payments?: Array<{ id: string; method: SaleTenderMethod; amountMinor: number; changeMinor?: number; status: string; reference?: string | null; verification?: 'cashier_attested' | 'provider_verified'; attestedByUserId?: string | null }>;
 };
 export function normalizeOrder(raw: Order | ServerOrder): Order {
@@ -130,6 +130,7 @@ export function normalizeOrder(raw: Order | ServerOrder): Order {
       quantityScale:line.quantityScale??1,priceBasisQuantity:line.priceBasisQuantity??1,unit:line.unit??'pcs',
       batches:line.batches?.map(b=>({...b,expiryAt:b.expiryAt?iso(b.expiryAt):null})),
       serials:line.serials?.map(s=>({...s,warrantyExpiresAt:s.warrantyExpiresAt?iso(s.warrantyExpiresAt):null})),
+      bundleComponents:line.bundleComponents,
     })),
     payments: (o.payments ?? []).map((pay) => ({
       id: pay.id, method: pay.method, amountMinor: pay.amountMinor, changeMinor: pay.changeMinor ?? 0,

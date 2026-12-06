@@ -223,7 +223,7 @@ export function OrderDetail() {
             <div className="grid-2">
               <Panel title="Items" flush>
                 <DataGrid<OrderLine> caption="Order lines" rows={o.lines} rowKey={(l) => l.id} columns={[
-                  { key: 'n', header: 'Item', render: (l) => <><span className="cell-strong">{labelOf(l).name}</span><span className="cell-sub">{labelOf(l).sku}</span></> },
+                  { key: 'n', header: 'Item', render: (l) => <><span className="cell-strong">{labelOf(l).name}</span><span className="cell-sub">{labelOf(l).sku}</span>{l.bundleComponents?.length?<span className="cell-sub">{l.bundleComponents.map(c=>`${c.quantityPerBundle}× ${c.productName}`).join(' · ')}</span>:null}</> },
                   { key: 'q', header: 'Qty', align: 'right', render: (l) => <>{l.quantityScale&&l.quantityScale>1?`${l.quantity/l.quantityScale} ${l.unit??''}`:l.quantity}{l.returnedQuantity ? <span className="cell-sub">{l.quantityScale&&l.quantityScale>1?`${l.returnedQuantity/l.quantityScale} ${l.unit??''}`:l.returnedQuantity} returned</span> : null}</> },
                   { key: 'u', header: 'Unit', align: 'right', render: (l) => fmt(l.unitPriceMinor) },
                   { key: 't', header: 'Total', align: 'right', render: (l) => fmt(l.totalMinor) },
