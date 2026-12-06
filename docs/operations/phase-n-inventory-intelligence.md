@@ -41,3 +41,12 @@ Apply `0038_inventory_counts.sql` only through the protected migration workflow.
 - Checkout requires exactly one available identifier per sold unit. The order-line link, stock movement, sale and identifier state transition commit atomically.
 - Warranty duration is snapshotted into the immutable order-item serial link at sale time. Later policy edits do not rewrite prior warranties.
 - Serial tracking cannot be disabled while non-retired records exist. A sold identifier cannot be manually returned to stock; it must use the audited order-return path.
+
+## N5 batch, expiry and FEFO
+
+- Batch quantities identify existing store stock and cannot exceed the server ledger's on-hand quantity.
+- Serial and batch tracking are mutually exclusive for a variant. Batch tracking is never inferred from a barcode at checkout.
+- Checkout allocates active, non-expired batches by expiry date, then receipt time; no-expiry batches are used last.
+- Batch allocation, decrement, order snapshot, stock movement and sale commit in the same D1 transaction. A concurrent change rolls the entire sale back.
+- Quarantined and expired batches remain visible for action but are excluded from sale availability.
+- Returns are attributed to the original sale batches. Restock restores those batches; damaged returns preserve the return audit without increasing available batch stock.

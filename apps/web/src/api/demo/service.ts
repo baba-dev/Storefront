@@ -12,7 +12,7 @@ import { StorefrontApiError } from '../../lib/api';
 import type { CatalogImportProductInput } from '@storefront/contracts';
 import type {
   Api, AuditLogEntry, CashierReportRow, CatalogBulkPreviewRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
-  RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, SerialItem, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
+  RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, SerialItem, InventoryBatch, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
 import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
@@ -30,6 +30,7 @@ type DB = {
   reorderPolicies?: Record<string,{reorderPoint:number;targetStock:number;leadTimeDays:number;safetyStock:number;preferredSupplierId?:string|null;enabled:boolean;snoozedUntil?:string|null}>;
   catalogVersions?:Record<string,number>;
   serialItems?:SerialItem[];
+  inventoryBatches?:InventoryBatch[];
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -514,6 +515,10 @@ export const demoApi: Api = {
   registerSerialItems: (body) => run(()=>{db.serialItems??=[];const available=stock(body.storeId,body.variantId).onHand,active=db.serialItems.filter(s=>s.storeId===body.storeId&&s.variantId===body.variantId&&['in_stock','repair','returned'].includes(s.status)).length;if(active+body.identifiers.length>available)fail(409,'SERIAL_STOCK_MISMATCH','Identifiers cannot exceed on-hand stock.');const now=new Date().toISOString();for(const identifier of body.identifiers){if(db.serialItems.some(s=>s.identifier.toUpperCase()===identifier.toUpperCase()))fail(409,'CONFLICT','Identifier already exists.');db.serialItems.push({id:uid(),storeId:body.storeId,variantId:body.variantId,kind:body.kind,identifier,status:'in_stock',warrantyMonths:body.warrantyMonths,note:body.note??null,receivedAt:now,soldOrderId:null,soldAt:null,warrantyExpiresAt:null});}const found=findVariant(body.variantId);if(found)found.v.trackingMode='serial';},'inventory:write'),
   updateSerialItem: (idv,body) => run(()=>{const item=db.serialItems?.find(s=>s.id===idv)??fail(404,'NOT_FOUND','Serial item not found.');if(item.status==='sold'&&body.status==='in_stock')fail(409,'SERIAL_RETURN_REQUIRED','Return through the order workflow.');if(body.status)item.status=body.status;if(body.note!==undefined)item.note=body.note;},'inventory:write'),
   updateVariantTrackingMode: (idv,mode) => run(()=>{const found=findVariant(idv)??fail(404,'NOT_FOUND','Variant not found.');if(mode==='none'&&db.serialItems?.some(s=>s.variantId===idv&&s.status!=='retired'))fail(409,'SERIAL_TRACKING_IN_USE','Retire serials first.');found.v.trackingMode=mode;},'inventory:write'),
+  listInventoryBatches: (storeId,variantId) => run(()=>(db.inventoryBatches??[]).filter(b=>b.storeId===storeId&&(!variantId||b.variantId===variantId)).sort((a,b)=>(a.expiryAt??'9999').localeCompare(b.expiryAt??'9999')),'inventory:read'),
+  registerInventoryBatch: body => run(()=>{db.inventoryBatches??=[];const assigned=db.inventoryBatches.filter(b=>b.storeId===body.storeId&&b.variantId===body.variantId).reduce((n,b)=>n+b.quantity,0);if(assigned+body.quantity>stock(body.storeId,body.variantId).onHand)fail(409,'BATCH_STOCK_MISMATCH','Batch quantities cannot exceed on-hand stock.');const found=findVariant(body.variantId)??fail(404,'NOT_FOUND','Variant not found.');if(found.v.trackingMode==='serial')fail(409,'TRACKING_MODE_CONFLICT','Serial and batch tracking cannot be combined.');db.inventoryBatches.push({id:uid(),...body,expiryAt:body.expiryAt?new Date(body.expiryAt*1000).toISOString():null,status:'active',note:body.note??null,receivedAt:new Date().toISOString()});found.v.batchTracking=true;},'inventory:write'),
+  updateInventoryBatch: (idv,body) => run(()=>{const batch=db.inventoryBatches?.find(b=>b.id===idv)??fail(404,'NOT_FOUND','Batch not found.');if(body.status)batch.status=body.status;if(body.expiryAt!==undefined)batch.expiryAt=body.expiryAt?new Date(body.expiryAt*1000).toISOString():null;if(body.note!==undefined)batch.note=body.note;},'inventory:write'),
+  updateVariantBatchTracking: (idv,enabled) => run(()=>{const found=findVariant(idv)??fail(404,'NOT_FOUND','Variant not found.');if(enabled&&found.v.trackingMode==='serial')fail(409,'TRACKING_MODE_CONFLICT','Serial and batch tracking cannot be combined.');found.v.batchTracking=enabled;},'inventory:write'),
   adjustInventory: (body, key) => run(() => {
     const prior = db.idem[`adj:${key}`];
     if (prior) return stock(body.storeId, body.variantId);

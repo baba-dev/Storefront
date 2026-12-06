@@ -357,7 +357,7 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
   for(let offset=0;offset<variantIds.length;offset+=80){
   const group=variantIds.slice(offset,offset+80),placeholders=group.map(()=>'?').join(',');
   const fetched = await c.env.DB.prepare(`SELECT v.id,v.name,v.sku,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,
- v.currency,v.tax_mode AS taxMode,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,COALESCE(sb.quantity,0) AS available,
+ v.currency,v.tax_mode AS taxMode,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,COALESCE(sb.quantity,0) AS available,
  COALESCE(sb.version,0) AS stockVersion,COALESCE(sb.total_cost_minor,0) AS totalCostMinor,COALESCE(sb.avg_cost_minor,0) AS avgCostMinor
  FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id AND p.status='active'
  LEFT JOIN stock_balances sb ON sb.organization_id=v.organization_id AND sb.variant_id=v.id AND sb.store_id=?
@@ -366,6 +366,7 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
   }
   const variants = new Map<string, SaleVariant>();
   const trackingModes = new Map<string,'none'|'serial'>();
+  const batchTracking = new Map<string,boolean>();
   const costPool = new Map<string, { onHand: number; totalCostMinor: number; avgCostMinor: number; costMinor: number; trackStock: boolean }>();
   for (const value of chunks.flat()) {
     const vid = String(value.id);
@@ -380,6 +381,7 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
       trackStock, available,
     });
     trackingModes.set(vid,value.trackingMode==='serial'?'serial':'none');
+    batchTracking.set(vid,Boolean(value.batchTracking));
     costPool.set(vid, {
       onHand: available,
       totalCostMinor: Number(value.totalCostMinor ?? 0),
@@ -389,7 +391,7 @@ async function checkoutCatalog(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
     });
   }
 
-  return {variants,trackingModes,costPool,snapshot:chunks.flat().map(v=>({id:String(v.id),price:Number(v.priceMinor),tax:Number(v.taxRateBps),mode:String(v.taxMode),currency:String(v.currency),tracked:Number(v.trackStock),tracking:String(v.trackingMode),name:String(v.name),sku:v.sku===null?null:String(v.sku),cost:Number(v.costMinor??0),version:Number(v.stockVersion),available:Number(v.available),pool:Number(v.totalCostMinor),avg:Number(v.avgCostMinor)})).sort((a,b)=>a.id.localeCompare(b.id))};
+  return {variants,trackingModes,batchTracking,costPool,snapshot:chunks.flat().map(v=>({id:String(v.id),price:Number(v.priceMinor),tax:Number(v.taxRateBps),mode:String(v.taxMode),currency:String(v.currency),tracked:Number(v.trackStock),tracking:String(v.trackingMode),batch:Number(v.batchTracking),name:String(v.name),sku:v.sku===null?null:String(v.sku),cost:Number(v.costMinor??0),version:Number(v.stockVersion),available:Number(v.available),pool:Number(v.totalCostMinor),avg:Number(v.avgCostMinor)})).sort((a,b)=>a.id.localeCompare(b.id))};
 }
 
 type CheckoutCatalog=Awaited<ReturnType<typeof checkoutCatalog>>;
@@ -452,7 +454,7 @@ sales.post('/checkout', async c => {
     c.env.DB.prepare('SELECT name,code,timezone FROM stores WHERE id=? AND organization_id=?')
       .bind(session.storeId, p.organizationId).first<{ name: string; code: string | null; timezone: string }>(),
   ]);
-  const {variants,trackingModes,costPool,snapshot}=await checkoutCatalog(c,body,session.storeId);
+  const {variants,trackingModes,batchTracking,costPool,snapshot}=await checkoutCatalog(c,body,session.storeId);
   if(body.quoteToken){
     const [expiry,signature]=body.quoteToken.split('.'),expires=Number(expiry);
     if(expires<now())fail('QUOTE_EXPIRED','The original payment quote expired. Verify any payment already received before starting a new sale.',409);
@@ -471,6 +473,21 @@ sales.post('/checkout', async c => {
     if(mode!=='serial'&&ids.length)fail('SERIAL_NOT_ALLOWED','Serial identifiers were supplied for an item that does not use serial tracking.',422);
     for(const serialId of ids){const serial=serialById.get(serialId);if(!serial||serial.variantId!==line.variantId||serial.storeId!==session.storeId||serial.status!=='in_stock')fail('SERIAL_UNAVAILABLE','A selected serial or IMEI is no longer available at this store.',409);}
   }
+  const batchVariantIds=[...batchTracking].filter(([,enabled])=>enabled).map(([variantId])=>variantId);
+  const batchRows=batchVariantIds.length?await c.env.DB.prepare(`SELECT id,variant_id AS variantId,batch_number AS batchNumber,expiry_at AS expiryAt,quantity
+    FROM inventory_batches WHERE organization_id=? AND store_id=? AND status='active' AND quantity>0
+      AND (expiry_at IS NULL OR expiry_at>=?) AND variant_id IN (${batchVariantIds.map(()=>'?').join(',')})
+    ORDER BY CASE WHEN expiry_at IS NULL THEN 1 ELSE 0 END,expiry_at,received_at,id`)
+    .bind(p.organizationId,session.storeId,now(),...batchVariantIds).all<{id:string;variantId:string;batchNumber:string;expiryAt:number|null;quantity:number}>():{results:[]};
+  const batchPools=new Map<string,Array<{id:string;batchNumber:string;expiryAt:number|null;remaining:number}>>();
+  for(const row of batchRows.results)batchPools.set(row.variantId,[...(batchPools.get(row.variantId)??[]),{id:row.id,batchNumber:row.batchNumber,expiryAt:row.expiryAt,remaining:Number(row.quantity)}]);
+  const lineBatchAllocations=body.lines.map(line=>{
+    if(!batchTracking.get(line.variantId))return [];
+    let needed=line.quantity;const allocated:Array<{id:string;batchNumber:string;expiryAt:number|null;quantity:number}>=[];
+    for(const batch of batchPools.get(line.variantId)??[]){if(needed<=0)break;const take=Math.min(needed,batch.remaining);if(take>0){allocated.push({...batch,quantity:take});batch.remaining-=take;needed-=take;}}
+    if(needed>0)fail('BATCH_UNAVAILABLE','Not enough non-expired batch stock is available for this sale.',409);
+    return allocated;
+  });
   let quote: ReturnType<typeof quoteSale>;
   try {
     quote = quoteSale(body.lines, variants, tenders, { cashRoundingMinor: Number(orgRow?.cashRoundingMinor ?? 0) });
@@ -527,6 +544,7 @@ sales.post('/checkout', async c => {
           AND v.tax_rate_bps=json_extract(j.value,'$.tax') AND v.tax_mode=json_extract(j.value,'$.mode')
           AND v.currency=json_extract(j.value,'$.currency') AND v.track_stock=json_extract(j.value,'$.tracked')
           AND v.tracking_mode=json_extract(j.value,'$.tracking')
+          AND v.batch_tracking=json_extract(j.value,'$.batch')
           AND v.name=json_extract(j.value,'$.name') AND v.sku IS json_extract(j.value,'$.sku') AND v.cost_minor=json_extract(j.value,'$.cost')
           AND (?=0 OR (COALESCE(sb.version,0)=json_extract(j.value,'$.version') AND COALESCE(sb.quantity,0)=json_extract(j.value,'$.available')
           AND COALESCE(sb.total_cost_minor,0)=json_extract(j.value,'$.pool') AND COALESCE(sb.avg_cost_minor,0)=json_extract(j.value,'$.avg')))))
@@ -555,6 +573,9 @@ sales.post('/checkout', async c => {
         (order_item_id,serial_item_id,organization_id,store_id,identifier_snapshot,warranty_expires_at) VALUES(?,?,?,?,?,?)`)
         .bind(orderItemId,serial.id,p.organizationId,session.storeId,serial.identifier,warrantyExpiresAt));
     }
+    for(const batch of lineBatchAllocations[idx]??[])statements.push(c.env.DB.prepare(`INSERT INTO order_item_batches
+      (order_item_id,batch_id,organization_id,store_id,quantity,batch_number_snapshot,expiry_at_snapshot) VALUES(?,?,?,?,?,?,?)`)
+      .bind(orderItemId,batch.id,p.organizationId,session.storeId,batch.quantity,batch.batchNumber,batch.expiryAt));
     if (variants.get(line.variantId)?.trackStock) {
       statements.push(c.env.DB.prepare('INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
         .bind(apiId(), p.organizationId, session.storeId, line.variantId, -line.quantity, 'sale', orderId, cogs.unitCostMinor, -cogs.cogsTotalMinor, timestamp));
@@ -591,6 +612,7 @@ sales.post('/checkout', async c => {
       fail('QUOTE_CHANGED','The catalog or inventory changed during checkout. No order was committed.',409);
     }
     if (msg.includes('SERIAL_UNAVAILABLE')) fail('SERIAL_UNAVAILABLE','A selected serial or IMEI was sold or moved before checkout completed. No sale was committed.',409);
+    if (msg.includes('BATCH_UNAVAILABLE')) fail('BATCH_UNAVAILABLE','Batch stock changed or expired before checkout completed. No sale was committed.',409);
     sqlError(err);
   }
   const created = await c.env.DB.prepare('SELECT order_number AS orderNumber FROM orders WHERE id=?').bind(orderId).first<{ orderNumber: string | null }>();
@@ -694,7 +716,16 @@ async function loadOrder(c: ApiContext, orderId: string) {
     .all<{orderItemId:string;id:string;identifier:string;kind:string;status:string;warrantyExpiresAt:number|null}>();
   const byItem=new Map<string,typeof serials.results>();
   for(const serial of serials.results)byItem.set(serial.orderItemId,[...(byItem.get(serial.orderItemId)??[]),serial]);
-  return { ...order, items: (items.results as Record<string,unknown>[]).map(item=>({...item,serials:byItem.get(String(item.id))??[]})), payments: payments.results };
+  const batches=await c.env.DB.prepare(`SELECT oib.order_item_id AS orderItemId,oib.batch_id AS id,oib.batch_number_snapshot AS batchNumber,
+    oib.expiry_at_snapshot AS expiryAt,oib.quantity,COALESCE(SUM(rib.quantity),0) AS returnedQuantity
+    FROM order_item_batches oib LEFT JOIN refund_items ri ON ri.order_item_id=oib.order_item_id
+    LEFT JOIN refund_item_batches rib ON rib.refund_item_id=ri.id AND rib.batch_id=oib.batch_id
+    WHERE oib.organization_id=? AND oib.order_item_id IN (SELECT id FROM order_items WHERE order_id=?)
+    GROUP BY oib.order_item_id,oib.batch_id,oib.batch_number_snapshot,oib.expiry_at_snapshot,oib.quantity`)
+    .bind(p.organizationId,orderId).all<{orderItemId:string;id:string;batchNumber:string;expiryAt:number|null;quantity:number;returnedQuantity:number}>();
+  const batchesByItem=new Map<string,typeof batches.results>();
+  for(const batch of batches.results)batchesByItem.set(batch.orderItemId,[...(batchesByItem.get(batch.orderItemId)??[]),batch]);
+  return { ...order, items: (items.results as Record<string,unknown>[]).map(item=>({...item,serials:byItem.get(String(item.id))??[],batches:batchesByItem.get(String(item.id))??[]})), payments: payments.results };
 }
 
 function stripOrderCosts(order: Awaited<ReturnType<typeof loadOrder>>, role: string) {
@@ -777,7 +808,7 @@ sales.post('/orders/:id/returns', async c => {
   const itemMap = new Map((order.items as Record<string, unknown>[]).map(item => [String(item.id), item]));
   const returned = new Map((order.items as Record<string, unknown>[]).map(item => [String(item.id), Number(item.returnedQuantity ?? 0)]));
   let totalMinor = 0, taxRefundMinor = 0, cogsReversedMinor = 0;
-  const allocations: { item: Record<string, unknown>; quantity: number; before: number; restock: boolean; serialItemIds: string[]; amountMinor: number; taxMinor: number; cogsMinor: number }[] = [];
+  const allocations: { refundItemId:string; item: Record<string, unknown>; quantity: number; before: number; restock: boolean; serialItemIds: string[]; batches:Array<{id:string;quantity:number}>; amountMinor: number; taxMinor: number; cogsMinor: number }[] = [];
   const requestedSerials = new Set<string>();
   for (const requested of body.items) {
     const line = itemMap.get(requested.orderItemId);
@@ -796,6 +827,13 @@ sales.post('/orders/:id/returns', async c => {
         requestedSerials.add(serialId);
       }
     } else if (serialItemIds.length > 0) fail('SERIAL_NOT_TRACKED', 'This order line is not serial tracked.', 422);
+    const lineBatches=Array.isArray(line.batches)?line.batches as Array<{id:string;quantity:number;returnedQuantity:number;expiryAt:number|null}>:[];
+    let batchNeeded=requested.quantity;const batchReturns:Array<{id:string;quantity:number}>=[];
+    for(const batch of lineBatches.sort((a,b)=>(a.expiryAt??Number.MAX_SAFE_INTEGER)-(b.expiryAt??Number.MAX_SAFE_INTEGER))){
+      if(batchNeeded<=0)break;const available=Number(batch.quantity)-Number(batch.returnedQuantity);const take=Math.min(batchNeeded,available);
+      if(take>0){batchReturns.push({id:batch.id,quantity:take});batchNeeded-=take;}
+    }
+    if(lineBatches.length>0&&batchNeeded>0)fail('BATCH_RETURN_EXCEEDED','Returned batch quantity exceeds the original batch allocation.',409);
     let allocation: { amountMinor: number; taxMinor: number };
     try {
       allocation = allocateRefundLine({ quantity: sold, totalMinor: Number(line.totalMinor), taxMinor: Number(line.taxMinor) }, before, requested.quantity);
@@ -808,7 +846,7 @@ sales.post('/orders/:id/returns', async c => {
     if (requested.restock && line.variantId) cogsReversedMinor += cogsMinor;
     if (!Number.isSafeInteger(totalMinor) || !Number.isSafeInteger(taxRefundMinor) || !Number.isSafeInteger(cogsReversedMinor))
       fail('AMOUNT_OVERFLOW', 'Refund exceeds supported currency precision.', 422);
-    allocations.push({ item: line, quantity: requested.quantity, before, restock: requested.restock, serialItemIds, ...allocation!, cogsMinor });
+    allocations.push({ refundItemId:apiId(),item: line, quantity: requested.quantity, before, restock: requested.restock, serialItemIds,batches:batchReturns, ...allocation!, cogsMinor });
   }
   const response = asData({
     id: refundId, orderId: order.id, amountMinor: totalMinor,
@@ -823,7 +861,7 @@ sales.post('/orders/:id/returns', async c => {
   for (const entry of allocations) {
     stmts.push(c.env.DB.prepare(
       'INSERT INTO refund_items(id,refund_id,order_item_id,quantity,amount_minor,tax_minor,restock,returned_before,cogs_minor) VALUES(?,?,?,?,?,?,?,?,?)'
-    ).bind(apiId(), refundId, entry.item.id, entry.quantity, entry.amountMinor, entry.taxMinor,
+    ).bind(entry.refundItemId, refundId, entry.item.id, entry.quantity, entry.amountMinor, entry.taxMinor,
       entry.restock ? 1 : 0, entry.before, entry.cogsMinor));
     if (entry.restock && entry.item.variantId) {
       const unitCostMinor = entry.cogsMinor > 0
@@ -838,6 +876,8 @@ sales.post('/orders/:id/returns', async c => {
         WHERE id=? AND organization_id=? AND sold_order_item_id=? AND status='sold'`)
         .bind(entry.restock ? 'in_stock' : 'returned', timestamp, serialItemId, p.organizationId, entry.item.id));
     }
+    for(const batch of entry.batches)stmts.push(c.env.DB.prepare('INSERT INTO refund_item_batches(refund_item_id,batch_id,organization_id,quantity) VALUES(?,?,?,?)')
+      .bind(entry.refundItemId,batch.id,p.organizationId,batch.quantity));
   }
   stmts.push(c.env.DB.prepare(`UPDATE orders
   SET status=CASE WHEN EXISTS(
