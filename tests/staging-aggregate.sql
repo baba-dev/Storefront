@@ -23,9 +23,9 @@ SELECT
            AND o.status IN ('completed','partially_returned','returned') AND p.method='cash'),0)
       + COALESCE((SELECT SUM(c.amount_minor) FROM cash_movements c
          WHERE c.organization_id=r.organization_id AND c.register_session_id=r.id),0)
-      - COALESCE((SELECT SUM(f.amount_minor) FROM refunds f
+      - COALESCE((SELECT SUM(rp.amount_minor) FROM refund_payouts rp JOIN refunds f ON f.id=rp.refund_id
          JOIN orders o ON o.id=f.order_id
-         WHERE f.organization_id=r.organization_id AND f.method='cash'
+         WHERE f.organization_id=r.organization_id AND rp.method='cash'
            AND (f.cash_session_id=r.id OR
              (f.cash_session_id IS NULL AND o.register_session_id=r.id))),0)
     )

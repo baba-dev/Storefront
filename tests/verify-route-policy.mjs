@@ -3,11 +3,11 @@ import {fileURLToPath} from 'node:url';
 import {dirname,join} from 'node:path';
 import {routePolicy} from './route-policy.mjs';
 const root=join(dirname(fileURLToPath(import.meta.url)),'..');
-const modules=['auth','catalog','sales','purchasing','woocommerce','media','billing','offline-recovery'];
+const modules=['auth','catalog','sales','purchasing','woocommerce','media','billing','offline-recovery','receipt-shares','display-pairs','inventory-intelligence'];
 const declared=new Set();
 for(const file of modules){
  const source=readFileSync(join(root,'apps/api/src',file+'.ts'),'utf8');
- const regex=/\b(?:auth|catalog|sales|purchasing|woo|webhook|media|billing|recovery)\.(get|post|patch|put|delete)\('([^']+)'/g;
+ const regex=/\b(?:auth|catalog|sales|purchasing|woo|webhook|media|billing|recovery|receiptShares|publicReceipts|displayPairs|publicDisplays|inventoryIntelligence)\.(get|post|patch|put|delete)\('([^']+)'/g;
  const routes=[...source.matchAll(regex)];
  for(const [i,match] of routes.entries()){
   const key=match[1].toUpperCase()+' '+match[2];

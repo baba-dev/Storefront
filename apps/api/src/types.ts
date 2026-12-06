@@ -56,6 +56,9 @@ export function sqlError(error:unknown):never {
  if(raw.includes('INSUFFICIENT_DRAWER_CASH'))return fail('INSUFFICIENT_DRAWER_CASH','This cash payout exceeds the current recorded drawer balance. Review cash movements or add an authorized float before continuing.',409);
  if(raw.includes('SESSION_CLOSED'))return fail('SESSION_CLOSED','Register has already closed.',409);
  if(raw.includes('REFUND_REGISTER_REQUIRED'))return fail('REFUND_REGISTER_REQUIRED','Cash refunds require an open register in the order store.',409);
+ if(raw.includes('REFUND_PAYMENT_CAP'))return fail('REFUND_PAYMENT_CAP','Refund would exceed the original recorded payment.',409);
+ if(raw.includes('REFUND_PAYOUT_CAP'))return fail('REFUND_TENDER_CAPACITY','Original tender balance changed. Reconcile the original payout before retrying.',409);
+ if(raw.includes('REFUND_PAYOUT_MISMATCH'))return fail('REFUND_QUOTE_CHANGED','Refund allocation changed; no return was committed.',409);
  if(raw.includes('REFUND_STALE'))return fail('REFUND_STALE','Refund quantities changed during processing; review and retry.',409);
  if(raw.includes('REFUND_QUANTITY_EXCEEDED')) return fail('REFUND_QUANTITY_EXCEEDED','Refund quantity exceeds purchased quantity.',409);
  if(raw.includes('REFUND_ORDER_MISMATCH')) return fail('REFUND_ORDER_MISMATCH','Refund line belongs to another order.',409);
