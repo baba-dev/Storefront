@@ -16,7 +16,8 @@ import { ReceiptActions } from '../register/Receipt';
 import { useLineLabels } from '../../lib/useLineLabels';
 import { offlineDB, pendingReturnKey, listPendingReturns, putPendingReturn, finishPendingReturn, useLiveQuery, type PendingReturn } from '../../lib/offline-db';
 import { StorefrontApiError } from '../../lib/api';
-import { reviewReturn } from '../../api/live';
+import { fetchReturnQuote,reviewReturn,exchangeApi } from '../../api/live';
+import { ExchangeDialog,isPendingExchange } from './ExchangeDialog';
 
 export const statusTone = (s: Order['status']): Tone => s === 'completed' ? 'success' : s === 'partially_returned' ? 'warn' : s === 'returned' || s === 'voided' ? 'danger' : 'info';
 const statusLabel = (s: Order['status']) => s.replace('_', ' ');
@@ -43,7 +44,7 @@ export function Orders() {
   return (
     <div className="page">
       <PageHead title="Sales & orders" subtitle={lookup ? 'Find the original sale, then choose Return items.' : 'Every sale recorded by the server for this store.'} />
-      {can('sales:refund')&&pending.length>0?<Banner tone="warn" title="Refund recovery required"><ul className="list">{pending.map(row=><li key={row.key}><Link to={'/orders/'+row.orderId}>Recover {row.orderNumber}</Link></li>)}</ul>Do not pay out again. Recover the original request.</Banner>:null}
+      {can('sales:refund')&&pending.length>0?<Banner tone="warn" title="Refund or exchange recovery required"><ul className="list">{pending.map(row=><li key={row.key}><Link to={'/orders/'+row.orderId}>Recover {row.orderNumber}</Link></li>)}</ul>Do not pay out again. Recover the original request.</Banner>:null}
       {lookup ? <Banner tone="info" title="Returns.">Search by receipt number or customer, open the sale and choose “Return items”.</Banner> : null}
       <Panel flush>
         <div className="toolbar">
@@ -81,7 +82,7 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
   const { fmt } = useMoney();
   const qc = useQueryClient();
   const [qty, setQty] = useState<Record<string, number>>({});
-  const [serials, setSerials] = useState<Record<string, string[]>>({});
+  const [serials,setSerials]=useState<Record<string,string[]>>({});
   const [reason, setReason] = useState(REASONS[0]!);
   const [restock, setRestock] = useState(true);
   const [dispositions,setDispositions]=useState<Record<string,boolean>>({});
@@ -103,6 +104,12 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
   const selected = order.lines.filter((l) => (qty[l.id] ?? 0) > 0);
   const refundEstimate = selected.reduce((a, l) => a + Math.round(l.totalMinor * (qty[l.id] ?? 0) / l.quantity), 0);
   const recovering=!!pending||unknown;
+  const quoteItems=selected.map(l=>({orderItemId:l.id,quantity:qty[l.id]!,restock:dispositions[l.id]??restock,...(serials[l.id]?.length?{serialItemIds:serials[l.id]}:{})}));
+  const quoteQ=useQuery({queryKey:['return-quote',accountId,organizationId,order.id,quoteItems],enabled:open&&mode==='live'&&!recovering&&!done&&!offlineSession&&quoteItems.length>0,queryFn:({signal})=>fetchReturnQuote(order.id,quoteItems,signal),retry:false,staleTime:0,gcTime:0,refetchOnWindowFocus:false});
+  const quote=quoteQ.data,quoteReady=mode==='demo'||!!quote&&!quoteQ.isFetching&&!quoteQ.isError;
+  const needsCash=mode==='demo'?tender==='cash':!!quote?.payouts.some(p=>p.method==='cash');
+  const needsAttestation=mode==='demo'?tender!=='cash':!!quote?.payouts.some(p=>p.method!=='cash');
+  useEffect(()=>setManuallyConfirmed(false),[quoteQ.dataUpdatedAt]);
   const mutation = useMutation({
     mutationFn: async () => {
       if(mode==='live'){
@@ -111,6 +118,7 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
         if(verified.user.id!==accountId||verified.organization?.id!==organizationId)throw new StorefrontApiError('REFUND_SCOPE_CHANGED','Sign in to the original business and operator.',403);
         const existing=await offlineDB.pendingReturns.get(pendingReturnKey(accountId,organizationId,order.id));
         if(existing){
+          if(isPendingExchange(existing))throw Error('Recover the saved exchange before starting a refund.');
           saved.current=existing;setUnknown(true);
           const original=JSON.parse(existing.bodyJson) as ReturnBody;
           if(original.idempotencyKey!==existing.idempotencyKey)throw new StorefrontApiError('RETURN_JOURNAL_CORRUPT','Saved refund reference is inconsistent. Do not issue another refund.',409);
@@ -119,15 +127,16 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
         }
         if(pending||unknown||saved.current)throw new StorefrontApiError('RETURN_ALREADY_RECOVERED','Original refund is no longer pending. Reload the order before any new return.',409);
       }
+      if(!quoteReady||mode==='live'&&!quote)throw Error('Verify the original-tender quote first.');
       let registerSessionId = cashShiftId;
-      if (tender === 'cash' && !registerSessionId) {
+      if (needsCash && !registerSessionId) {
         if (!workspace.registerId) throw new Error('Select a register and open a shift before refunding cash.');
         const active = await api.activeSession(workspace.registerId);
         if (!active) throw new Error('Open a register shift before issuing a cash refund.');
         registerSessionId = active.id;
         setCashShiftId(registerSessionId);
       }
-      const body:ReturnBody={idempotencyKey:key,registerSessionId:registerSessionId??undefined,reason,restock,refundTender:tender,attestedByCashier:tender==='cash'?undefined:manuallyConfirmed,lines:selected.map(l=>({orderLineId:l.id,quantity:qty[l.id]!,restock:dispositions[l.id]??restock,serialItemIds:serials[l.id]}))};
+      const body:ReturnBody={idempotencyKey:key,registerSessionId:registerSessionId??undefined,reason,restock,refundTender:tender,attestedByCashier:needsAttestation?manuallyConfirmed:undefined,lines:quoteItems.map(({orderItemId,...line})=>({orderLineId:orderItemId,...line})),...(mode==='live'&&quote?{expectedRefundMinor:quote.amountMinor,expectedPayouts:quote.payouts}:{})};
       if(mode==='live'){
         const row=await putPendingReturn({accountId,organizationId},order,body);saved.current=row;
         const result=await api.returnOrder(order.id,body);
@@ -152,7 +161,7 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
   },onSuccess:()=>{setReviewed(true);setDone(true);setUnknown(false);setReviewOpen(false);},onError:e=>setError(describeError(e))});
   return (
     <Dialog wide open={open} onClose={onClose} title={`Return items — ${order.number}`} dismissible={!mutation.isPending&&!review.isPending&&(mode==='live'||!unknown)}
-      footer={done ? <Button onClick={onClose}>Done</Button> : <><Button variant="secondary" onClick={onClose} disabled={mutation.isPending||review.isPending||(mode==='demo'&&unknown)}>{recovering&&mode==='live'?'Close (keep saved refund)':'Cancel'}</Button><Button variant="danger" loading={mutation.isPending} disabled={review.isPending||reviewOpen||(!recovering&&(selected.length===0||(tender!=='cash'&&!manuallyConfirmed)))} onClick={() => mutation.mutate()}>{recovering ? 'Retry safely' : `Refund ~${fmt(refundEstimate)}`}</Button></>}>
+      footer={done ? <Button onClick={onClose}>Done</Button> : <><Button variant="secondary" onClick={onClose} disabled={mutation.isPending||review.isPending||(mode==='demo'&&unknown)}>{recovering&&mode==='live'?'Close (keep saved refund)':'Cancel'}</Button><Button variant="danger" loading={mutation.isPending} disabled={review.isPending||reviewOpen||(!recovering&&(selected.length===0||!quoteReady||(needsAttestation&&!manuallyConfirmed)))} onClick={() => mutation.mutate()}>{recovering ? 'Retry safely' : mode==='live'&&quoteReady&&quote?`Refund ${fmt(quote.amountMinor)}`:mode==='live'?'Verify refund quote':`Refund ~${fmt(refundEstimate)}`}</Button></>}>
       {done ? <Banner tone="success" title={reviewed?'Refund recovery review recorded':'Return recorded by the server.'} role="status">{reviewed?'The original reference is fenced. This review made no stock or money changes.':'The order status and stock have been updated.'}</Banner> : (
         <div className="stack">
           {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
@@ -167,13 +176,14 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
                   const next=e.target.checked?[...(serials[l.id]??[]),serial.id]:(serials[l.id]??[]).filter(id=>id!==serial.id);
                   setSerials({...serials,[l.id]:next}); setQty({...qty,[l.id]:next.length});
                 }}/>;})}</div>:null}</div>
-              <Field label="Return qty"><Input type="number" min={0} max={remaining(l)} step={1} disabled={remaining(l) === 0 || recovering || mutation.isPending || eligible.length>0} value={qty[l.id] ?? 0} onChange={(e) => setQty({ ...qty, [l.id]: Math.max(0, Math.min(remaining(l), Math.floor(Number(e.target.value) || 0))) })} style={{ width: 100 }} /></Field>
+              <Field label="Return qty"><Input type="number" min={0} max={remaining(l)} step={1} disabled={remaining(l) === 0 || recovering || mutation.isPending || Boolean(l.serials?.length)} value={qty[l.id] ?? 0} onChange={(e) => setQty({ ...qty, [l.id]: Math.max(0, Math.min(remaining(l), Math.floor(Number(e.target.value) || 0))) })} style={{ width: 100 }} /></Field>
               {(qty[l.id]??0)>0?<Checkbox checked={dispositions[l.id]??restock} onChange={e=>setDispositions(d=>({...d,[l.id]:e.target.checked}))} label={`Restock ${l.name}`} disabled={recovering||mutation.isPending}/>:null}</li>;})}</ul>
           <div className="sf-form-grid">
             <Field label="Reason"><Select value={reason} onChange={(e) => setReason(e.target.value)} disabled={recovering||mutation.isPending}>{REASONS.map((r) => <option key={r}>{r}</option>)}</Select></Field>
-            <Field label="Refund method" hint="Card and UPI refunds are recorded manually; Storefront does not move money."><Select value={tender} onChange={(e) => setTender(e.target.value as TenderMethod)} disabled={recovering||mutation.isPending}>{(['cash', 'external_card', 'manual_upi'] as const).map((m) => <option key={m} value={m}>{tenderLabel[m]}</option>)}</Select></Field>
+            {mode==='demo'?<Field label="Refund method" hint="Card and UPI refunds are recorded manually; Storefront does not move money."><Select value={tender} onChange={(e) => setTender(e.target.value as TenderMethod)} disabled={recovering||mutation.isPending}>{(['cash', 'external_card', 'manual_upi'] as const).map((m) => <option key={m} value={m}>{tenderLabel[m]}</option>)}</Select></Field>:<Field label="Refund method"><span>Original payment methods (server allocated)</span></Field>}
           </div>
-          {tender !== 'cash' ? <Checkbox checked={manuallyConfirmed} onChange={(event) => setManuallyConfirmed(event.target.checked)} disabled={recovering||mutation.isPending} label="I confirm this card/UPI refund was completed outside Storefront. Storefront does not transfer or verify the money." /> : null}
+          {mode==='live'&&!recovering&&selected.length>0?<>{quoteQ.isError?<Banner tone="danger" title="Refund quote unavailable" actions={<Button size="sm" onClick={()=>void quoteQ.refetch()}>Retry quote</Button>}>{describeError(quoteQ.error).message}</Banner>:!quoteReady?<p role="status">Verifying refund amount and original tender balances…</p>:quote?<Panel title="Verified payout"><ul className="list">{quote.payouts.map(p=><li key={p.method}><span>{tenderLabel[p.method]}</span><strong>{fmt(p.amountMinor)}</strong></li>)}{quote.roundingMinor!==0?<li><span>Rounding adjustment</span><span>{fmt(quote.roundingMinor)}</span></li>:null}<li><strong>Total refund</strong><strong>{fmt(quote.amountMinor)}</strong></li></ul><small>External refunds must be completed and attested manually. Do not pay out again if recovery is required.</small></Panel>:null}</>:null}
+          {needsAttestation ? <Checkbox checked={manuallyConfirmed} onChange={(event) => setManuallyConfirmed(event.target.checked)} disabled={recovering||mutation.isPending} label="I confirm this card/UPI refund was completed outside Storefront. Storefront does not transfer or verify the money." /> : null}
           <Checkbox checked={restock} onChange={(e) => {setRestock(e.target.checked);setDispositions({});}} label="Return items to stock (uncheck for damaged goods)" disabled={recovering||mutation.isPending} />
         </div>
       )}
@@ -191,6 +201,9 @@ export function OrderDetail() {
   const receipt = useQuery({ queryKey: ['receipt', id, order.data?.status, order.data?.payments.length], enabled: false, queryFn: () => api.getReceipt(id) });
   const [rcpt, setRcpt] = useState(false);
   const [ret, setRet] = useState(false);
+  const [exchange,setExchange]=useState(false);
+  const exchangePending=isPendingExchange(pending);
+  const links=useQuery({queryKey:['exchanges',id],queryFn:()=>exchangeApi.links(id),enabled:mode==='live'&&can('sales:read')&&!!id,retry:false});
   const labelOf = useLineLabels(order.data?.lines ?? []);
 
   return (
@@ -202,7 +215,7 @@ export function OrderDetail() {
           <>
             <PageHead eyebrow={formatDateTime(o.createdAt)} title={`Order ${o.number}`} subtitle={<><StatusBadge tone={statusTone(o.status)}>{statusLabel(o.status)}</StatusBadge> {o.customerName ? `· ${o.customerName}` : '· Walk-in customer'}{o.cashier ? ` · cashier ${o.cashier}` : ''}</>}
               actions={<><Button variant="secondary" icon={<Printer size={18} aria-hidden />} onClick={async () => { await receipt.refetch(); setRcpt(true); }} loading={receipt.isFetching}>Receipt</Button>
-                {can('sales:refund') ? <Button variant="secondary" icon={<RotateCcw size={18} aria-hidden />} disabled={fullyReturned&&!pending} onClick={() => setRet(true)}>{pending?'Recover refund':'Return items'}</Button> : null}</>} />
+                {can('sales:refund')&&!exchangePending ? <Button variant="secondary" icon={<RotateCcw size={18} aria-hidden />} disabled={fullyReturned&&!pending} onClick={() => setRet(true)}>{pending?'Recover refund':'Return items'}</Button> : null}{mode==='live'&&can('sales:refund')&&can('sales:create')&&(!pending||exchangePending)?<Button variant="secondary" disabled={fullyReturned&&!exchangePending} onClick={()=>setExchange(true)}>{exchangePending?'Recover exchange':'Exchange items'}</Button>:null}</>} />
             {receipt.isError ? <ErrorPanel error={receipt.error} /> : null}
             <div className="grid-2">
               <Panel title="Items" flush>
@@ -218,7 +231,9 @@ export function OrderDetail() {
                 <Panel title="Payments"><ul className="list">{o.payments.map((p) => <li key={p.id}><span>{p.amountMinor < 0 ? 'Refund · ' : ''}{tenderLabel[p.method]}{p.reference ? <small style={{ display: 'block' }}>Ref: {p.reference}</small> : null}{p.confirmedBy === 'cashier' && p.method !== 'cash' ? <small style={{ display: 'block' }}>Confirmed manually by cashier</small> : null}</span><span className="mono">{fmt(p.amountMinor)}</span></li>)}</ul></Panel>
               </div>
             </div>
-            <ReturnDialog order={o} open={ret} pending={pending} onClose={() => setRet(false)} />
+            {links.data?.length?<Panel title="Linked exchanges"><ul className="list">{links.data.map(e=><li key={e.id}><span>{e.originalOrderId===o.id?'Replacement sale':'Original sale'}</span><Link to={'/orders/'+(e.originalOrderId===o.id?e.replacementOrderId:e.originalOrderId)}>{e.originalOrderId===o.id?e.replacementOrderNumber:e.originalOrderNumber}</Link></li>)}</ul></Panel>:null}
+            <ReturnDialog order={o} open={ret&&!exchangePending} pending={exchangePending?null:pending} onClose={() => setRet(false)} />
+            <ExchangeDialog order={o} open={exchange} pending={exchangePending?pending:null} onClose={()=>setExchange(false)} />
             <Dialog wide open={rcpt && !!receipt.data} onClose={() => setRcpt(false)} title="Receipt" footer={<Button onClick={() => setRcpt(false)}>Close</Button>}>{receipt.data ? <ReceiptActions receipt={receipt.data} /> : null}</Dialog>
           </>
         );

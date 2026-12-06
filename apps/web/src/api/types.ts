@@ -63,13 +63,13 @@ export type InventoryBatch = {
 export type InventoryCountStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
 export type InventoryCountLine = {
   variantId: Id; productName: string; variantName: string; sku: string | null;
-  expectedQuantity: number; expectedVersion: number; countedQuantity: number | null;
+  expectedQuantity: number | null; expectedVersion: number | null; countedQuantity: number | null;
   discrepancyQuantity: number | null; updatedAt: string;
 };
 export type InventoryCount = {
   id: Id; storeId: Id; kind: 'cycle' | 'full'; name: string; status: InventoryCountStatus;
   note: string | null; createdAt: string; updatedAt: string; submittedAt?: string | null; approvedAt?: string | null;
-  lineCount?: number; countedCount?: number; absoluteDiscrepancy?: number; lines?: InventoryCountLine[];
+  lineCount?: number; countedCount?: number; absoluteDiscrepancy?: number | null; lines?: InventoryCountLine[];
 };
 export type ReorderSuggestion = {
   variantId: Id; productName: string; variantName: string; sku: string | null;
@@ -106,6 +106,7 @@ export type OrderLine = {
   id: Id; variantId: Id; name: string; sku: string; quantity: number;
   unitPriceMinor: Money; discountMinor: Money; taxMinor: Money; totalMinor: Money;
   taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: Money; returnedQuantity?: number;
+  batches?: {id:Id;batchNumber:string;quantity:number;returnedQuantity:number;expiryAt?:string|null}[];
   serials?: Array<{id:Id;identifier:string;kind:'serial'|'imei';status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyExpiresAt?:string|null}>;
 };
 export type Payment = {
@@ -144,9 +145,12 @@ export type CheckoutBody = {
 };
 export type ReturnBody = {
   idempotencyKey: Id; registerSessionId?: Id; overrideToken?: string; attestedByCashier?: boolean; reason: string; restock: boolean;
-  lines: { orderLineId: Id; quantity: number; restock?: boolean; serialItemIds?: Id[] }[];
+  lines: { orderLineId: Id; quantity: number; restock?: boolean; serialItemIds?: Id[];batchReturns?:{id:Id;quantity:number}[] }[];
   refundTender: TenderMethod;
+  expectedRefundMinor?:Money;
+  expectedPayouts?:{method:TenderMethod;amountMinor:Money}[];
 };
+export type ReturnQuote={amountMinor:Money;roundingMinor:Money;payouts:{method:TenderMethod;amountMinor:Money}[]};
 export type ReportSummary = {
   currency: string; grossSalesMinor: Money; netSalesMinor: Money; orderCount: number; averageOrderMinor: Money; refundsMinor: Money; taxMinor: Money;
   netTaxMinor?: Money; netRevenueExclTaxMinor?: Money;
@@ -306,7 +310,7 @@ export interface Api {
   addVariantBarcodeAlias(id: Id, barcode: string, format: 'auto'|'ean13'|'upca'|'ean8'|'code128'): Promise<{barcode:string}>;
   removeVariantBarcodeAlias(id: Id, barcode: string): Promise<{barcode:string}>;
   updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'costMinor' | 'unit' | 'taxCode' | 'taxRateBps' | 'taxMode' | 'trackStock'>>): Promise<Variant>;
-  findVariantByCode(code: string): Promise<Variant | null>;
+  findVariantByCode(code: string, storeId?:Id): Promise<Variant | null>;
   previewImport(input: string | ImportRequest): Promise<ImportPreview>;
   listImportJobs(): Promise<ImportJobSummary[]>;
   commitImport(importId: Id, opts?: { onProgress?: (done: number, total: number) => void; newDeliveryReference?: string }): Promise<ImportCommitResult>;

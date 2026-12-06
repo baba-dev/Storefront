@@ -174,7 +174,7 @@ function RegisterWorkspace() {
       pendingLookup.current=true;
       const generation=inputGeneration.current;
       try {
-        const v = await api.findVariantByCode(code);
+        const v = await api.findVariantByCode(code,scope?.storeId);
         if(generation!==inputGeneration.current||!canAcceptRegisterInput(key,activeScope.current))return;
         if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder,
           trackingMode:v.trackingMode??'none',serialItemId:v.selectedSerialItem?.id,serialNumber:v.selectedSerialItem?.identifier }, true); setSearch(''); return; }
@@ -221,6 +221,7 @@ function RegisterWorkspace() {
   const [locked, setLocked] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [displaySale,setDisplaySale]=useState<{orderId:string;total:string}|null>(null);
   const [stockConflict, setStockConflict] = useState<unknown>(null);
   const modalBusy=draftMoving||payOpen||clearOpen||closeOpen||cashOpen||drawerOpen||reportSessionId!==null||historyOpen||locked||heldOpen||receipt!==null||stockConflict!==null;
   const nextScope=ready&&session&&!modalBusy?key:null;
@@ -275,7 +276,7 @@ function RegisterWorkspace() {
             onKeyDown={(e) => { if (e.key === 'Enter'&&!e.nativeEvent.isComposing&&!e.repeat) { e.preventDefault(); if (search.trim()) void handleCode(search, scanOnly?undefined:uniqueNameMatch(onlyFavorites ? catalog.filter(item=>favorites.ids.includes(item.variantId)) : category ? catalog.filter(item => item.categoryId === category) : catalog, search)); } if (e.key === 'Escape') {setSearch('');setScanOnly(false);} }} />
           <Button variant={scanOnly?'secondary':'ghost'} aria-pressed={scanOnly} onClick={()=>{setScanOnly(!scanOnly);setSearch('');searchRef.current?.focus();}} title="Exact barcode or SKU only">Focus scanner</Button>
           <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
-          <CustomerDisplayControl active={ready&&!!session&&!modalBusy} lines={cart.lines} total={fmt(totals.totalMinor)} demo={api.mode==='demo'}/>
+          <CustomerDisplayControl key={session.id} shiftId={session.id} active={ready&&!!session&&!modalBusy} lines={cart.lines} total={fmt(totals.totalMinor)} demo={api.mode==='demo'} confirmed={payOpen?displaySale:null}/>
           <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => {setHeldSearch('');setHeldOpen(true);}}>Held{held.length ? ` (${held.length})` : ''}</Button>
           {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
           <Button variant="ghost" icon={<LockKeyhole size={18} aria-hidden />} onClick={() => setLocked(true)} title="Lock register or switch cashier">Lock</Button>
@@ -338,7 +339,7 @@ function RegisterWorkspace() {
         <Button disabled={count === 0||stockBlocked} onClick={requestPay}>Pay {fmt(totals.totalMinor)}</Button>
       </div>
 
-      {scope ? <PayDialog open={payOpen} onClose={() => setPayOpen(false)} cart={cart} scope={scope} sessionId={session.id}
+      {scope ? <PayDialog open={payOpen} onClose={() => {setDisplaySale(null);setPayOpen(false);}} cart={cart} scope={scope} sessionId={session.id} onConfirmed={r=>{if(mounted.current&&useCart.getState().scopeKey===key)setDisplaySale({orderId:r.order.id,total:fmt(r.order.totalMinor)});}}
         onFinished={() => { if(!mounted.current||useCart.getState().scopeKey!==key)return;cart.clear(); void deleteCurrentCart(scope).catch(()=>toast.show('Completed sale recorded; local cart cleanup failed. Do not reload until storage is available.','danger')); setCartOpen(false); setSearch(''); window.setTimeout(() => searchRef.current?.focus(), 50); }}
         onSessionClosed={() => { void qc.invalidateQueries({ queryKey: ['session', validRegisterId] }); setPayOpen(false); toast.show('This shift was closed. Open a new shift to keep selling — your cart is saved.', 'danger'); }}
         onStockConflict={(d) => { setStockConflict(d ?? []); void qc.invalidateQueries({ queryKey: ['inventory'] }); }} /> : null}

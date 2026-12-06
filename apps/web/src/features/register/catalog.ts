@@ -42,7 +42,7 @@ async function loadCatalog(api: Api, scope: Scope, org: Organization | null): Pr
     const items = flattenProducts([...byProduct.values()].sort((a,b)=>a.name.localeCompare(b.name)), org);
     await replaceCatalogCache(scope, items.map((i) => ({
       imageUrl: i.imageUrl, variantId: i.variantId, name: i.name, barcode: i.barcode ?? undefined, barcodeAliases:i.barcodeAliases??[], priceMinor: i.priceMinor, currency: org?.currency ?? '', sku: i.sku, productName: i.productName,
-      variantName: i.variantName, categoryId: i.categoryId, taxRateBps: i.taxRateBps, taxMode: i.taxMode ?? 'exclusive', trackStock: i.trackStock,
+      variantName: i.variantName, categoryId: i.categoryId, taxRateBps: i.taxRateBps, taxMode: i.taxMode ?? 'exclusive', trackStock: i.trackStock,trackingMode:i.trackingMode,
     })));
     return { items, fromCache: false, cachedAt: null };
   } catch (error) {
@@ -54,7 +54,7 @@ async function loadCatalog(api: Api, scope: Scope, org: Organization | null): Pr
       fromCache: true, cachedAt: updatedAt,
       items: rows.map((r) => ({
         imageUrl: r.imageUrl, variantId: r.variantId, productId: r.variantId, productName: r.productName ?? r.name, variantName: r.variantName ?? '', name: r.name, sku: r.sku ?? '', barcode: r.barcode ?? null, barcodeAliases:r.barcodeAliases??[],
-        priceMinor: r.priceMinor, taxRateBps: r.taxRateBps ?? 0, taxMode:r.taxMode??'exclusive', categoryId: r.categoryId ?? null, trackStock: r.trackStock ?? true, allowBackorder: false,trackingMode:'none',
+        priceMinor: r.priceMinor, taxRateBps: r.taxRateBps ?? 0, taxMode:r.taxMode??'exclusive', categoryId: r.categoryId ?? null, trackStock: r.trackStock ?? true, allowBackorder: false,trackingMode:r.trackingMode??'none',
       })),
     };
   }
