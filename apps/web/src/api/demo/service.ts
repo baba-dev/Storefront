@@ -11,7 +11,7 @@ import {
 import { StorefrontApiError } from '../../lib/api';
 import type { CatalogImportProductInput } from '@storefront/contracts';
 import type {
-  Api, AuditLogEntry, CashierReportRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
+  Api, AuditLogEntry, CashierReportRow, CatalogBulkPreviewRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
   RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
@@ -28,6 +28,7 @@ type DB = {
   pins?: Record<string, string>; auditLog?: AuditLogEntry[]; activeUserId?: string;
   inventoryCounts?: InventoryCount[];
   reorderPolicies?: Record<string,{reorderPoint:number;targetStock:number;leadTimeDays:number;safetyStock:number;preferredSupplierId?:string|null;enabled:boolean;snoozedUntil?:string|null}>;
+  catalogVersions?:Record<string,number>;
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -496,6 +497,18 @@ export const demoApi: Api = {
   }),'inventory:read'),
   updateReorderPolicy: (variantId,body) => run(() => {db.reorderPolicies??={};db.reorderPolicies[`${body.storeId}:${variantId}`]={...body};stock(body.storeId,variantId).lowStockThreshold=body.reorderPoint;},'inventory:write'),
   snoozeLowStockAlert: (variantId,storeId,hours) => run(() => {db.reorderPolicies??={};const key=`${storeId}:${variantId}`;const current=db.reorderPolicies[key]??{reorderPoint:5,targetStock:10,leadTimeDays:7,safetyStock:0,enabled:true};db.reorderPolicies[key]={...current,snoozedUntil:new Date(Date.now()+hours*3600000).toISOString()};},'inventory:write'),
+  previewCatalogBulkUpdate: (body) => run(() => {
+    const adjust=(n:number,e:typeof body.price)=>e.mode==='keep'?n:e.mode==='set'?e.valueMinor:Math.round(n*(10000+e.basisPoints)/10000);
+    const rows:CatalogBulkPreviewRow[]=body.variantIds.map(variantId=>{const found=findVariant(variantId)??fail(404,'NOT_FOUND','Variant not found.');return {variantId,catalogVersion:db.catalogVersions?.[variantId]??0,productId:found.p.id,productName:found.p.name,variantName:found.v.name,sku:found.v.sku??null,priceMinor:found.v.priceMinor,newPriceMinor:adjust(found.v.priceMinor,body.price),costMinor:found.v.costMinor??0,newCostMinor:adjust(found.v.costMinor??0,body.cost),categoryId:found.p.categoryId??null,newCategoryId:body.categoryId===undefined?found.p.categoryId??null:body.categoryId,status:found.p.active?'active':'archived',newStatus:body.status??(found.p.active?'active':'archived')};});
+    return {rows,changedCount:rows.filter(r=>r.priceMinor!==r.newPriceMinor||r.costMinor!==r.newCostMinor||r.categoryId!==r.newCategoryId||r.status!==r.newStatus).length};
+  },'catalog:price'),
+  commitCatalogBulkUpdate: (body,expectedVersions,idempotencyKey) => run(() => {
+    const prior=db.idem[`bulk:${idempotencyKey}`];if(prior)return {operationId:prior.orderId,updatedCount:body.variantIds.length};
+    db.catalogVersions??={};const adjust=(n:number,e:typeof body.price)=>e.mode==='keep'?n:e.mode==='set'?e.valueMinor:Math.round(n*(10000+e.basisPoints)/10000);
+    for(const variantId of body.variantIds)if((db.catalogVersions[variantId]??0)!==expectedVersions[variantId])fail(409,'CATALOG_BULK_STALE','Catalog changed after preview.');
+    for(const variantId of body.variantIds){const found=findVariant(variantId)!;found.v.priceMinor=adjust(found.v.priceMinor,body.price);found.v.costMinor=adjust(found.v.costMinor??0,body.cost);if(body.categoryId!==undefined)found.p.categoryId=body.categoryId;if(body.status)found.p.active=body.status==='active';db.catalogVersions[variantId]=(db.catalogVersions[variantId]??0)+1;}
+    const operationId=uid();db.idem[`bulk:${idempotencyKey}`]={hash:'',orderId:operationId};return {operationId,updatedCount:body.variantIds.length};
+  },'catalog:price'),
   adjustInventory: (body, key) => run(() => {
     const prior = db.idem[`adj:${key}`];
     if (prior) return stock(body.storeId, body.variantId);

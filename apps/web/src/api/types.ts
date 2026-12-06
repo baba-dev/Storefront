@@ -65,6 +65,17 @@ export type ReorderSuggestion = {
   leadTimeDays: number; safetyStock: number; sold30: number; dailyVelocity: number; daysCover: number | null;
   suggestedQuantity: number; preferredSupplierId: Id | null; enabled: boolean; alert: boolean; snoozedUntil?: string | null;
 };
+export type CatalogBulkEdit = {
+  variantIds: Id[];
+  price: {mode:'keep'}|{mode:'set';valueMinor:Money}|{mode:'percent';basisPoints:number};
+  cost: {mode:'keep'}|{mode:'set';valueMinor:Money}|{mode:'percent';basisPoints:number};
+  categoryId?: Id|null; status?: 'active'|'archived';
+};
+export type CatalogBulkPreviewRow = {
+  variantId:Id;catalogVersion:number;productId:Id;productName:string;variantName:string;sku:string|null;
+  priceMinor:Money;newPriceMinor:Money;costMinor:Money;newCostMinor:Money;categoryId:Id|null;newCategoryId:Id|null;
+  status:'active'|'archived';newStatus:'active'|'archived';
+};
 export type TenderMethod = 'cash' | 'external_card' | 'manual_upi';
 export type RegisterSessionSummary = {
   orderCount: number; totalMinor: Money; byTender: { method: TenderMethod; amountMinor: Money }[];
@@ -299,6 +310,8 @@ export interface Api {
   listReorderSuggestions(storeId: Id): Promise<ReorderSuggestion[]>;
   updateReorderPolicy(variantId: Id, body: { storeId: Id; reorderPoint: number; targetStock: number; leadTimeDays: number; safetyStock: number; preferredSupplierId?: Id | null; enabled: boolean }): Promise<void>;
   snoozeLowStockAlert(variantId: Id, storeId: Id, hours: number): Promise<void>;
+  previewCatalogBulkUpdate(body: CatalogBulkEdit): Promise<{rows:CatalogBulkPreviewRow[];changedCount:number}>;
+  commitCatalogBulkUpdate(body: CatalogBulkEdit, expectedVersions: Record<Id,number>, idempotencyKey: Id): Promise<{operationId:Id;updatedCount:number}>;
   adjustInventory(body: { storeId: Id; variantId: Id; delta: number; reason: string; note?: string; unitCostMinor?: Money }, idempotencyKey: Id): Promise<InventoryItem>;
   revalueInventory(body: { storeId: Id; variantId: Id; newUnitCostMinor: Money; reason: string }): Promise<InventoryItem>;
   createTransfer(body: { fromStoreId: Id; toStoreId: Id; lines: { variantId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<Transfer>;

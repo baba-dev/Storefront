@@ -270,4 +270,77 @@ inventoryIntelligence.post('/inventory/alerts/:variantId/snooze',async c=>{
   return c.json(asData({variantId,storeId:body.storeId,snoozedUntil:until}));
 });
 
+const bulkEditSchema=z.object({
+  variantIds:z.array(id).min(1).max(500),
+  price:z.discriminatedUnion('mode',[
+    z.object({mode:z.literal('keep')}),z.object({mode:z.literal('set'),valueMinor:z.number().int().nonnegative().safe()}),
+    z.object({mode:z.literal('percent'),basisPoints:z.number().int().min(-10000).max(100000)})
+  ]).default({mode:'keep'}),
+  cost:z.discriminatedUnion('mode',[
+    z.object({mode:z.literal('keep')}),z.object({mode:z.literal('set'),valueMinor:z.number().int().nonnegative().safe()}),
+    z.object({mode:z.literal('percent'),basisPoints:z.number().int().min(-10000).max(100000)})
+  ]).default({mode:'keep'}),
+  categoryId:id.nullish().optional(),status:z.enum(['active','archived']).optional()
+});
+type BulkEdit=z.infer<typeof bulkEditSchema>;
+const adjusted=(current:number,edit:BulkEdit['price'])=>{
+  if(edit.mode==='keep')return current;
+  if(edit.mode==='set')return edit.valueMinor;
+  const numerator=BigInt(current)*BigInt(10000+edit.basisPoints);
+  const next=Number((numerator+5000n)/10000n);
+  if(!Number.isSafeInteger(next)||next<0)fail('MONEY_OVERFLOW','Bulk price or cost exceeds the supported integer range.',422);
+  return next;
+};
+async function bulkRows(c:ApiContext,body:BulkEdit){
+  const p=principal(c);
+  if(new Set(body.variantIds).size!==body.variantIds.length)fail('VALIDATION_ERROR','Duplicate bulk-edit item.',422);
+  if(body.categoryId){const cat=await c.env.DB.prepare('SELECT 1 FROM categories WHERE id=? AND organization_id=?').bind(body.categoryId,p.organizationId).first();if(!cat)fail('NOT_FOUND','Category not found.',404);}
+  const placeholders=body.variantIds.map(()=>'?').join(',');
+  const found=await c.env.DB.prepare(`SELECT v.id AS variantId,v.catalog_version AS catalogVersion,v.price_minor AS priceMinor,v.cost_minor AS costMinor,
+    p.id AS productId,p.name AS productName,v.name AS variantName,v.sku,p.category_id AS categoryId,p.status
+    FROM variants v JOIN products p ON p.id=v.product_id AND p.organization_id=v.organization_id
+    WHERE v.organization_id=? AND v.id IN (${placeholders}) ORDER BY p.name,v.name`).bind(p.organizationId,...body.variantIds)
+    .all<{variantId:string;catalogVersion:number;priceMinor:number;costMinor:number;productId:string;productName:string;variantName:string;sku:string|null;categoryId:string|null;status:'active'|'archived'}>();
+  if(found.results.length!==body.variantIds.length)fail('NOT_FOUND','One or more variants were not found.',404);
+  return found.results.map(r=>({...r,newPriceMinor:adjusted(Number(r.priceMinor),body.price),newCostMinor:adjusted(Number(r.costMinor),body.cost),newCategoryId:body.categoryId===undefined?r.categoryId:body.categoryId,newStatus:body.status??r.status}));
+}
+
+inventoryIntelligence.post('/catalog/bulk-updates/preview',async c=>{
+  requirePermission(c,'catalog:price');
+  const body=parseBody(await jsonBody(c),bulkEditSchema),rows=await bulkRows(c,body);
+  return c.json(asData({rows,changedCount:rows.filter(r=>r.newPriceMinor!==r.priceMinor||r.newCostMinor!==r.costMinor||r.newCategoryId!==r.categoryId||r.newStatus!==r.status).length}));
+});
+
+inventoryIntelligence.post('/catalog/bulk-updates',async c=>{
+  const p=requirePermission(c,'catalog:price');
+  if(!c.req.header('Idempotency-Key'))fail('IDEMPOTENCY_REQUIRED','Bulk catalog updates require an Idempotency-Key header.',422);
+  const body=parseBody(await jsonBody(c),bulkEditSchema.extend({idempotencyKey:id,expectedVersions:z.record(id,z.number().int().nonnegative())}));
+  if(c.req.header('Idempotency-Key')!==body.idempotencyKey)fail('IDEMPOTENCY_REQUIRED','Idempotency-Key header and body must match.',422);
+  const normalized={variantIds:[...body.variantIds].sort(),price:body.price,cost:body.cost,categoryId:body.categoryId??null,status:body.status??null,expectedVersions:body.expectedVersions};
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(normalized)));
+  const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  const prior=await c.env.DB.prepare('SELECT request_hash AS hash,response_json AS response FROM catalog_bulk_operations WHERE organization_id=? AND idempotency_key=?').bind(p.organizationId,body.idempotencyKey).first<{hash:string;response:string}>();
+  if(prior){if(prior.hash!==hash)fail('DUPLICATE_IDEMPOTENCY_CONFLICT','This bulk-edit reference was already used for another payload.',409);return c.json(JSON.parse(prior.response));}
+  const rows=await bulkRows(c,body),operationId=apiId(),ts=now();
+  for(const row of rows)if(body.expectedVersions[String(row.variantId)]!==Number(row.catalogVersion))fail('CATALOG_BULK_STALE','Catalog changed after preview. Refresh and review the bulk update again.',409);
+  const response=asData({operationId,updatedCount:rows.length,updatedAt:ts});
+  const stmts:D1PreparedStatement[]=[c.env.DB.prepare(`INSERT INTO catalog_bulk_operations
+    (id,organization_id,idempotency_key,request_hash,response_json,actor_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+    .bind(operationId,p.organizationId,body.idempotencyKey,hash,JSON.stringify(response),p.userId,ts)];
+  for(const row of rows){
+    stmts.push(c.env.DB.prepare(`INSERT INTO catalog_bulk_operation_lines
+      (operation_id,organization_id,variant_id,expected_version,old_price_minor,new_price_minor,old_cost_minor,new_cost_minor)
+      VALUES(?,?,?,?,?,?,?,?)`).bind(operationId,p.organizationId,row.variantId,row.catalogVersion,row.priceMinor,row.newPriceMinor,row.costMinor,row.newCostMinor));
+    stmts.push(c.env.DB.prepare(`UPDATE variants SET price_minor=?,cost_minor=?,catalog_version=catalog_version+1
+      WHERE id=? AND organization_id=? AND catalog_version=?`).bind(row.newPriceMinor,row.newCostMinor,row.variantId,p.organizationId,row.catalogVersion));
+    if(body.categoryId!==undefined||body.status!==undefined)stmts.push(c.env.DB.prepare(`UPDATE products SET category_id=CASE WHEN ?=1 THEN ? ELSE category_id END,
+      status=CASE WHEN ?=1 THEN ? ELSE status END WHERE id=? AND organization_id=?`)
+      .bind(body.categoryId===undefined?0:1,body.categoryId??null,body.status===undefined?0:1,body.status??null,row.productId,p.organizationId));
+  }
+  stmts.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
+    .bind(apiId(),p.organizationId,p.userId,'catalog.bulk_updated',operationId,JSON.stringify({variantCount:rows.length}),ts));
+  try{await c.env.DB.batch(stmts);}catch(error){if(String(error).includes('CATALOG_BULK_STALE'))fail('CATALOG_BULK_STALE','Catalog changed during commit. No bulk updates were applied.',409);sqlError(error);}
+  return c.json(response,201);
+});
+
 export default inventoryIntelligence;

@@ -14,6 +14,7 @@ import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
 import { calculateMarginBps } from '@storefront/domain';
 import { formatMoney, minorDigits, parseMajor } from '../../lib/money';
+import { BulkCatalogEditor } from './BulkCatalogEditor';
 
 type VariantDraft = { id?: string; name: string; sku: string; barcode: string; unit: string; taxCode: string; price: string; cost: string; taxPct: string; taxMode: 'exclusive' | 'inclusive'; trackStock: boolean };
 const emptyVariant = (): VariantDraft => ({ name: 'Default', sku: '', barcode: '', unit: 'pcs', taxCode: '', price: '', cost: '', taxPct: '', taxMode: 'exclusive', trackStock: true });
@@ -243,6 +244,7 @@ export function Products() {
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkCat, setBulkCat] = useState('');
+  const [bulkEditor, setBulkEditor] = useState(false);
   const [newCat, setNewCat] = useState<string | null>(null);
   const canWrite = can('catalog:write');
   const catName = useMemo(() => new Map((categories.data ?? []).map((c) => [c.id, c.name])), [categories.data]);
@@ -286,6 +288,7 @@ export function Products() {
             <Button size="sm" variant="secondary" disabled={!bulkCat} loading={bulk.isPending} onClick={() => bulk.mutate({ categoryId: bulkCat })}>Apply category</Button>
             <Button size="sm" variant="secondary" loading={bulk.isPending} onClick={() => bulk.mutate({ active: true })}>Activate</Button>
             <Button size="sm" variant="secondary" loading={bulk.isPending} onClick={() => bulk.mutate({ active: false })}>Deactivate</Button>
+            {can('catalog:price') ? <Button size="sm" onClick={() => setBulkEditor(true)}>Prices & costs…</Button> : null}
             <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
           </div>
         ) : null}
@@ -308,6 +311,7 @@ export function Products() {
         <Field label="Category name"><Input value={newCat ?? ''} onChange={(e) => setNewCat(e.target.value)} data-autofocus /></Field>
       </Dialog>
       {labelsOpen ? <BarcodeLabelStudio products={selected.size ? (products.data ?? []).filter(p => selected.has(p.id)) : rows} onClose={() => setLabelsOpen(false)} /> : null}
+      {bulkEditor ? <BulkCatalogEditor products={(products.data ?? []).filter(p=>selected.has(p.id))} categories={categories.data ?? []} onClose={()=>setBulkEditor(false)} onDone={async()=>{await Promise.all([qc.invalidateQueries({queryKey:['products']}),qc.invalidateQueries({queryKey:['catalog']})]);setSelected(new Set());}}/> : null}
     </div>
   );
 }
