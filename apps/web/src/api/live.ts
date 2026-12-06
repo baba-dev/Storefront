@@ -90,6 +90,11 @@ export const receiptShareApi={
  email:(orderId:string,body:{shareId:string;email:string})=>one<{status:'accepted';alreadyAccepted:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/receipt-shares/email',{method:'POST',json:body}),
 };
 
+export const remoteDisplayApi={
+ create:(shiftId:string)=>one<{id:string;token:string;expiresAt:number}>('/api/v1/display-pairs',{method:'POST',json:{shiftId}}),
+ publish:(id:string,body:unknown)=>one<{updated:boolean}>('/api/v1/display-pairs/'+encodeURIComponent(id)+'/publish',{method:'POST',json:body}),
+ revoke:(id:string)=>one<{revoked:boolean}>('/api/v1/display-pairs/'+encodeURIComponent(id)+'/revoke',{method:'POST',json:{}}),
+};
 export const liveApi: Api = {
   mode: 'live',
   me: async () => adoptMe(await one<Me | ServerSession>('/api/v1/auth/me')),
