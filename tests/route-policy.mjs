@@ -22,15 +22,15 @@ export const routePolicy=Object.fromEntries(Object.entries({
   'GET /team','POST /team/invitations','GET /team/invitations',
   'PATCH /team/:id','DELETE /team/:id','GET /audit-log'
  ],
- 'catalog:read':['GET /categories','GET /products','GET /products/:id','GET /variants','GET /media/:id','GET /pos/bootstrap'],
+ 'catalog:read':['GET /inventory/serials/lookup','GET /categories','GET /products','GET /products/:id','GET /variants','GET /media/:id','GET /pos/bootstrap'],
  'catalog:write':['POST /categories','PATCH /products/:id','PATCH /variants/:id','POST /variants/:id/barcode/generate','POST /variants/:id/barcode-aliases','POST /variants/:id/barcode-aliases/remove','POST /media'],
  'catalog:price':['POST /catalog/bulk-updates/preview','POST /catalog/bulk-updates','POST /products','POST /variants','POST /catalog/imports','POST /catalog/import-jobs','POST /catalog/import-jobs/:id/new-delivery','GET /catalog/import-jobs','GET /catalog/import-jobs/:id'],
  'inventory:read':[
-  'GET /inventory','GET /inventory/movements','GET /inventory/transfers','GET /inventory/counts','GET /inventory/counts/:id','GET /inventory/reorder-suggestions',
+  'GET /inventory','GET /inventory/movements','GET /inventory/transfers','GET /inventory/counts','GET /inventory/counts/:id','GET /inventory/reorder-suggestions','GET /inventory/serials',
  ],
  'purchasing:read':['GET /suppliers','GET /purchase-orders','GET /purchase-orders/:id'],
  'inventory:write':[
-  'PUT /inventory/reorder-policies/:variantId','POST /inventory/alerts/:variantId/snooze','POST /inventory/counts','PATCH /inventory/counts/:id/lines/:variantId','POST /inventory/counts/:id/submit','POST /inventory/counts/:id/approve','POST /inventory/counts/:id/reject','POST /inventory/adjustments','POST /inventory/revalue','PATCH /inventory/threshold','POST /inventory/transfers','POST /inventory/transfers/:id/receive',
+  'PUT /inventory/reorder-policies/:variantId','POST /inventory/alerts/:variantId/snooze','POST /inventory/serials','PATCH /inventory/serials/:id','PUT /catalog/variants/:id/tracking-mode','POST /inventory/counts','PATCH /inventory/counts/:id/lines/:variantId','POST /inventory/counts/:id/submit','POST /inventory/counts/:id/approve','POST /inventory/counts/:id/reject','POST /inventory/adjustments','POST /inventory/revalue','PATCH /inventory/threshold','POST /inventory/transfers','POST /inventory/transfers/:id/receive',
   'POST /suppliers','PATCH /suppliers/:id','POST /purchase-orders','POST /purchase-orders/:id/receive'
  ],
  'sales:create':['POST /checkout','POST /checkout/quote','POST /orders/:id/receipt-shares','POST /orders/:id/receipt-shares/revoke','POST /orders/:id/receipt-shares/email','GET /customers','POST /customers','GET /customers/:id'],

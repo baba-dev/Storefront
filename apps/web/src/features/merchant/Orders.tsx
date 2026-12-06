@@ -82,6 +82,7 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
   const { fmt } = useMoney();
   const qc = useQueryClient();
   const [qty, setQty] = useState<Record<string, number>>({});
+  const [serials,setSerials]=useState<Record<string,string[]>>({});
   const [reason, setReason] = useState(REASONS[0]!);
   const [restock, setRestock] = useState(true);
   const [dispositions,setDispositions]=useState<Record<string,boolean>>({});
@@ -97,13 +98,13 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
   const [reviewNote,setReviewNote]=useState('');
   const [reviewResolution,setReviewResolution]=useState<'payout_not_made'|'payout_reconciled_outside_storefront'>('payout_not_made');
   const [reviewed,setReviewed]=useState(false);
-  useEffect(() => { if (open) { setQty({}); setRestock(true); setDispositions({}); setReason(REASONS[0]!); setTender(order.payments.find(p=>p.amountMinor>0)?.method??'cash'); setError(null); setUnknown(false); setDone(false); setKey(newId()); setCashShiftId(null); setManuallyConfirmed(false); saved.current=null; setReviewOpen(false);setReviewNote('');setReviewed(false); } }, [open]);
+  useEffect(() => { if (open) { setQty({}); setSerials({}); setRestock(true); setDispositions({}); setReason(REASONS[0]!); setTender(order.payments.find(p=>p.amountMinor>0)?.method??'cash'); setError(null); setUnknown(false); setDone(false); setKey(newId()); setCashShiftId(null); setManuallyConfirmed(false); saved.current=null; setReviewOpen(false);setReviewNote('');setReviewed(false); } }, [open]);
 
   const remaining = (l: OrderLine) => l.quantity - (l.returnedQuantity ?? 0);
   const selected = order.lines.filter((l) => (qty[l.id] ?? 0) > 0);
   const refundEstimate = selected.reduce((a, l) => a + Math.round(l.totalMinor * (qty[l.id] ?? 0) / l.quantity), 0);
   const recovering=!!pending||unknown;
-  const quoteItems=selected.map(l=>({orderItemId:l.id,quantity:qty[l.id]!,restock:dispositions[l.id]??restock}));
+  const quoteItems=selected.map(l=>({orderItemId:l.id,quantity:qty[l.id]!,restock:dispositions[l.id]??restock,...(serials[l.id]?.length?{serialItemIds:serials[l.id]}:{})}));
   const quoteQ=useQuery({queryKey:['return-quote',accountId,organizationId,order.id,quoteItems],enabled:open&&mode==='live'&&!recovering&&!done&&!offlineSession&&quoteItems.length>0,queryFn:({signal})=>fetchReturnQuote(order.id,quoteItems,signal),retry:false,staleTime:0,gcTime:0,refetchOnWindowFocus:false});
   const quote=quoteQ.data,quoteReady=mode==='demo'||!!quote&&!quoteQ.isFetching&&!quoteQ.isError;
   const needsCash=mode==='demo'?tender==='cash':!!quote?.payouts.some(p=>p.method==='cash');
@@ -166,9 +167,17 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
           {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
           {recovering&&mode==='live'?<Banner tone="warn" title="Saved refund · do not pay out again">Retry sends only the original request and reference {pending?.idempotencyKey??saved.current?.idempotencyKey??key}. If the server rejects recovery, contact the manager to reconcile the original payout; do not create a second refund.</Banner>:null}
           {recovering&&mode==='live'&&(pending||saved.current)?<div className="stack"><Button variant="secondary" disabled={mutation.isPending||review.isPending} onClick={()=>setReviewOpen(!reviewOpen)}>{reviewOpen?'Cancel review':'Manager reconciliation'}</Button>{reviewOpen?<><Banner tone="warn" title="Verify the actual payout first">This review permanently blocks the original refund reference. It does not move money, restock items, or alter reported sales. If the refund was already recorded, recover it instead.</Banner><Field label="Verified outcome"><Select value={reviewResolution} disabled={review.isPending} onChange={e=>setReviewResolution(e.target.value as typeof reviewResolution)}><option value="payout_not_made">No payout was made</option><option value="payout_reconciled_outside_storefront">Payout reconciled outside Storefront</option></Select></Field><Field label="Reconciliation evidence"><Input value={reviewNote} maxLength={600} disabled={review.isPending} onChange={e=>setReviewNote(e.target.value)}/></Field><Button variant="danger" disabled={reviewNote.trim().length<12||review.isPending} loading={review.isPending} onClick={()=>review.mutate()}>Record manager decision</Button></>:null}</div>:null}
-          <ul className="list">{order.lines.map((l) => (
-            <li key={l.id}><div><strong>{l.name}</strong><small style={{ display: 'block' }}>{l.quantity} sold{l.returnedQuantity ? ` · ${l.returnedQuantity} already returned` : ''} · {fmt(l.totalMinor)}</small></div>
-              <Field label="Return qty"><Input type="number" min={0} max={remaining(l)} step={1} disabled={remaining(l) === 0 || recovering || mutation.isPending} value={qty[l.id] ?? 0} onChange={(e) => setQty({ ...qty, [l.id]: Math.max(0, Math.min(remaining(l), Math.floor(Number(e.target.value) || 0))) })} style={{ width: 100 }} /></Field>{(qty[l.id]??0)>0?<Checkbox checked={dispositions[l.id]??restock} onChange={e=>setDispositions(d=>({...d,[l.id]:e.target.checked}))} label={`Restock ${l.name}`} disabled={recovering||mutation.isPending}/>:null}</li>))}</ul>
+          <ul className="list">{order.lines.map((l) => {
+            const eligible = l.serials?.filter((serial) => serial.status === 'sold') ?? [];
+            return <li key={l.id}><div><strong>{l.name}</strong><small style={{ display: 'block' }}>{l.quantity} sold{l.returnedQuantity ? ` · ${l.returnedQuantity} already returned` : ''} · {fmt(l.totalMinor)}</small>
+              {eligible.length ? <div className="row" style={{ flexWrap: 'wrap', marginTop: 8 }}>{eligible.map((serial) => {
+                const checked=(serials[l.id]??[]).includes(serial.id);
+                return <Checkbox key={serial.id} checked={checked} disabled={recovering||mutation.isPending} label={`${serial.kind.toUpperCase()} ${serial.identifier}`} onChange={(e)=>{
+                  const next=e.target.checked?[...(serials[l.id]??[]),serial.id]:(serials[l.id]??[]).filter(id=>id!==serial.id);
+                  setSerials({...serials,[l.id]:next}); setQty({...qty,[l.id]:next.length});
+                }}/>;})}</div>:null}</div>
+              <Field label="Return qty"><Input type="number" min={0} max={remaining(l)} step={1} disabled={remaining(l) === 0 || recovering || mutation.isPending || Boolean(l.serials?.length)} value={qty[l.id] ?? 0} onChange={(e) => setQty({ ...qty, [l.id]: Math.max(0, Math.min(remaining(l), Math.floor(Number(e.target.value) || 0))) })} style={{ width: 100 }} /></Field>
+              {(qty[l.id]??0)>0?<Checkbox checked={dispositions[l.id]??restock} onChange={e=>setDispositions(d=>({...d,[l.id]:e.target.checked}))} label={`Restock ${l.name}`} disabled={recovering||mutation.isPending}/>:null}</li>;})}</ul>
           <div className="sf-form-grid">
             <Field label="Reason"><Select value={reason} onChange={(e) => setReason(e.target.value)} disabled={recovering||mutation.isPending}>{REASONS.map((r) => <option key={r}>{r}</option>)}</Select></Field>
             {mode==='demo'?<Field label="Refund method" hint="Card and UPI refunds are recorded manually; Storefront does not move money."><Select value={tender} onChange={(e) => setTender(e.target.value as TenderMethod)} disabled={recovering||mutation.isPending}>{(['cash', 'external_card', 'manual_upi'] as const).map((m) => <option key={m} value={m}>{tenderLabel[m]}</option>)}</Select></Field>:<Field label="Refund method"><span>Original payment methods (server allocated)</span></Field>}
