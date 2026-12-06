@@ -93,12 +93,15 @@ function CustomerPicker() {
   );
 }
 
+import { shortcutKeys, usePrefs } from '../../state/prefs';
+
 export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, canPay, payBlockedReason }: {
   open: boolean; onCloseSheet: () => void; onPay: () => void; onHold: () => void; onClear: () => void;
   stock: Map<string, number> | undefined; canPay: boolean; payBlockedReason?: string;
 }) {
   const cart = useCart();
   const { fmt } = useMoney();
+  const keys = shortcutKeys(usePrefs((s) => s.registerShortcuts));
   const [qtyLine, setQtyLine] = useState<CartLine | null>(null);
   const totals = estimateTotals(cart);
   const count = cartItemCount(cart.lines);
@@ -107,7 +110,7 @@ export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, c
       <div className="cart-head">
         <div><h2>Current sale</h2><small data-testid="cart-count">{count} item{count === 1 ? '' : 's'}</small></div>
         <div className="row" style={{ gap: 4 }}>
-          <IconButton label="Hold sale (F2)" onClick={onHold} disabled={cart.lines.length === 0}><Pause size={20} /></IconButton>
+          <IconButton label={keys ? `Hold sale (${keys.hold})` : "Hold sale"} onClick={onHold} disabled={cart.lines.length === 0}><Pause size={20} /></IconButton>
           <IconButton label="Clear cart" onClick={onClear} disabled={cart.lines.length === 0}><Trash2 size={20} /></IconButton>
           <IconButton label="Close cart" className="cart-close" onClick={onCloseSheet} style={{ display: open ? undefined : 'none' }}><X size={20} /></IconButton>
         </div>

@@ -7,7 +7,7 @@ import { StorefrontApiError } from '../../lib/api';
 import { useSession } from '../../state/session';
 import { cartItemCount, estimateTotals, scopeKeyOf, useCart, type CartState } from '../../state/cart';
 import { useConnectivity } from '../../state/connectivity';
-import { usePrefs } from '../../state/prefs';
+import { registerShortcutAction, shortcutKeys, usePrefs } from '../../state/prefs';
 import { cacheSession, getJsonCache, putJsonCache, deleteCurrentCart, deleteHeldCart, transitionCartDraft, listHeldCarts, loadCurrentCart, readCachedSession, saveCurrentCart, useLiveQuery, type CartDraftRecord, type Scope } from '../../lib/offline-db';
 import { exactMatches, fuzzySearch, uniqueNameMatch } from '../../lib/fuzzy';
 import { newId, formatDateTime } from '../../lib/format';
@@ -41,6 +41,8 @@ function RegisterWorkspace() {
   const announce = useAnnounce();
   const qc = useQueryClient();
   const scannerMode = usePrefs((s) => s.scannerMode);
+  const shortcutPreset = usePrefs((s) => s.registerShortcuts);
+  const keys = shortcutKeys(shortcutPreset);
   const registerDensity = usePrefs((s) => s.registerDensity);
   const setRegisterDensity = usePrefs((s) => s.setRegisterDensity);
   const setScannerMode = usePrefs((s) => s.setScannerMode);
@@ -219,11 +221,14 @@ function RegisterWorkspace() {
     const onKey = (e: KeyboardEvent) => {
       if (!session || !ready || modalBusy || registerOverlayOpen() || e.defaultPrevented || e.repeat || e.isComposing) return;
       if (e.key === '/' && !isRegisterEditable(e.target)) { e.preventDefault(); searchRef.current?.focus(); }
-      else if (e.key === 'F2') { e.preventDefault(); void holdCurrent(); }
-      else if (e.key === 'F4' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); if (cart.lines.length && !payOpen) setPayOpen(true); }
+      else {
+        const action = registerShortcutAction(shortcutPreset, e);
+        if (action === 'hold') { e.preventDefault(); void holdCurrent(); }
+        else if (action === 'pay') { e.preventDefault(); if (cart.lines.length && !payOpen) setPayOpen(true); }
+      }
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
-  }, [session, holdCurrent, cart.lines.length, payOpen,ready,modalBusy]);
+  }, [session, holdCurrent, cart.lines.length, payOpen,ready,modalBusy,shortcutPreset]);
 
   /* ---- gating screens ---- */
   if (registersQ.isPending) return <div className="page"><LoadingBlock rows={5} label="Loading registers" /></div>;
@@ -305,7 +310,7 @@ function RegisterWorkspace() {
             </ul>
           )}
         </div>
-        <div className="kbd-hints sf-no-print" aria-hidden><span><kbd>/</kbd> search</span><span><kbd>Enter</kbd> add exact barcode</span><span><kbd>F2</kbd> hold</span><span><kbd>F4</kbd> pay</span></div>
+        <div className="kbd-hints sf-no-print" aria-hidden><span><kbd>/</kbd> search</span><span><kbd>Enter</kbd> add exact barcode</span>{keys && <><span><kbd>{keys.hold}</kbd> hold</span><span><kbd>{keys.pay}</kbd> pay</span></>}</div>
       </section>
 
       <CartPanel open={cartOpen} onCloseSheet={() => setCartOpen(false)} onPay={() => setPayOpen(true)} onHold={() => void holdCurrent()} onClear={() => setClearOpen(true)} stock={stockQ.data} canPay={!!scope} payBlockedReason={blocked} />
@@ -328,7 +333,7 @@ function RegisterWorkspace() {
       <Dialog open={clearOpen} onClose={() => setClearOpen(false)} title="Clear this sale?" footer={<><Button variant="secondary" onClick={() => setClearOpen(false)}>Keep</Button><Button variant="danger" onClick={() => { cart.clear(); setClearOpen(false); }} data-autofocus>Clear cart</Button></>}><p>All items will be removed. Use Hold to keep them for later.</p></Dialog>
 
       <Dialog sheet open={heldOpen} onClose={() => setHeldOpen(false)} title="Held sales" description="Resume a sale you set aside. Held sales are stored on this device.">
-        {held.length === 0 ? <EmptyState title="Nothing held">Use Hold (F2) to set a sale aside while serving someone else.</EmptyState> : (
+        {held.length === 0 ? <EmptyState title="Nothing held">Use Hold{keys ? ` (${keys.hold})` : ''} to set a sale aside while serving someone else.</EmptyState> : (
           <ul className="list">{held.map((h) => (
             <li key={h.key}><div><strong>{h.label}</strong><small style={{ display: 'block' }}>{formatDateTime(new Date(h.updatedAt).toISOString())}</small></div>
               <div className="row"><Button size="sm" onClick={() => void resume(h)}>Resume</Button><Button size="sm" variant="danger-quiet" onClick={() => void deleteHeldCart(h.key)}>Delete</Button></div></li>))}

@@ -3,6 +3,17 @@ import { create } from 'zustand';
 export type ThemePref = 'light' | 'dark' | 'system';
 export type PrinterTransport = 'browser' | 'serial' | 'usb';
 const THEME_KEY = 'storefront-theme';
+export type RegisterShortcutPreset = 'default' | 'alternate' | 'off';
+export function shortcutKeys(preset: RegisterShortcutPreset) {
+  return preset === 'off' ? null : preset === 'alternate' ? { hold: 'F8', pay: 'F9' } : { hold: 'F2', pay: 'F4' };
+}
+export function registerShortcutAction(preset: RegisterShortcutPreset, e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>): 'hold' | 'pay' | null {
+  const keys = shortcutKeys(preset);
+  if (!keys || e.altKey || e.shiftKey) return null;
+  if (e.ctrlKey || e.metaKey) return e.key === 'Enter' && !(e.ctrlKey && e.metaKey) ? 'pay' : null;
+  return e.key === keys.hold ? 'hold' : e.key === keys.pay ? 'pay' : null;
+}
+const REGISTER_SHORTCUTS_KEY = 'storefront-register-shortcuts';
 const REGISTER_DENSITY_KEY = 'storefront-register-density';
 const SCAN_SOUND_KEY = 'storefront-scan-sound';
 const SCANNER_KEY = 'storefront-scanner-mode';
@@ -29,6 +40,8 @@ type Prefs = {
   scannerMode: boolean;
   scanSound: boolean;
   registerDensity: 'compact' | 'comfortable';
+  registerShortcuts: RegisterShortcutPreset;
+  setRegisterShortcuts: (preset: RegisterShortcutPreset) => void;
   printerTransport: PrinterTransport;
   printerCols: 32 | 48;
   autoPrintReceipt: boolean;
@@ -53,6 +66,8 @@ export const usePrefs = create<Prefs>((set) => ({
   scannerMode: read(SCANNER_KEY) !== 'off',
   scanSound: read(SCAN_SOUND_KEY) === 'on',
   registerDensity: read(REGISTER_DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable',
+  registerShortcuts: (() => { const value = read(REGISTER_SHORTCUTS_KEY); return value === 'alternate' || value === 'off' ? value : 'default'; })(),
+  setRegisterShortcuts: (registerShortcuts) => { write(REGISTER_SHORTCUTS_KEY, registerShortcuts); set({ registerShortcuts }); },
   printerTransport: readTransport(),
   printerCols: read(PRINTER_COLS_KEY) === '32' ? 32 : 48,
   autoPrintReceipt: read(AUTO_PRINT_KEY) === 'on',
