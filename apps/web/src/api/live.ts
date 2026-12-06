@@ -586,7 +586,7 @@ export const liveApi: Api = {
       method: 'POST', idempotencyKey: body.idempotencyKey, json: {
         idempotencyKey: body.idempotencyKey, registerSessionId: body.registerSessionId,
         overrideToken: body.overrideToken,
-        reason: body.reason, method: body.refundTender, attestedByCashier: body.attestedByCashier,
+        reason: body.reason, method: body.expectedPayouts?'original':body.refundTender, attestedByCashier: body.attestedByCashier,expectedRefundMinor:body.expectedRefundMinor,expectedPayouts:body.expectedPayouts,
         items: body.lines.map((line) => ({ orderItemId: line.orderLineId, quantity: line.quantity, restock: line.restock ?? body.restock })),
       },
     });
@@ -706,6 +706,9 @@ export type OfflineRecoveryReview = {
   resolution: 'cash_refunded' | 'cash_not_taken' | 'handled_in_another_order';
   note: string; orderId?: string;
 };
+export function fetchReturnQuote(orderId:string,items:{orderItemId:string;quantity:number;restock:boolean}[],signal?:AbortSignal){
+ return one<import('./types').ReturnQuote>('/api/v1/orders/'+encodeURIComponent(orderId)+'/return-quote',{method:'POST',json:{items},signal});
+}
 export async function reviewReturn(orderId:string,body:{idempotencyKey:string;resolution:'payout_not_made'|'payout_reconciled_outside_storefront';note:string}){
  return one<{id:string;alreadyReviewed:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/return-reviews',{method:'POST',idempotencyKey:body.idempotencyKey,json:body});
 }

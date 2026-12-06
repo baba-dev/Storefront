@@ -3,6 +3,9 @@ import { z } from 'zod';
 import {
   allocateCogsOutflow,
   allocateRefundLine,
+  refundPayableAmount,
+  allocateOriginalTenderRefund,
+  type RefundPayout,
   allocateReturnCogs,
   calculateMarginBps,
   fiscalYearCode,
@@ -24,8 +27,8 @@ const expectedCashSql = `(SELECT rs.opening_cash_minor
    AND o.status IN ('completed','partially_returned','returned') AND pay.method='cash'),0)
  + COALESCE((SELECT SUM(cm.amount_minor) FROM cash_movements cm
   WHERE cm.organization_id=rs.organization_id AND cm.register_session_id=rs.id),0)
- - COALESCE((SELECT SUM(rf.amount_minor) FROM refunds rf JOIN orders o ON o.id=rf.order_id
-  WHERE rf.organization_id=rs.organization_id AND rf.method='cash'
+ - COALESCE((SELECT SUM(rp.amount_minor) FROM refund_payouts rp JOIN refunds rf ON rf.id=rp.refund_id JOIN orders o ON o.id=rf.order_id
+  WHERE rf.organization_id=rs.organization_id AND rp.method='cash'
    AND (rf.cash_session_id=rs.id OR (rf.cash_session_id IS NULL AND o.register_session_id=rs.id))),0)
  FROM register_sessions rs WHERE rs.id=register_sessions.id)`;
 
@@ -183,7 +186,7 @@ sales.get('/register-sessions/:id/summary', async c => {
     .bind(p.organizationId, sessionId).first<{
       movementCount: number; amountMinor: number; cashInMinor: number; cashOutMinor: number;
     }>();
-  const refunds = await c.env.DB.prepare(`SELECT COALESCE(SUM(rf.amount_minor),0) AS amountMinor FROM refunds rf JOIN orders o ON o.id=rf.order_id WHERE rf.organization_id=? AND (rf.cash_session_id=? OR (rf.cash_session_id IS NULL AND o.register_session_id=?)) AND rf.method='cash'`).bind(p.organizationId, sessionId, sessionId).first<{ amountMinor: number }>();
+  const refunds = await c.env.DB.prepare(`SELECT COALESCE(SUM(rp.amount_minor),0) AS amountMinor FROM refund_payouts rp JOIN refunds rf ON rf.id=rp.refund_id JOIN orders o ON o.id=rf.order_id WHERE rf.organization_id=? AND (rf.cash_session_id=? OR (rf.cash_session_id IS NULL AND o.register_session_id=?)) AND rp.method='cash'`).bind(p.organizationId, sessionId, sessionId).first<{ amountMinor: number }>();
   const audit = await c.env.DB.prepare(`SELECT COUNT(*) AS closeAuditCount
   FROM audit_log WHERE organization_id=? AND action='register.closed' AND target_id=?`)
     .bind(p.organizationId, sessionId).first<{ closeAuditCount: number }>();
@@ -690,7 +693,41 @@ sales.get('/orders/:id/receipt', async c => {
   if (p.role === 'cashier' && order.cashierId !== p.userId) fail('FORBIDDEN', 'Cashiers can print only their own receipts.', 403);
   const store = await c.env.DB.prepare('SELECT name,address FROM stores WHERE id=? AND organization_id=?').bind(order.storeId, p.organizationId).first();
   const organization = await c.env.DB.prepare('SELECT name,currency,receipt_header AS receiptHeader,receipt_footer AS receiptFooter,tax_id AS taxId FROM organizations WHERE id=?').bind(p.organizationId).first();
-  return c.json(asData({ organization, store, order }));
+  return c.json(asData({ organization, store, order:stripOrderCosts(order,p.role) }));
+});
+
+const returnItemsSchema=z.array(z.object({orderItemId:id,quantity:z.number().int().positive().max(100000),restock:z.boolean().default(false)})).min(1).max(100);
+const payoutSchema=z.object({method:z.enum(['cash','external_card','manual_upi']),amountMinor:minor});
+async function returnPayable(c:ApiContext,order:Awaited<ReturnType<typeof loadOrder>>,items:z.infer<typeof returnItemsSchema>,original:boolean){
+ if(!['completed','partially_returned'].includes(order.status))fail('ORDER_NOT_REFUNDABLE','Order is not eligible for another refund.',409);
+ if(new Set(items.map(x=>x.orderItemId)).size!==items.length)fail('DUPLICATE_RETURN_LINE','A return item cannot be repeated.',422);
+ const lines=order.items as Record<string,unknown>[],byId=new Map(lines.map(l=>[String(l.id),l])),quantities=new Map(items.map(l=>[l.orderItemId,l.quantity]));
+ let rawMinor=0;
+ for(const item of items){
+  const line=byId.get(item.orderItemId);if(!line)fail('NOT_FOUND','Order item not found.',404);
+  const before=Number(line!.returnedQuantity??0),sold=Number(line!.quantity);
+  if(before+item.quantity>sold)fail('REFUND_QUANTITY_EXCEEDED','Refund exceeds the purchased quantity.',409);
+  rawMinor+=allocateRefundLine({quantity:sold,totalMinor:Number(line!.totalMinor),taxMinor:Number(line!.taxMinor)},before,item.quantity).amountMinor;
+  if(!Number.isSafeInteger(rawMinor))fail('AMOUNT_OVERFLOW','Refund exceeds supported currency precision.',422);
+ }
+ const fullyReturned=lines.every(l=>Number(l.returnedQuantity??0)+(quantities.get(String(l.id))??0)===Number(l.quantity));
+ const p=principal(c),history=await c.env.DB.prepare('SELECT COALESCE(SUM(amount_minor),0) AS amount FROM refunds WHERE organization_id=? AND order_id=?').bind(p.organizationId,order.id).first<{amount:number}>();
+ let amountMinor:number;
+ try{amountMinor=refundPayableAmount(rawMinor,Number(order.totalMinor),Number(history?.amount??0),fullyReturned);}catch{return fail('REFUND_HISTORY_INVALID','Prior refunds exceed the original payment; manager reconciliation is required.',409);}
+ let payouts:RefundPayout[]=[];
+ if(original){
+  const already=await c.env.DB.prepare('SELECT rp.method,SUM(rp.amount_minor) AS amountMinor FROM refund_payouts rp JOIN refunds rf ON rf.id=rp.refund_id WHERE rf.organization_id=? AND rf.order_id=? GROUP BY rp.method').bind(p.organizationId,order.id).all<RefundPayout>();
+  const paid=(order.payments as Record<string,unknown>[]).map(p=>({method:p.method as RefundPayout['method'],amountMinor:Number(p.amountMinor)}));
+  try{payouts=allocateOriginalTenderRefund(amountMinor,paid,already.results);}catch{return fail('REFUND_TENDER_CAPACITY','Original tender balances cannot cover this refund; manager reconciliation is required.',409);}
+ }
+ return {amountMinor,roundingMinor:amountMinor-rawMinor,payouts};
+}
+sales.post('/orders/:id/return-quote',async c=>{
+ const p=requirePermission(c,'sales:refund'),body=parseBody(await jsonBody(c),z.object({items:returnItemsSchema}));
+ const order=await loadOrder(c,c.req.param('id'));
+ // loadOrder and role guard bind the quote to the current business.
+ void p;
+ return c.json(asData(await returnPayable(c,order,body.items,true)));
 });
 
 sales.post('/orders/:id/returns', async c => {
@@ -699,15 +736,16 @@ sales.post('/orders/:id/returns', async c => {
     idempotencyKey: id, registerSessionId: id.optional(),
     overrideToken: z.string().min(16).max(256).optional(),
     reason: z.string().trim().min(3).max(250),
-    method: z.enum(['cash', 'external_card', 'manual_upi']), attestedByCashier: z.boolean().optional(),
-    items: z.array(z.object({ orderItemId: id, quantity: z.number().int().positive(), restock: z.boolean().default(false) })).min(1).max(100),
+    method: z.enum(['cash', 'external_card', 'manual_upi','original']), attestedByCashier: z.boolean().optional(),
+    expectedRefundMinor:minor.optional(),expectedPayouts:z.array(payoutSchema).max(3).optional(),
+    items:returnItemsSchema,
   });
   const body = parseBody(await jsonBody(c), schema);
   if (c.req.header('Idempotency-Key') !== body.idempotencyKey)
     fail('IDEMPOTENCY_REQUIRED', 'Refund requires matching Idempotency-Key header and body.', 422);
   if (body.method === 'cash' && !body.registerSessionId)
     fail('REFUND_REGISTER_REQUIRED', 'An open register session is required for a cash refund.', 422);
-  if (body.method !== 'cash' && body.attestedByCashier !== true)
+  if (body.method !== 'cash' && body.method !== 'original' && body.attestedByCashier !== true)
     fail('ATTESTATION_REQUIRED', 'External card and UPI refunds require explicit cashier attestation.', 422);
   if (new Set(body.items.map(i => i.orderItemId)).size !== body.items.length)
     fail('DUPLICATE_RETURN_LINE', 'A return item cannot be repeated.', 422);
@@ -766,16 +804,24 @@ sales.post('/orders/:id/returns', async c => {
       fail('AMOUNT_OVERFLOW', 'Refund exceeds supported currency precision.', 422);
     allocations.push({ item: line, quantity: requested.quantity, before, restock: requested.restock, ...allocation!, cogsMinor });
   }
+  const payable=await returnPayable(c,order,body.items,body.method==='original');
+  if(body.method==='original'&&(body.expectedRefundMinor===undefined||!body.expectedPayouts||body.expectedRefundMinor!==payable.amountMinor||JSON.stringify(body.expectedPayouts)!==JSON.stringify(payable.payouts)))fail('REFUND_QUOTE_CHANGED','Refund quote changed. Reconcile any payout already made before retrying.',409);
+  const payouts:RefundPayout[]=body.method==='original'?payable.payouts:[{method:body.method,amountMinor:payable.amountMinor}];
+  const hasCash=payouts.some(p=>p.method==='cash'&&p.amountMinor>0);
+  if(hasCash&&!body.registerSessionId)fail('REFUND_REGISTER_REQUIRED','An open register session is required for a cash refund.',422);
+  if(payouts.some(p=>p.method!=='cash'&&p.amountMinor>0)&&body.attestedByCashier!==true)fail('ATTESTATION_REQUIRED','External refunds require explicit cashier attestation.',422);
+  totalMinor=payable.amountMinor;
   const response = asData({
-    id: refundId, orderId: order.id, amountMinor: totalMinor,
+    id: refundId, orderId: order.id, amountMinor: totalMinor, payouts,roundingMinor:payable.roundingMinor,
     taxMinor: taxRefundMinor, method: body.method, refundVerification: 'cashier_attested',
-    cashSessionId: body.method === 'cash' ? body.registerSessionId : null, createdAt: timestamp,
+    cashSessionId: hasCash||body.method==='cash' ? body.registerSessionId : null, createdAt: timestamp,
   });
   stmts.push(c.env.DB.prepare('INSERT INTO checkout_key_fences(organization_id,request_key,kind,created_at) VALUES(?,?,?,?)').bind(p.organizationId,fenceKey,'checkout',timestamp));
   stmts.push(c.env.DB.prepare(
-    'INSERT INTO refunds(id,organization_id,order_id,actor_id,amount_minor,reason,method,cash_session_id,cogs_reversed_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)'
+    'INSERT INTO refunds(id,organization_id,order_id,actor_id,amount_minor,reason,method,cash_session_id,cogs_reversed_minor,created_at,rounding_minor) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
   ).bind(refundId, p.organizationId, order.id, p.userId, totalMinor, body.reason, body.method,
-    body.method === 'cash' ? body.registerSessionId! : null, cogsReversedMinor, timestamp));
+    hasCash||body.method==='cash' ? body.registerSessionId! : null, cogsReversedMinor, timestamp,payable.roundingMinor));
+  if(body.method==='original')for(const payout of payouts)stmts.push(c.env.DB.prepare('INSERT INTO refund_payouts(refund_id,method,amount_minor) VALUES(?,?,?)').bind(refundId,payout.method,payout.amountMinor));
   for (const entry of allocations) {
     stmts.push(c.env.DB.prepare(
       'INSERT INTO refund_items(id,refund_id,order_item_id,quantity,amount_minor,tax_minor,restock,returned_before,cogs_minor) VALUES(?,?,?,?,?,?,?,?,?)'
@@ -803,7 +849,7 @@ sales.post('/orders/:id/returns', async c => {
   stmts.push(c.env.DB.prepare(
     'INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)'
   ).bind(apiId(), p.organizationId, p.userId, 'sale.refunded', order.id,
-    JSON.stringify({ refundId, amountMinor: totalMinor, taxMinor: taxRefundMinor, verification: 'cashier_attested', overrideActorId: override?.managerId ?? null }), timestamp));
+    JSON.stringify({ refundId, amountMinor: totalMinor, taxMinor: taxRefundMinor, payouts,roundingMinor:payable.roundingMinor,verification: 'cashier_attested', overrideActorId: override?.managerId ?? null }), timestamp));
   if (override) stmts.push(c.env.DB.prepare('UPDATE override_tokens SET used_at=? WHERE id=?').bind(timestamp, override.id));
   try { await c.env.DB.batch(stmts); } catch (err) {
     const competing = await loadPrior();
