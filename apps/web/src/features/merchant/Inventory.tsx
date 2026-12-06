@@ -385,23 +385,26 @@ function ValuationTab({ storeId }: { storeId: string }) {
 export function Inventory() {
   const { workspace, me, can } = useSession();
   const [tab, setTab] = useState('stock');
+  const [trackingTab,setTrackingTab]=useState('serials');
   const storeId = workspace.storeId;
   const showValuation = can('reports:read') || can('catalog:price');
   const { rows } = useRows(storeId);
   if (!storeId) return <div className="page"><EmptyState title="Choose a store">Pick a store from the top bar to manage its inventory.</EmptyState></div>;
   return (
     <div className="page">
-      <PageHead title="Inventory" subtitle={`Stock levels, history and transfers for ${me?.stores.find((s) => s.id === storeId)?.name ?? 'this store'}.`} />
+      <PageHead title="Inventory" subtitle={`Stock, replenishment, counts and product tracking for ${me?.stores.find((s) => s.id === storeId)?.name ?? 'this store'}.`} />
       <Tabs label="Inventory sections" value={tab} onChange={setTab} items={[
         { id: 'stock', label: 'Stock', panel: <StockTab storeId={storeId} /> },
         { id: 'reorder', label: 'Reorder', panel: <InventoryReorder storeId={storeId} /> },
         ...(showValuation ? [{ id: 'valuation', label: 'Valuation', panel: <ValuationTab storeId={storeId} /> }] : []),
         { id: 'history', label: 'History', panel: <MovementsTab storeId={storeId} /> },
         { id: 'stocktake', label: 'Counts', panel: <InventoryCounts storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
-        { id: 'serials', label: 'Serials & IMEI', panel: <InventorySerials storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
-        { id: 'batches', label: 'Batches & expiry', panel: <InventoryBatches storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
-        { id: 'weighted', label: 'Weighted & scales', panel: <InventoryWeighted items={rows} /> },
-        { id: 'bundles', label: 'Bundles', panel: <InventoryBundles storeId={storeId} /> },
+        { id: 'tracking', label: 'Product tracking', panel: <div className="stack"><Banner tone="info" title="Specialized inventory">Choose the tracking method that fits the item. Ordinary retail items need no additional setup. Serial, batch and weighted tracking are separate workflows; bundles consume stock from their components.</Banner><Tabs label="Product tracking methods" value={trackingTab} onChange={setTrackingTab} items={[
+          { id: 'serials', label: 'Serials & IMEI', panel: <InventorySerials storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
+          { id: 'batches', label: 'Batches & expiry', panel: <InventoryBatches storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
+          { id: 'weighted', label: 'Weighted & scales', panel: <InventoryWeighted items={rows} /> },
+          { id: 'bundles', label: 'Bundles', panel: <InventoryBundles storeId={storeId} /> },
+        ]}/></div> },
         { id: 'transfers', label: 'Transfers', panel: <TransfersTab storeId={storeId} /> },
       ]} />
     </div>
