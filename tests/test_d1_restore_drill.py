@@ -105,13 +105,13 @@ class RestoreDrillTests(unittest.TestCase):
             module.run(self.sql)
 
 class PopulatedUpgradeTests(unittest.TestCase):
-    def test_real_0028_to_0037_with_stock_and_barcode(self):
+    def test_real_0028_to_current_with_stock_and_barcode(self):
         import json
         migrations=sorted(pathlib.Path('apps/api/migrations').glob('*.sql'))
         before=[p for p in migrations if int(p.name[:4])<=28]
-        pending=[p for p in migrations if 28<int(p.name[:4])<=37]
+        pending=[p for p in migrations if 28<int(p.name[:4])]
         self.assertEqual(len(before),28)
-        self.assertEqual(len(pending),9)
+        self.assertGreaterEqual(len(pending),9)
         source=sqlite3.connect(':memory:')
         self.addCleanup(source.close)
         source.execute('PRAGMA foreign_keys=ON')
@@ -133,7 +133,7 @@ class PopulatedUpgradeTests(unittest.TestCase):
             plan.write_text(json.dumps({'pending':[{'name':p.name,'sha256':sha256(p.read_bytes()).hexdigest()} for p in pending]}))
             result=module.run(dump,plan,require_commerce=True)
             self.assertTrue(result['commerce_rows_verified'])
-            self.assertEqual(len(result['rehearsed_migrations']),9)
+            self.assertEqual(len(result['rehearsed_migrations']),len(pending))
             for p in pending: source.executescript(p.read_text())
             check=pathlib.Path('tests/staging-post-migration.sql').read_text()
             self.assertEqual(source.execute(check).fetchall(),[(0,)])

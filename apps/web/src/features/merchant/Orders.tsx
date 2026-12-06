@@ -133,7 +133,7 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
         registerSessionId = active.id;
         setCashShiftId(registerSessionId);
       }
-      const body:ReturnBody={idempotencyKey:key,registerSessionId:registerSessionId??undefined,reason,restock,refundTender:tender,attestedByCashier:needsAttestation?manuallyConfirmed:undefined,lines:quoteItems,...(mode==='live'&&quote?{expectedRefundMinor:quote.amountMinor,expectedPayouts:quote.payouts}:{})};
+      const body:ReturnBody={idempotencyKey:key,registerSessionId:registerSessionId??undefined,reason,restock,refundTender:tender,attestedByCashier:needsAttestation?manuallyConfirmed:undefined,lines:quoteItems.map(({orderItemId,...line})=>({orderLineId:orderItemId,...line})),...(mode==='live'&&quote?{expectedRefundMinor:quote.amountMinor,expectedPayouts:quote.payouts}:{})};
       if(mode==='live'){
         const row=await putPendingReturn({accountId,organizationId},order,body);saved.current=row;
         const result=await api.returnOrder(order.id,body);
