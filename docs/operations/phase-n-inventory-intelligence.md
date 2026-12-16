@@ -50,3 +50,11 @@ Apply `0042_inventory_counts.sql` only through the protected migration workflow.
 - Batch allocation, decrement, order snapshot, stock movement and sale commit in the same D1 transaction. A concurrent change rolls the entire sale back.
 - Quarantined and expired batches remain visible for action but are excluded from sale availability.
 - Returns are attributed to the original sale batches. Restock restores those batches; damaged returns preserve the return audit without increasing available batch stock.
+
+## N8 — Consolidated inventory workspace
+
+Ordinary stock, reorder suggestions, valuation (permission-gated), count, movements and transfers remain the primary workflows. Specialized serial, batch, weighted and bundle tools are grouped under Product tracking. No ERP accounting or warehouse features are introduced.
+
+## Integrated migration order
+
+Existing Phase M migrations 0038–0041 are immutable. Phase N appends 0042 counts, 0043 reorder, 0044 bulk catalog, 0045 serials, 0046 batches, 0047 weighted products and 0048 bundles. Apply remote D1 migrations only through protected deployment gates. Do not mark a release accepted until every stacked PR and main pass both CI and the real Worker browser regression gate, including Phase M exchanges and refund payouts.
