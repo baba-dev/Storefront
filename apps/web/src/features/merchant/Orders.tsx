@@ -82,6 +82,7 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
   const { fmt } = useMoney();
   const qc = useQueryClient();
   const [qty, setQty] = useState<Record<string, number>>({});
+  const [batchQty,setBatchQty]=useState<Record<string,Record<string,number>>>({});
   const [serials,setSerials]=useState<Record<string,string[]>>({});
   const [reason, setReason] = useState(REASONS[0]!);
   const [restock, setRestock] = useState(true);
@@ -98,13 +99,13 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
   const [reviewNote,setReviewNote]=useState('');
   const [reviewResolution,setReviewResolution]=useState<'payout_not_made'|'payout_reconciled_outside_storefront'>('payout_not_made');
   const [reviewed,setReviewed]=useState(false);
-  useEffect(() => { if (open) { setQty({}); setSerials({}); setRestock(true); setDispositions({}); setReason(REASONS[0]!); setTender(order.payments.find(p=>p.amountMinor>0)?.method??'cash'); setError(null); setUnknown(false); setDone(false); setKey(newId()); setCashShiftId(null); setManuallyConfirmed(false); saved.current=null; setReviewOpen(false);setReviewNote('');setReviewed(false); } }, [open]);
+  useEffect(() => { if (open) { setQty({}); setSerials({});setBatchQty({}); setRestock(true); setDispositions({}); setReason(REASONS[0]!); setTender(order.payments.find(p=>p.amountMinor>0)?.method??'cash'); setError(null); setUnknown(false); setDone(false); setKey(newId()); setCashShiftId(null); setManuallyConfirmed(false); saved.current=null; setReviewOpen(false);setReviewNote('');setReviewed(false); } }, [open]);
 
   const remaining = (l: OrderLine) => l.quantity - (l.returnedQuantity ?? 0);
   const selected = order.lines.filter((l) => (qty[l.id] ?? 0) > 0);
   const refundEstimate = selected.reduce((a, l) => a + Math.round(l.totalMinor * (qty[l.id] ?? 0) / l.quantity), 0);
   const recovering=!!pending||unknown;
-  const quoteItems=selected.map(l=>({orderItemId:l.id,quantity:qty[l.id]!,restock:dispositions[l.id]??restock,...(serials[l.id]?.length?{serialItemIds:serials[l.id]}:{})}));
+  const quoteItems=selected.map(l=>({orderItemId:l.id,quantity:qty[l.id]!,restock:dispositions[l.id]??restock,...(l.batches?.length?{batchReturns:Object.entries(batchQty[l.id]??{}).filter(([,quantity])=>quantity>0).map(([id,quantity])=>({id,quantity}))}:{}),...(serials[l.id]?.length?{serialItemIds:serials[l.id]}:{})}));
   const quoteQ=useQuery({queryKey:['return-quote',accountId,organizationId,order.id,quoteItems],enabled:open&&mode==='live'&&!recovering&&!done&&!offlineSession&&quoteItems.length>0,queryFn:({signal})=>fetchReturnQuote(order.id,quoteItems,signal),retry:false,staleTime:0,gcTime:0,refetchOnWindowFocus:false});
   const quote=quoteQ.data,quoteReady=mode==='demo'||!!quote&&!quoteQ.isFetching&&!quoteQ.isError;
   const needsCash=mode==='demo'?tender==='cash':!!quote?.payouts.some(p=>p.method==='cash');
@@ -176,7 +177,8 @@ function ReturnDialog({ order, open, onClose, pending }: { order: Order; open: b
                   const next=e.target.checked?[...(serials[l.id]??[]),serial.id]:(serials[l.id]??[]).filter(id=>id!==serial.id);
                   setSerials({...serials,[l.id]:next}); setQty({...qty,[l.id]:next.length});
                 }}/>;})}</div>:null}</div>
-              <Field label="Return qty"><Input type="number" min={0} max={remaining(l)} step={1} disabled={remaining(l) === 0 || recovering || mutation.isPending || Boolean(l.serials?.length)} value={qty[l.id] ?? 0} onChange={(e) => setQty({ ...qty, [l.id]: Math.max(0, Math.min(remaining(l), Math.floor(Number(e.target.value) || 0))) })} style={{ width: 100 }} /></Field>
+              {l.batches?.map(b=><Field key={b.id} label={'Batch '+b.batchNumber+' · '+(b.quantity-b.returnedQuantity)+' returnable'}><Input type="number" min={0} max={b.quantity-b.returnedQuantity} step={1} disabled={recovering||mutation.isPending} value={batchQty[l.id]?.[b.id]??0} onChange={ev=>{const next={...batchQty[l.id],[b.id]:Math.max(0,Math.min(b.quantity-b.returnedQuantity,Math.floor(Number(ev.target.value)||0)))};setBatchQty({...batchQty,[l.id]:next});setQty({...qty,[l.id]:Object.values(next).reduce((sum,n)=>sum+n,0)});}}/></Field>)}
+              <Field label="Return qty"><Input type="number" min={0} max={remaining(l)} step={1} disabled={remaining(l) === 0 || recovering || mutation.isPending || Boolean(l.serials?.length||l.batches?.length)} value={qty[l.id] ?? 0} onChange={(e) => setQty({ ...qty, [l.id]: Math.max(0, Math.min(remaining(l), Math.floor(Number(e.target.value) || 0))) })} style={{ width: 100 }} /></Field>
               {(qty[l.id]??0)>0?<Checkbox checked={dispositions[l.id]??restock} onChange={e=>setDispositions(d=>({...d,[l.id]:e.target.checked}))} label={`Restock ${l.name}`} disabled={recovering||mutation.isPending}/>:null}</li>;})}</ul>
           <div className="sf-form-grid">
             <Field label="Reason"><Select value={reason} onChange={(e) => setReason(e.target.value)} disabled={recovering||mutation.isPending}>{REASONS.map((r) => <option key={r}>{r}</option>)}</Select></Field>

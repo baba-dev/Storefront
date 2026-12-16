@@ -17,6 +17,7 @@ import { isOutcomeUnknown } from '../../state/sales-queue';
 import { InventoryCounts } from './InventoryCounts';
 import { InventoryReorder } from './InventoryReorder';
 import { InventorySerials } from './InventorySerials';
+import { InventoryBatches } from './InventoryBatches';
 
 type Row = { variantId: string; name: string; sku: string; barcode: string | null; onHand: number; threshold: number; track: boolean; avgCostMinor?: number; totalCostMinor?: number };
 const REASONS = [['received', 'Stock received'], ['damaged', 'Damaged'], ['lost', 'Lost / stolen'], ['correction', 'Count correction'], ['other', 'Other']] as const;
@@ -394,6 +395,7 @@ export function Inventory() {
         { id: 'history', label: 'History', panel: <MovementsTab storeId={storeId} /> },
         { id: 'stocktake', label: 'Counts', panel: <InventoryCounts storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
         { id: 'serials', label: 'Serials & IMEI', panel: <InventorySerials storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
+        { id: 'batches', label: 'Batches & expiry', panel: <InventoryBatches storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
         { id: 'transfers', label: 'Transfers', panel: <TransfersTab storeId={storeId} /> },
       ]} />
     </div>

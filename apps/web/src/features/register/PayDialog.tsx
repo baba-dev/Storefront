@@ -162,7 +162,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
   const payableTotal = splitMode ? (splitEval?.finalTotal ?? rawTotal) : (rawTotal + singleRoundingMinor);
   const singleChange = method === 'cash' ? Math.max(0, tenderMinor - payableTotal) : 0;
 
-  const canCharge = cart.lines.length > 0 && (online||!cart.lines.some(l=>l.trackingMode==='serial')) && (!online||verifiedQuote) && (!needsOverride || Boolean(overrideToken)) && (
+  const canCharge = cart.lines.length > 0 && (online||!cart.lines.some(l=>l.trackingMode==='serial'||l.batchTracking)) && (!online||verifiedQuote) && (!needsOverride || Boolean(overrideToken)) && (
     !online
       ? (!splitMode && provisionalEnabledFor(mode) && method === 'cash' && provisionalAck && tenderMinor >= payableTotal)
       : splitMode

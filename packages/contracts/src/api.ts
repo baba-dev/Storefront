@@ -41,6 +41,7 @@ export type Variant = {
   priceMinor: MoneyMinor; costMinor?: MoneyMinor; taxRateBps: number; taxMode?: 'exclusive' | 'inclusive';
   currency: string; trackStock: boolean | number;
   trackingMode?: 'none'|'serial';
+  batchTracking?: boolean;
   selectedSerialItem?: { id:string; identifier:string; kind:'serial'|'imei'; warrantyMonths:number };
 };
 export type ExistingSkuMode = 'strict' | 'ignore' | 'update';

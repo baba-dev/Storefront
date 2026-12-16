@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [merchant, contracts, recovery, integrity, roles, transfers, auth, money, woo, offline, cash-integrity, ops-load, catalog-import, register-catalog, return-recovery, receipt-shares, display-pairs, refund-payouts, exchanges, exchanges-ui, inventory-intelligence, inventory-reorder, inventory-bulk, inventory-serials]
+        suite: [merchant, contracts, recovery, integrity, roles, transfers, auth, money, woo, offline, cash-integrity, ops-load, catalog-import, register-catalog, return-recovery, receipt-shares, display-pairs, refund-payouts, exchanges, exchanges-ui, inventory-intelligence, inventory-reorder, inventory-bulk, inventory-serials, inventory-batches]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
