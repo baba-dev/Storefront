@@ -23,6 +23,7 @@ import { ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
 import { useScanner } from './useScanner';
+import { CatalogLoadStatus, scanMissMessage } from './CatalogLoadStatus';
 import { playScanSound } from '../../lib/scan-sound';
 import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen, orderedFavorites } from './interaction';
 import { QuickAccess, useRegisterFavorites } from './QuickAccess';
@@ -183,8 +184,8 @@ function RegisterWorkspace() {
       finally{pendingLookup.current=false;}
     }
     if (manualNameCandidate) { addItem(manualNameCandidate); setSearch(''); return; }
-    toast.show(`No product found for “${code}”.`, 'danger'); announce(`No product found for ${code}`, true);
-  }, [scanIndex, addItem, online, api, me, toast, announce,key]);
+    const miss=scanMissMessage(code,catalogQ.data?.complete!==false);toast.show(miss, 'danger'); announce(miss, true);
+  }, [scanIndex, addItem, online, api, me, toast, announce,key,catalogQ.data?.complete]);
 
   /* ---- hold / resume ---- */
   const held = useLiveQuery(() => (scope ? listHeldCarts(scope) : Promise.resolve([] as CartDraftRecord[])), [key], [] as CartDraftRecord[]);
@@ -293,6 +294,7 @@ function RegisterWorkspace() {
         </div>
         {sessionQ.data?.cached ? <Banner tone="warn" title="Using your last known open shift.">We could not reach the server to verify it. It will be checked when you reconnect.</Banner> : null}
         {catalogQ.data?.fromCache ? <Banner tone="warn" title="Offline catalog.">Showing products saved {catalogQ.data.cachedAt ? formatDateTime(new Date(catalogQ.data.cachedAt).toISOString()) : 'earlier'}. Prices and stock may be out of date.</Banner> : null}
+        {catalogQ.data ? <CatalogLoadStatus complete={catalogQ.data.complete} loadError={catalogQ.data.loadError} count={baseCatalog.length} onRetry={() => void catalogQ.refetch()} /> : null}
         <UnsyncedSales catalog={catalog} scope={scope!} onReceipt={(r) => setReceipt(r)} />
         <div className="pos-categories"><div className="chips" role="group" aria-label="Categories">
           <button type="button" className="chip" aria-pressed={category === null&&!onlyFavorites} onClick={() => {setCategory(null);setOnlyFavorites(false);}}>All products</button>
