@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Product } from '../../api';
 import type { CatalogSnapshot } from './catalog-loader';
-import { isCatalogLoading, startBackgroundLoad, type CatalogResult, type Sellable } from './catalog';
+import type { Api } from '../../api';
+import type { Scope } from '../../lib/offline-db';
+import { isCatalogLoading, loadCatalog, startBackgroundLoad, type CatalogResult, type Sellable } from './catalog';
 
 const sellable = (variantId: string): Sellable => ({ variantId, name: variantId }) as unknown as Sellable;
 const snap = (ids: string[], pages: number, done: boolean): CatalogSnapshot => ({ products: ids.map((id) => ({ id }) as unknown as Product), pages, done });
@@ -125,5 +127,56 @@ describe('startBackgroundLoad', () => {
     expect(last.items.map((i) => i.variantId)).toEqual(['page-one-a', 'page-one-b']);
     expect(last).toMatchObject({ complete: false });
     expect(last.loadError).toBeTruthy();
+  });
+
+});
+
+describe('loadCatalog refresh behavior', () => {
+  const scope = { accountId: 'acc', organizationId: 'org', storeId: 'store' } as unknown as Scope;
+  const product = (n: number) => ({ id: `p${n}`, name: `Item ${String(n).padStart(3, '0')}`, active: true, variants: [{ id: `v${n}`, productId: `p${n}`, name: 'Default', sku: `S${n}`, priceMinor: 100, trackStock: true }] });
+  const apiOf = (pages: number, gate?: Promise<void>) => ({
+    posBootstrap: async (_store: string, page?: { cursor?: string }) => {
+      const index = page?.cursor ? Number(page.cursor) : 0;
+      if (index >= 1 && gate) await gate;
+      return { categories: [], products: [product(index * 2), product(index * 2 + 1)], stock: [], nextCursor: index + 1 < pages ? String(index + 1) : null };
+    },
+  }) as unknown as Api;
+  const completeData = (n: number): CatalogResult => ({ items: Array.from({ length: n }, (_, i) => sellable(`old${i}`)), fromCache: false, cachedAt: null, complete: true, loadError: null });
+
+  it('over complete data a refetch loads every page before replacing it, so the grid never shrinks to page one', async () => {
+    const published: CatalogResult[] = [];
+    const invalidate = vi.fn();
+    const result = await loadCatalog(apiOf(4), scope, null, (r) => { published.push(r); }, () => completeData(8), invalidate);
+    expect(result.complete).toBe(true);
+    expect(result.items).toHaveLength(8);
+    expect(published).toHaveLength(0);
+  });
+
+  it('a refetch that hits an in-flight load is remembered and re-run once that load ends', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const invalidate = vi.fn();
+    const published: CatalogResult[] = [];
+    let current: CatalogResult | undefined;
+    const publish = (r: CatalogResult) => { published.push(r); current = r; };
+    const first = await loadCatalog(apiOf(3, gate), scope, null, publish, () => current, invalidate);
+    current = first;
+    expect(first.complete).toBe(false);
+    expect(isCatalogLoading('acc:org:store')).toBe(true);
+    const during = await loadCatalog(apiOf(3, gate), scope, null, publish, () => current, invalidate);
+    expect(during).toBe(first);
+    expect(invalidate).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(isCatalogLoading('acc:org:store')).toBe(false));
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not ask for a re-run when nothing refetched during the load', async () => {
+    const invalidate = vi.fn();
+    let current: CatalogResult | undefined;
+    const first = await loadCatalog(apiOf(2), scope, null, (r) => { current = r; }, () => current, invalidate);
+    current = first;
+    await vi.waitFor(() => expect(isCatalogLoading('acc:org:store')).toBe(false));
+    expect(invalidate).not.toHaveBeenCalled();
   });
 });

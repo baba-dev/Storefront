@@ -13,7 +13,17 @@ export function CatalogLoadStatus({ complete, loadError, count, onRetry }: { com
   return <div role="status" className="pos-catalog-status">Loading full catalog… {count} products</div>;
 }
 
-/** The message for a scan that matched nothing; while the catalog is still loading it must not claim the product is absent. */
-export function scanMissMessage(code: string, catalogComplete: boolean): string {
-  return catalogComplete ? `No product found for “${code}”.` : 'Catalog is still loading — rescan in a moment.';
+export type CatalogLoadState = 'loading' | 'failed' | 'complete';
+export function catalogLoadState(data: { complete: boolean; loadError: string | null } | undefined): CatalogLoadState {
+  if (!data || data.complete) return 'complete';
+  return data.loadError ? 'failed' : 'loading';
+}
+
+/**
+ * The message for a scan that matched nothing. `serverChecked` means the online lookup ran and found nothing, which is
+ * authoritative whatever the local catalog state. Otherwise an unfinished catalog must not claim the product is absent.
+ */
+export function scanMissMessage(code: string, state: CatalogLoadState, serverChecked: boolean): string {
+  if (serverChecked || state === 'complete') return `No product found for “${code}”.`;
+  return state === 'failed' ? 'Catalog is incomplete — press Retry to finish loading it, then rescan.' : 'Catalog is still loading — rescan in a moment.';
 }

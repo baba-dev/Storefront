@@ -23,7 +23,7 @@ import { ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
 import { useScanner } from './useScanner';
-import { CatalogLoadStatus, scanMissMessage } from './CatalogLoadStatus';
+import { CatalogLoadStatus, catalogLoadState, scanMissMessage } from './CatalogLoadStatus';
 import { playScanSound } from '../../lib/scan-sound';
 import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen, orderedFavorites } from './interaction';
 import { QuickAccess, useRegisterFavorites } from './QuickAccess';
@@ -184,8 +184,8 @@ function RegisterWorkspace() {
       finally{pendingLookup.current=false;}
     }
     if (manualNameCandidate) { addItem(manualNameCandidate); setSearch(''); return; }
-    const miss=scanMissMessage(code,catalogQ.data?.complete!==false);toast.show(miss, 'danger'); announce(miss, true);
-  }, [scanIndex, addItem, online, api, me, toast, announce,key,catalogQ.data?.complete]);
+    const miss=scanMissMessage(code,catalogLoadState(catalogQ.data),online);toast.show(miss, 'danger'); announce(miss, true);
+  }, [scanIndex, addItem, online, api, me, toast, announce,key,catalogQ.data?.complete,catalogQ.data?.loadError]);
 
   /* ---- hold / resume ---- */
   const held = useLiveQuery(() => (scope ? listHeldCarts(scope) : Promise.resolve([] as CartDraftRecord[])), [key], [] as CartDraftRecord[]);

@@ -53,6 +53,7 @@ type BackgroundLoad = {
   publish: (result: CatalogResult) => void; persist: (items: Sellable[]) => Promise<void>;
   readFallback: () => Promise<Sellable[]>; toItems: (products: Product[]) => Sellable[];
   /** Rows already on screen (the first page); kept if the next page fails before any snapshot arrives. */ initialItems?: Sellable[];
+  /** Called once when this load, still the newest for its scope, has finished (complete or failed). */ onSettled?: () => void;
 };
 
 /**
@@ -83,16 +84,23 @@ export async function startBackgroundLoad(load: BackgroundLoad): Promise<void> {
       loadError: error instanceof Error ? error.message : 'The rest of the catalog could not be loaded.',
     });
   } finally {
-    if (loadTokens.get(load.scopeKey) === token) activeLoads.delete(load.scopeKey);
+    if (loadTokens.get(load.scopeKey) === token) { activeLoads.delete(load.scopeKey); load.onSettled?.(); }
   }
 }
 
 const scopeKeyOfCatalog = (scope: Scope) => `${scope.accountId}:${scope.organizationId}:${scope.storeId}`;
 
-async function loadCatalog(api: Api, scope: Scope, org: Organization | null, publish: (r: CatalogResult) => void, inFlight: () => CatalogResult | undefined): Promise<CatalogResult> {
+const dirtyScopes = new Set<string>();
+
+/**
+ * Loads the register catalog. First load: resolves after page one and fills the rest in the background.
+ * Refetch over a complete catalog: loads every page first, so the grid never shrinks to page one.
+ * A refetch (focus, invalidation) that arrives mid-load is remembered and re-run when that load ends.
+ */
+export async function loadCatalog(api: Api, scope: Scope, org: Organization | null, publish: (r: CatalogResult) => void, inFlight: () => CatalogResult | undefined, invalidate: () => void): Promise<CatalogResult> {
   const scopeKey = scopeKeyOfCatalog(scope);
-  // A refetch (focus, remount) while the background load runs must not reset the grid to page one.
-  if (isCatalogLoading(scopeKey)) { const current = inFlight(); if (current) return current; }
+  if (isCatalogLoading(scopeKey)) { const current = inFlight(); if (current) { dirtyScopes.add(scopeKey); return current; } }
+  const prior = inFlight();
   const stream = streamCatalogPages(async (cursor) => {
     const page = await api.posBootstrap(scope.storeId, { cursor, limit: 100 });
     return { products: page.products, nextCursor: page.nextCursor };
@@ -100,6 +108,13 @@ async function loadCatalog(api: Api, scope: Scope, org: Organization | null, pub
   const toItems = (products: Product[]) => flattenProducts(products, org);
   const persist = (items: Sellable[]) => replaceCatalogCache(scope, toCacheRows(items, org));
   try {
+    if (prior?.complete) {
+      let last: CatalogSnapshot | undefined;
+      for await (const snap of stream) last = snap;
+      const fresh = toItems(last!.products);
+      try { await persist(fresh); } catch { /* best-effort cache */ }
+      return { items: fresh, fromCache: false, cachedAt: null, complete: true, loadError: null };
+    }
     const first = (await stream.next()).value as CatalogSnapshot;
     const items = toItems(first.products);
     if (first.done) {
@@ -108,6 +123,7 @@ async function loadCatalog(api: Api, scope: Scope, org: Organization | null, pub
     }
     void startBackgroundLoad({
       scopeKey, isCurrent: () => true, stream, publish, persist, toItems, initialItems: items,
+      onSettled: () => { if (dirtyScopes.delete(scopeKey)) invalidate(); },
       readFallback: async () => (await readCatalogCache(scope)).rows.map(cacheRowToSellable),
     });
     return { items, fromCache: false, cachedAt: null, complete: false, loadError: null };
@@ -127,7 +143,7 @@ export function useCatalog(scope: Scope | null) {
   return useQuery({
     queryKey,
     enabled: !!scope,
-    queryFn: () => loadCatalog(api, scope!, me?.organization ?? null, (r) => { queryClient.setQueryData(queryKey, r); }, () => queryClient.getQueryData<CatalogResult>(queryKey)),
+    queryFn: () => loadCatalog(api, scope!, me?.organization ?? null, (r) => { queryClient.setQueryData(queryKey, r); }, () => queryClient.getQueryData<CatalogResult>(queryKey), () => { void queryClient.invalidateQueries({ queryKey }); }),
     staleTime: 60_000,
   });
 }
