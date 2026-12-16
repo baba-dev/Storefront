@@ -40,6 +40,8 @@ export type Variant = {
   unit?: string; taxCode?: string | null;
   priceMinor: MoneyMinor; costMinor?: MoneyMinor; taxRateBps: number; taxMode?: 'exclusive' | 'inclusive';
   currency: string; trackStock: boolean | number;
+  trackingMode?: 'none'|'serial';
+  selectedSerialItem?: { id:string; identifier:string; kind:'serial'|'imei'; warrantyMonths:number };
 };
 export type ExistingSkuMode = 'strict' | 'ignore' | 'update';
 export type CatalogImportVariantInput = {
@@ -100,6 +102,12 @@ export type CatalogBulkPreviewRow = {
   variantId: string; catalogVersion: number; productId: string; productName: string; variantName: string; sku: string | null;
   priceMinor: MoneyMinor; newPriceMinor: MoneyMinor; costMinor: MoneyMinor; newCostMinor: MoneyMinor;
   categoryId: string | null; newCategoryId: string | null; status: 'active'|'archived'; newStatus: 'active'|'archived';
+};
+export type SerialItem = {
+  id:string;storeId:string;variantId:string;kind:'serial'|'imei';identifier:string;
+  status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyMonths:number;note:string|null;
+  receivedAt:UnixSeconds;soldOrderId:string|null;soldAt:UnixSeconds|null;warrantyExpiresAt:UnixSeconds|null;
+  productName?:string;variantName?:string;sku?:string|null;
 };
 export type Customer = {
   id: string; name: string; email: string | null; phone: string | null;

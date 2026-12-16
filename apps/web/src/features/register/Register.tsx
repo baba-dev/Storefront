@@ -153,8 +153,11 @@ function RegisterWorkspace() {
     if(!canAcceptRegisterInput(key,activeScope.current))return;
     const avail = stockQ.data?.get(item.variantId);
     const inCart=useCart.getState().lines.find(l=>l.variantId===item.variantId)?.quantity??0;
+    if(item.trackingMode==='serial'&&!item.serialItemId){toast.show(`${item.name}: scan the unit serial or IMEI to add it.`, 'danger');announce('Scan the unit serial or IMEI',true);return;}
+    if(item.serialItemId&&useCart.getState().lines.some(l=>l.serialItemIds?.includes(item.serialItemId!))){toast.show(`${item.serialNumber??'Serial'} is already in the cart.`,'danger');return;}
     if (!quantityAllowed(inCart,inCart+1,knownQuantityLimit(item.trackStock,item.allowBackorder,avail))) { toast.show(`${item.name}: available stock is already in the cart or sold out.`, 'danger'); announce(`${item.name} is out of stock`, true); return; }
-    cart.add({ variantId: item.variantId, name: item.name, sku: item.sku, unitPriceMinor: item.priceMinor, taxRateBps: item.taxRateBps, taxMode:item.taxMode??'exclusive', trackStock: item.trackStock });
+    cart.add({ variantId: item.variantId, name: item.name, sku: item.sku, unitPriceMinor: item.priceMinor, taxRateBps: item.taxRateBps, taxMode:item.taxMode??'exclusive', trackStock: item.trackStock,
+      trackingMode:item.trackingMode??'none',...(item.serialItemId?{serialItemIds:[item.serialItemId],serialNumbers:[item.serialNumber??item.serialItemId]}:{}) });
     const qty = (useCart.getState().lines.find((l) => l.variantId === item.variantId)?.quantity ?? 1);
     announce(`${item.name} added. Quantity ${qty}.`);
     if (scanned && qty > inCart && usePrefs.getState().scanSound) playScanSound();
@@ -171,9 +174,10 @@ function RegisterWorkspace() {
       pendingLookup.current=true;
       const generation=inputGeneration.current;
       try {
-        const v = await api.findVariantByCode(code);
+        const v = await api.findVariantByCode(code,scope?.storeId);
         if(generation!==inputGeneration.current||!canAcceptRegisterInput(key,activeScope.current))return;
-        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder }, true); setSearch(''); return; }
+        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder,
+          trackingMode:v.trackingMode??'none',serialItemId:v.selectedSerialItem?.id,serialNumber:v.selectedSerialItem?.identifier }, true); setSearch(''); return; }
       } catch { if(canAcceptRegisterInput(key,activeScope.current)){toast.show('Unable to verify the code. Try again or select the product directly.', 'danger'); announce('Code lookup unavailable', true);} return; }
       finally{pendingLookup.current=false;}
     }

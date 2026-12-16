@@ -59,6 +59,8 @@ export function sqlError(error:unknown):never {
  if(raw.includes('REFUND_PAYMENT_CAP'))return fail('REFUND_PAYMENT_CAP','Refund would exceed the original recorded payment.',409);
  if(raw.includes('REFUND_PAYOUT_CAP'))return fail('REFUND_TENDER_CAPACITY','Original tender balance changed. Reconcile the original payout before retrying.',409);
  if(raw.includes('REFUND_PAYOUT_MISMATCH'))return fail('REFUND_QUOTE_CHANGED','Refund allocation changed; no return was committed.',409);
+ if(raw.includes('SERIAL_UNAVAILABLE')||raw.includes('SERIAL_STOCK_MISMATCH'))return fail('SERIAL_UNAVAILABLE','Exact-unit availability changed; no transaction was committed.',409);
+ if(raw.includes('RETURN_SERIAL_REQUIRED')||raw.includes('SERIAL_REQUIRED'))return fail('SERIAL_REQUIRED','Exact-unit selection is required.',422);
  if(raw.includes('REFUND_STALE'))return fail('REFUND_STALE','Refund quantities changed during processing; review and retry.',409);
  if(raw.includes('REFUND_QUANTITY_EXCEEDED')) return fail('REFUND_QUANTITY_EXCEEDED','Refund quantity exceeds purchased quantity.',409);
  if(raw.includes('REFUND_ORDER_MISMATCH')) return fail('REFUND_ORDER_MISMATCH','Refund line belongs to another order.',409);

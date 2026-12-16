@@ -42,20 +42,22 @@ function paymentPlan(q:CheckoutQuote,mode:TenderMethod|'split',cardText:string,u
 }
 export function ExchangeDialog({order,open,onClose,pending}:{order:Order;open:boolean;onClose:()=>void;pending:PendingReturn|null}){
  const {api,accountId,organizationId,workspace,mode,offlineSession}=useSession(),{fmt,currency,locale}=useMoney(),qc=useQueryClient();
+ const [returnSerials,setReturnSerials]=useState<Record<string,string[]>>({});
+ const [serialCode,setSerialCode]=useState('');
  const [qty,setQty]=useState<Record<string,number>>({}),[restock,setRestock]=useState<Record<string,boolean>>({}),[reason,setReason]=useState('Size or product exchange');
- const [selected,setSelected]=useState<(Sellable&{quantity:number})[]>([]),[search,setSearch]=useState('');
+ const [selected,setSelected]=useState<(Sellable&{quantity:number;serialItemIds?:string[];serialNumbers?:string[]})[]>([]),[search,setSearch]=useState('');
  const [verified,setVerified]=useState<Verified|null>(null),[method,setMethod]=useState<TenderMethod|'split'>('cash'),[card,setCard]=useState(''),[upi,setUpi]=useState('');
  const [local,setLocal]=useState<PendingReturn|null>(null),[confirmed,setConfirmed]=useState(false),[result,setResult]=useState<ExchangeResult|null>(null),[reviewed,setReviewed]=useState(false);
  const [error,setError]=useState<FriendlyError|null>(null),[reviewOpen,setReviewOpen]=useState(false),[reviewNote,setReviewNote]=useState(''),[resolution,setResolution]=useState<'settlement_not_made'|'settlement_reconciled_outside_storefront'>('settlement_not_made');
  const [clock,setClock]=useState(Date.now());
- useEffect(()=>{if(open){setQty({});setRestock({});setReason('Size or product exchange');setSelected([]);setSearch('');setVerified(null);setMethod('cash');setCard('');setUpi('');setLocal(null);setConfirmed(false);setResult(null);setReviewed(false);setError(null);setReviewOpen(false);setReviewNote('');setResolution('settlement_not_made');setClock(Date.now());}},[open,order.id]);
+ useEffect(()=>{if(open){setQty({});setReturnSerials({});setSerialCode('');setRestock({});setReason('Size or product exchange');setSelected([]);setSearch('');setVerified(null);setMethod('cash');setCard('');setUpi('');setLocal(null);setConfirmed(false);setResult(null);setReviewed(false);setError(null);setReviewOpen(false);setReviewNote('');setResolution('settlement_not_made');setClock(Date.now());}},[open,order.id]);
  useEffect(()=>{if(!open)return;const t=window.setInterval(()=>setClock(Date.now()),1000);return()=>window.clearInterval(t);},[open]);
  const row=local??pending;
  let saved:SavedExchange|null=null;let corrupt=false;
  if(row)try{saved=decode(row);}catch{corrupt=true;}
  const scope=workspace.storeId?{accountId,organizationId,storeId:workspace.storeId}:null;
  const products=useRemoteCatalog(scope,search,null,open&&mode==='live'&&!offlineSession&&!row&&!verified&&workspace.storeId===order.storeId);
- const items=order.lines.filter(l=>(qty[l.id]??0)>0).map(l=>({orderItemId:l.id,quantity:qty[l.id]!,restock:restock[l.id]??true}));
+ const items=order.lines.filter(l=>(qty[l.id]??0)>0).map(l=>({orderItemId:l.id,quantity:qty[l.id]!,restock:restock[l.id]??true,...(returnSerials[l.id]?.length?{serialItemIds:returnSerials[l.id]}:{})}));
  const plan=verified?paymentPlan(verified.replacement,method,card,upi,currency,locale):null;
  const expired=!!verified&&verified.replacement.expiresAt*1000<=clock;
  const validateOperator=async()=>{if(mode!=='live'||offlineSession)throw Error('Reconnect and sign in before settling an exchange.');const me=await api.me();if(me.user.id!==accountId||me.organization?.id!==organizationId)throw Error('Sign in to the original business and operator.');};
@@ -63,7 +65,7 @@ export function ExchangeDialog({order,open,onClose,pending}:{order:Order;open:bo
  const quoteMutation=useMutation({mutationFn:async()=>{
   await validateOperator();if(workspace.storeId!==order.storeId||!workspace.registerId)throw Error('Select a register in the original store.');
   const shift=await api.activeSession(workspace.registerId);if(!shift||shift.storeId!==order.storeId)throw Error('Open a shift at the original store.');
-  const key=newId(),lines=selected.map(p=>({variantId:p.variantId,quantity:p.quantity}));
+  const key=newId(),lines=selected.map(p=>({variantId:p.variantId,quantity:p.quantity,...(p.serialItemIds?.length?{serialItemIds:p.serialItemIds}:{})}));
   const [refund,replacement]=await Promise.all([fetchReturnQuote(order.id,items),fetchCheckoutQuote({registerSessionId:shift.id,idempotencyKey:key,lines,...(order.customerId?{customerId:order.customerId}:{})})]);
   if(replacement.currency!==order.currency)throw Error('Replacement currency must match the original sale.');
   return {key,shift:shift.id,refund,replacement,items,lines} satisfies Verified;
@@ -93,9 +95,20 @@ export function ExchangeDialog({order,open,onClose,pending}:{order:Order;open:bo
   await validateOperator();const current=await offlineDB.pendingReturns.get(pendingReturnKey(accountId,organizationId,order.id));if(!current)throw Error('Saved exchange not found.');
   const body=decode(current);await exchangeApi.review(order.id,{idempotencyKey:body.idempotencyKey,resolution,note:reviewNote.trim()});await finishPendingReturn(current);
  },onSuccess:()=>{setReviewed(true);setError(null);invalidate();},onError:e=>setError(describeError(e))});
- const busy=quoteMutation.isPending||prepare.isPending||commit.isPending||review.isPending,done=!!result||reviewed;
+ function add(p:Sellable){
+  if(p.trackingMode==='serial'&&!p.serialItemId){setError(describeError(Error('Scan the replacement serial or IMEI.')));return;}
+  setSelected(prev=>{
+   if(p.serialItemId&&prev.some(x=>x.serialItemIds?.includes(p.serialItemId!)))return prev;
+   return prev.some(x=>x.variantId===p.variantId)?prev.map(x=>x.variantId===p.variantId?{...x,quantity:Math.min(100000,x.quantity+1),...(p.serialItemId?{serialItemIds:[...(x.serialItemIds??[]),p.serialItemId],serialNumbers:[...(x.serialNumbers??[]),p.serialNumber??p.serialItemId]}:{})}:x):[...prev,{...p,quantity:1,...(p.serialItemId?{serialItemIds:[p.serialItemId],serialNumbers:[p.serialNumber??p.serialItemId]}:{})}];
+  });
+ }
+ const scanSerial=useMutation({mutationFn:async()=>{
+  const v=await api.findVariantByCode(serialCode.trim(),order.storeId);
+  if(!v?.selectedSerialItem)throw Error('No available serial or IMEI matched at this store.');
+  return {variantId:v.id,productId:v.productId,productName:v.name,variantName:v.name,name:v.name,sku:v.sku,barcode:v.barcode??null,priceMinor:v.priceMinor,taxRateBps:v.taxRateBps??0,taxMode:v.taxMode,categoryId:null,trackStock:v.trackStock,allowBackorder:!!v.allowBackorder,trackingMode:v.trackingMode,serialItemId:v.selectedSerialItem.id,serialNumber:v.selectedSerialItem.identifier} satisfies Sellable;
+ },onSuccess:p=>{add(p);setSerialCode('');setError(null);},onError:e=>setError(describeError(e))});
+ const busy=quoteMutation.isPending||prepare.isPending||commit.isPending||review.isPending||scanSerial.isPending,done=!!result||reviewed;
  const locked=!!row||!!verified||busy;
- function add(p:Sellable){setSelected(prev=>prev.some(x=>x.variantId===p.variantId)?prev.map(x=>x.variantId===p.variantId?{...x,quantity:Math.min(100000,x.quantity+1)}:x):[...prev,{...p,quantity:1}]);}
  const savedTenders=saved?.request.replacement.tenders??(saved?.request.replacement.tender?[saved.request.replacement.tender]:[]);
  const payouts=saved?.request.expectedPayouts??verified?.refund.payouts??[];
  const replacementTenders=saved?savedTenders:plan?.tenders??[];
@@ -107,9 +120,9 @@ export function ExchangeDialog({order,open,onClose,pending}:{order:Order;open:bo
  {error?<Banner tone="danger" title={error.title}>{error.message}</Banner>:null}
  {corrupt?<Banner tone="danger" title="Saved exchange cannot be read">Do not settle again. Contact an authorized manager with the original reference.</Banner>:null}
  {!row?<><Banner tone="info" title="Verify before settlement">Replacement items must already be in stock. The system records the return and replacement together; it does not initiate card or UPI transfers.</Banner>
- <Panel title="Return items"><ul className="list">{order.lines.map(l=>{const remaining=l.quantity-(l.returnedQuantity??0);return <li key={l.id}><div><strong>{l.name}</strong><small style={{display:'block'}}>{remaining} returnable</small></div><Field label={'Return quantity — '+l.name}><Input type="number" min={0} max={remaining} step={1} value={qty[l.id]??0} disabled={locked||remaining===0} onChange={e=>setQty(prev=>({...prev,[l.id]:Math.max(0,Math.min(remaining,Math.floor(Number(e.target.value)||0)))}))}/></Field>{(qty[l.id]??0)>0?<Checkbox label={'Restock '+l.name} checked={restock[l.id]??true} disabled={locked} onChange={e=>setRestock(prev=>({...prev,[l.id]:e.target.checked}))}/>:null}</li>;})}</ul></Panel>
- <Panel title="Replacement products"><SearchInput icon={<Search size={16} aria-hidden />} aria-label="Search replacement products" placeholder="Search name, SKU or barcode" value={search} onChange={e=>setSearch(e.target.value)} disabled={locked}/>{!locked&&search.trim().length>=2?<ul className="list">{(products.data??[]).slice(0,20).map(p=><li key={p.variantId}><span>{p.name} · {p.sku}</span><Button size="sm" variant="secondary" onClick={()=>add(p)} disabled={selected.length+items.length>=50&&!selected.some(x=>x.variantId===p.variantId)}>Add</Button></li>)}</ul>:null}
- <ul className="list">{selected.map(p=><li key={p.variantId}><strong>{p.name}</strong><Field label={'Replacement quantity — '+p.name}><Input type="number" min={1} max={100000} step={1} value={p.quantity} disabled={locked} onChange={e=>setSelected(prev=>prev.map(x=>x.variantId===p.variantId?{...x,quantity:Math.max(1,Math.min(100000,Math.floor(Number(e.target.value)||1)))}:x))}/></Field><Button size="sm" variant="secondary" disabled={locked} onClick={()=>setSelected(prev=>prev.filter(x=>x.variantId!==p.variantId))}>Remove</Button></li>)}</ul>
+ <Panel title="Return items"><ul className="list">{order.lines.map(l=>{const remaining=l.quantity-(l.returnedQuantity??0);return <li key={l.id}><div><strong>{l.name}</strong><small style={{display:'block'}}>{remaining} returnable</small>{l.serials?.filter(s=>s.status==='sold').map(s=><Checkbox key={s.id} label={s.kind.toUpperCase()+' '+s.identifier} checked={(returnSerials[l.id]??[]).includes(s.id)} disabled={locked} onChange={e=>{const next=e.target.checked?[...(returnSerials[l.id]??[]),s.id]:(returnSerials[l.id]??[]).filter(id=>id!==s.id);setReturnSerials(prev=>({...prev,[l.id]:next}));setQty(prev=>({...prev,[l.id]:next.length}));}}/>)}</div><Field label={'Return quantity — '+l.name}><Input type="number" min={0} max={remaining} step={1} value={qty[l.id]??0} disabled={locked||remaining===0||!!l.serials?.length} onChange={e=>setQty(prev=>({...prev,[l.id]:Math.max(0,Math.min(remaining,Math.floor(Number(e.target.value)||0)))}))}/></Field>{(qty[l.id]??0)>0?<Checkbox label={'Restock '+l.name} checked={restock[l.id]??true} disabled={locked} onChange={e=>setRestock(prev=>({...prev,[l.id]:e.target.checked}))}/>:null}</li>;})}</ul></Panel>
+ <Panel title="Replacement products"><div className="row"><Field label="Replacement serial / IMEI"><Input value={serialCode} disabled={locked} onChange={e=>setSerialCode(e.target.value)}/></Field><Button disabled={locked||!serialCode.trim()} loading={scanSerial.isPending} onClick={()=>scanSerial.mutate()}>Add exact unit</Button></div><SearchInput icon={<Search size={16} aria-hidden />} aria-label="Search replacement products" placeholder="Search name, SKU or barcode" value={search} onChange={e=>setSearch(e.target.value)} disabled={locked}/>{!locked&&search.trim().length>=2?<ul className="list">{(products.data??[]).slice(0,20).map(p=><li key={p.variantId}><span>{p.name} · {p.sku}</span><Button size="sm" variant="secondary" onClick={()=>add(p)} disabled={selected.length+items.length>=50&&!selected.some(x=>x.variantId===p.variantId)}>Add</Button></li>)}</ul>:null}
+ <ul className="list">{selected.map(p=><li key={p.variantId}><strong>{p.name}{p.serialNumbers?.length?<small className="cell-sub">{p.serialNumbers.join(' · ')}</small>:null}</strong><Field label={'Replacement quantity — '+p.name}><Input type="number" min={1} max={100000} step={1} value={p.quantity} disabled={locked||p.trackingMode==='serial'} onChange={e=>setSelected(prev=>prev.map(x=>x.variantId===p.variantId?{...x,quantity:Math.max(1,Math.min(100000,Math.floor(Number(e.target.value)||1)))}:x))}/></Field><Button size="sm" variant="secondary" disabled={locked} onClick={()=>setSelected(prev=>prev.filter(x=>x.variantId!==p.variantId))}>Remove</Button></li>)}</ul>
  {products.isError?<small>Product search unavailable. Reconnect and try again.</small>:null}</Panel>
  <Field label="Exchange reason"><Input value={reason} maxLength={250} disabled={locked} onChange={e=>setReason(e.target.value)}/></Field>
  {verified?<><Button variant="secondary" disabled={busy} onClick={()=>{setVerified(null);setError(null);}}>Edit before settlement / refresh quote</Button>{expired?<Banner tone="warn" title="Quote expired">Do not settle. Refresh the quote first.</Banner>:null}<Field label="Replacement payment method"><Select value={method} disabled={busy} onChange={e=>setMethod(e.target.value as typeof method)}>{methods.map(m=><option key={m} value={m}>{tenderLabel[m]}</option>)}<option value="split">Split tender</option></Select></Field>{method==='split'?<><Field label="Replacement card amount"><Input value={card} disabled={busy} onChange={e=>setCard(e.target.value)}/></Field><Field label="Replacement UPI amount"><Input value={upi} disabled={busy} onChange={e=>setUpi(e.target.value)}/></Field><small>Cash is the rounded remainder.</small></>:null}{!plan?<Banner tone="warn" title="Check replacement payment amounts">The payment allocation must cover the exact quote.</Banner>:null}</>:null}</>:null}

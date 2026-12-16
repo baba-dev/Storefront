@@ -12,7 +12,7 @@ import { StorefrontApiError } from '../../lib/api';
 import type { CatalogImportProductInput } from '@storefront/contracts';
 import type {
   Api, AuditLogEntry, CashierReportRow, CatalogBulkPreviewRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
-  RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
+  RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, SerialItem, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
 import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
@@ -29,6 +29,7 @@ type DB = {
   inventoryCounts?: InventoryCount[];
   reorderPolicies?: Record<string,{reorderPoint:number;targetStock:number;leadTimeDays:number;safetyStock:number;preferredSupplierId?:string|null;enabled:boolean;snoozedUntil?:string|null}>;
   catalogVersions?:Record<string,number>;
+  serialItems?:SerialItem[];
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -255,7 +256,7 @@ export const demoApi: Api = {
     return fail(409, 'CONFLICT', 'Unable to allocate a barcode. Retry.');
   }, 'catalog:write'),
   updateVariant: (idv, body) => run(() => { const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found'); Object.assign(hit.v, body); return hit.v as Variant; }, 'catalog:write'),
-  findVariantByCode: (code) => run(() => {const matches=allVariants().filter(({v})=>[v.barcode,v.sku,...(v.barcodeAliases??[])].some(c=>c&&scanCodeKey(c)===scanCodeKey(code)));return matches.length===1?matches[0]!.v:null;}, 'catalog:read'),
+  findVariantByCode: (code,storeId) => run(() => {const serial=db.serialItems?.find(s=>s.identifier.toUpperCase()===code.trim().toUpperCase()&&s.status==='in_stock'&&(!storeId||s.storeId===storeId));if(serial){const found=findVariant(serial.variantId);return found?{...found.v,trackingMode:'serial' as const,selectedSerialItem:{id:serial.id,identifier:serial.identifier,kind:serial.kind,warrantyMonths:serial.warrantyMonths}}:null;}const matches=allVariants().filter(({v})=>[v.barcode,v.sku,...(v.barcodeAliases??[])].some(c=>c&&scanCodeKey(c)===scanCodeKey(code)));return matches.length===1?matches[0]!.v:null;}, 'catalog:read'),
   listImportJobs:()=>run(()=>[], 'catalog:write'),
   previewImport: (input: string | ImportRequest): Promise<ImportPreview> => run(() => {
     const parsed = parseImportRequest(input, {
@@ -510,6 +511,10 @@ export const demoApi: Api = {
     for(const variantId of body.variantIds){const found=findVariant(variantId)!;found.v.priceMinor=adjust(found.v.priceMinor,body.price);found.v.costMinor=adjust(found.v.costMinor??0,body.cost);if(body.categoryId!==undefined)found.p.categoryId=body.categoryId;if(body.status)found.p.active=body.status==='active';db.catalogVersions[variantId]=(db.catalogVersions[variantId]??0)+1;}
     const operationId=uid();db.idem[`bulk:${idempotencyKey}`]={hash:'',orderId:operationId};return {operationId,updatedCount:body.variantIds.length};
   },'catalog:price'),
+  listSerialItems: (storeId,variantId,status) => run(()=>(db.serialItems??[]).filter(s=>s.storeId===storeId&&(!variantId||s.variantId===variantId)&&(!status||s.status===status)),'inventory:read'),
+  registerSerialItems: (body) => run(()=>{db.serialItems??=[];const available=stock(body.storeId,body.variantId).onHand,active=db.serialItems.filter(s=>s.storeId===body.storeId&&s.variantId===body.variantId&&['in_stock','repair','returned'].includes(s.status)).length;if(active+body.identifiers.length>available)fail(409,'SERIAL_STOCK_MISMATCH','Identifiers cannot exceed on-hand stock.');const now=new Date().toISOString();for(const identifier of body.identifiers){if(db.serialItems.some(s=>s.identifier.toUpperCase()===identifier.toUpperCase()))fail(409,'CONFLICT','Identifier already exists.');db.serialItems.push({id:uid(),storeId:body.storeId,variantId:body.variantId,kind:body.kind,identifier,status:'in_stock',warrantyMonths:body.warrantyMonths,note:body.note??null,receivedAt:now,soldOrderId:null,soldAt:null,warrantyExpiresAt:null});}const found=findVariant(body.variantId);if(found)found.v.trackingMode='serial';},'inventory:write'),
+  updateSerialItem: (idv,body) => run(()=>{const item=db.serialItems?.find(s=>s.id===idv)??fail(404,'NOT_FOUND','Serial item not found.');if(item.status==='sold'&&body.status==='in_stock')fail(409,'SERIAL_RETURN_REQUIRED','Return through the order workflow.');if(body.status)item.status=body.status;if(body.note!==undefined)item.note=body.note;},'inventory:write'),
+  updateVariantTrackingMode: (idv,mode) => run(()=>{const found=findVariant(idv)??fail(404,'NOT_FOUND','Variant not found.');if(mode==='none'&&db.serialItems?.some(s=>s.variantId===idv&&s.status!=='retired'))fail(409,'SERIAL_TRACKING_IN_USE','Retire serials first.');found.v.trackingMode=mode;},'inventory:write'),
   adjustInventory: (body, key) => run(() => {
     const prior = db.idem[`adj:${key}`];
     if (prior) return stock(body.storeId, body.variantId);
@@ -601,6 +606,12 @@ export const demoApi: Api = {
       if (!demoOverrides.has(tok)) fail(403, 'MANAGER_APPROVAL_REQUIRED', 'Cashiers require manager approval for discounts.');
       demoOverrides.delete(tok);
     }
+    const requested=body.lines.flatMap(l=>l.serialItemIds??[]);
+    if(new Set(requested).size!==requested.length)fail(422,'DUPLICATE_SERIAL','Each exact unit may be sold once.');
+    for(const l of body.lines){const hit=findVariant(l.variantId),ids=l.serialItemIds??[];
+     if((hit?.v.trackingMode==='serial'?ids.length!==l.quantity:ids.length>0))fail(422,'SERIAL_REQUIRED','Scan each exact unit.');
+     if(ids.some(id=>!db.serialItems?.some(s=>s.id===id&&s.variantId===l.variantId&&s.storeId===session.storeId&&s.status==='in_stock')))fail(409,'SERIAL_UNAVAILABLE','Exact unit unavailable.');
+    }
     const catalogMap = new Map<string, SaleVariant>();
     for (const { p, v } of allVariants()) {
       if (!p.active) continue;
@@ -628,10 +639,11 @@ export const demoApi: Api = {
     const store = db.stores.find((s) => s.id === session.storeId);
     const fy = fiscalYearCode(Math.floor(Date.now() / 1000), db.org.fiscalYearStartMonth ?? 4, store?.timezone ?? 'Asia/Kolkata');
     const orderNum = formatOrderNumber(fy, store?.code || store?.name || 'DEMO', db.seq - 1000);
-    const lines = quoted!.lines.map((l) => ({
+    const lines = quoted!.lines.map((l,i) => ({
       id: uid(), variantId: l.variantId, name: l.nameSnapshot, sku: l.skuSnapshot ?? '',
       quantity: l.quantity, unitPriceMinor: l.unitPriceMinor, discountMinor: l.discountMinor,
       taxMinor: l.taxMinor, totalMinor: l.totalMinor, taxMode: l.taxMode, taxableMinor: l.taxableMinor, returnedQuantity: 0,
+      serials:(body.lines[i]?.serialItemIds??[]).map(id=>{const s=db.serialItems!.find(s=>s.id===id)!;return {id,identifier:s.identifier,kind:s.kind,status:'sold' as const,warrantyExpiresAt:s.warrantyMonths?new Date(Date.now()+s.warrantyMonths*30*86400000).toISOString():null};}),
     }));
     const order: Order = {
       id: uid(), number: orderNum, orderNumber: orderNum, storeId: session.storeId, registerSessionId: session.id,
@@ -665,6 +677,7 @@ export const demoApi: Api = {
     }
     db.orderCogs ??= {};
     db.orderCogs[order.id] = { total: orderCostTotal, items: itemCosts };
+    for(const l of lines)for(const serial of l.serials){const s=db.serialItems!.find(s=>s.id===serial.id)!;s.status='sold';s.soldOrderId=order.id;s.soldAt=order.createdAt;s.warrantyExpiresAt=serial.warrantyExpiresAt;}
     db.orders.unshift(order);
     db.idem[body.idempotencyKey] = { hash, orderId: order.id };
     return toReceipt(order);
@@ -684,6 +697,7 @@ export const demoApi: Api = {
     if (db.idem[key]) return order;
     for (const rl of body.lines) {
       const line = order.lines.find((l) => l.id === rl.orderLineId) ?? fail(422, 'VALIDATION_ERROR', 'Unknown line');
+      const ids=rl.serialItemIds??[];if(line.serials?.length?ids.length!==rl.quantity:ids.length>0)fail(422,'RETURN_SERIAL_REQUIRED','Select exact original units.');if(new Set(ids).size!==ids.length||ids.some(id=>!line.serials?.some(s=>s.id===id&&s.status==='sold')||!db.serialItems?.some(s=>s.id===id&&s.soldOrderId===order.id&&s.status==='sold')))fail(409,'SERIAL_UNAVAILABLE','Exact unit not eligible.');
       if (rl.quantity <= 0 || rl.quantity > line.quantity - (line.returnedQuantity ?? 0)) fail(422, 'RETURN_EXCEEDS_SOLD', 'Return quantity exceeds what was sold.', [{ path: ['lines'], message: 'Too many units' }]);
     }
     let refund = 0;
@@ -694,6 +708,7 @@ export const demoApi: Api = {
       const line = order.lines.find((l) => l.id === rl.orderLineId)!;
       const before = line.returnedQuantity ?? 0;
       line.returnedQuantity = before + rl.quantity;
+      for(const id of rl.serialItemIds??[]){const s=db.serialItems!.find(s=>s.id===id)!;s.status=(rl.restock??body.restock)?'in_stock':'returned';const old=line.serials!.find(s=>s.id===id)!;old.status='returned';}
       refund += Math.round(line.totalMinor * rl.quantity / line.quantity);
       const lineTotalCogs = orderCostRec?.items[line.id] ?? ((findVariant(line.variantId)?.v.costMinor ?? 0) * line.quantity);
       const rev = allocateReturnCogs(lineTotalCogs, line.quantity, before, rl.quantity);

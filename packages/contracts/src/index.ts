@@ -20,6 +20,7 @@ export const checkoutLineSchema = z.object({
   variantId: idSchema,
   quantity: z.number().int().positive().max(100000),
   discountMinor: z.number().int().nonnegative().optional(),
+  serialItemIds: z.array(idSchema).max(100).optional(),
 });
 
 export const tenderLineSchema = z.object({
