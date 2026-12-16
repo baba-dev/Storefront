@@ -113,4 +113,17 @@ describe('startBackgroundLoad', () => {
     await run;
     expect(isCatalogLoading('k-inflight')).toBe(false);
   });
+
+  it('keeps the rows already on screen when the very first background page fails', async () => {
+    const h = harness();
+    await startBackgroundLoad({
+      scopeKey: 'k-first-fail', isCurrent: () => true, toItems, publish: h.publish, persist: h.persist, readFallback: h.readFallback,
+      initialItems: [sellable('page-one-a'), sellable('page-one-b')],
+      stream: stream([], 0),
+    });
+    const last = h.published[h.published.length - 1]!;
+    expect(last.items.map((i) => i.variantId)).toEqual(['page-one-a', 'page-one-b']);
+    expect(last).toMatchObject({ complete: false });
+    expect(last.loadError).toBeTruthy();
+  });
 });

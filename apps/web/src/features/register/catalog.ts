@@ -52,6 +52,7 @@ type BackgroundLoad = {
   scopeKey: string; isCurrent: () => boolean; stream: AsyncGenerator<CatalogSnapshot>;
   publish: (result: CatalogResult) => void; persist: (items: Sellable[]) => Promise<void>;
   readFallback: () => Promise<Sellable[]>; toItems: (products: Product[]) => Sellable[];
+  /** Rows already on screen (the first page); kept if the next page fails before any snapshot arrives. */ initialItems?: Sellable[];
 };
 
 /**
@@ -63,7 +64,7 @@ export async function startBackgroundLoad(load: BackgroundLoad): Promise<void> {
   loadTokens.set(load.scopeKey, token);
   activeLoads.add(load.scopeKey);
   const live = () => loadTokens.get(load.scopeKey) === token && load.isCurrent();
-  let loaded: Sellable[] = [];
+  let loaded: Sellable[] = load.initialItems ?? [];
   try {
     for await (const snap of load.stream) {
       if (!live()) return;
@@ -106,7 +107,7 @@ async function loadCatalog(api: Api, scope: Scope, org: Organization | null, pub
       return { items, fromCache: false, cachedAt: null, complete: true, loadError: null };
     }
     void startBackgroundLoad({
-      scopeKey, isCurrent: () => true, stream, publish, persist, toItems,
+      scopeKey, isCurrent: () => true, stream, publish, persist, toItems, initialItems: items,
       readFallback: async () => (await readCatalogCache(scope)).rows.map(cacheRowToSellable),
     });
     return { items, fromCache: false, cachedAt: null, complete: false, loadError: null };
