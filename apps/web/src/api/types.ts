@@ -38,6 +38,7 @@ export type Variant = {
   trackingMode?: 'none'|'serial';
   batchTracking?: boolean;
   measurementMode?:'unit'|'weighted';quantityScale?:number;priceBasisQuantity?:number;quantityStep?:number;scalePlu?:string|null;selectedQuantity?:number;
+  isBundle?:boolean;
   selectedSerialItem?: {id:Id;identifier:string;kind:'serial'|'imei';warrantyMonths:number};
 };
 export type Product = {
@@ -58,6 +59,7 @@ export type SerialItem = {
   warrantyMonths:number;note:string|null;receivedAt:string;soldOrderId:Id|null;soldAt:string|null;warrantyExpiresAt:string|null;
   productName?:string;variantName?:string;sku?:string|null;
 };
+export type BundleDefinition={variantId:Id;productName:string;variantName:string;sku:string|null;priceMinor:Money;components:Array<{variantId:Id;productName:string;variantName:string;sku:string|null;quantity:number}>};
 export type InventoryBatch = {
   id:Id;storeId:Id;variantId:Id;batchNumber:string;expiryAt:string|null;quantity:number;status:'active'|'quarantined'|'exhausted';
   note:string|null;receivedAt:string;productName?:string;variantName?:string;sku?:string|null;
@@ -112,6 +114,7 @@ export type OrderLine = {
   quantityScale?:number;priceBasisQuantity?:number;unit?:string;
   batches?: {id:Id;batchNumber:string;quantity:number;returnedQuantity:number;expiryAt?:string|null}[];
   serials?: Array<{id:Id;identifier:string;kind:'serial'|'imei';status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyExpiresAt?:string|null}>;
+  bundleComponents?:Array<{variantId:Id;productName:string;variantName:string;sku:string|null;quantityPerBundle:number;totalQuantity:number}>;
 };
 export type Payment = {
   id: Id; method: TenderMethod; amountMinor: Money; changeMinor?: Money;
@@ -342,6 +345,9 @@ export interface Api {
   updateInventoryBatch(id:Id,body:{status?:'active'|'quarantined';expiryAt?:number|null;note?:string|null}):Promise<void>;
   updateVariantBatchTracking(id:Id,enabled:boolean):Promise<void>;
   updateVariantMeasurement(id:Id,body:{mode:'unit'}|{mode:'weighted';unit:'kg'|'l';scalePlu:string;quantityStep:number}):Promise<void>;
+  listBundles():Promise<BundleDefinition[]>;
+  updateBundle(id:Id,components:Array<{variantId:Id;quantity:number}>):Promise<BundleDefinition>;
+  disableBundle(id:Id):Promise<void>;
   adjustInventory(body: { storeId: Id; variantId: Id; delta: number; reason: string; note?: string; unitCostMinor?: Money;totalCostMinor?:Money }, idempotencyKey: Id): Promise<InventoryItem>;
   revalueInventory(body: { storeId: Id; variantId: Id; newUnitCostMinor: Money; reason: string }): Promise<InventoryItem>;
   createTransfer(body: { fromStoreId: Id; toStoreId: Id; lines: { variantId: Id; quantity: number }[] }, idempotencyKey: Id): Promise<Transfer>;

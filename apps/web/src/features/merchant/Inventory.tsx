@@ -19,6 +19,7 @@ import { InventoryReorder } from './InventoryReorder';
 import { InventorySerials } from './InventorySerials';
 import { InventoryBatches } from './InventoryBatches';
 import { InventoryWeighted } from './InventoryWeighted';
+import { InventoryBundles } from './InventoryBundles';
 
 type Row = { variantId: string; name: string; sku: string; barcode: string | null; onHand: number; threshold: number; track: boolean; avgCostMinor?: number; totalCostMinor?: number;measurementMode?:'unit'|'weighted';unit?:string;quantityScale?:number;quantityStep?:number;scalePlu?:string|null };
 const REASONS = [['received', 'Stock received'], ['damaged', 'Damaged'], ['lost', 'Lost / stolen'], ['correction', 'Count correction'], ['other', 'Other']] as const;
@@ -400,6 +401,7 @@ export function Inventory() {
         { id: 'serials', label: 'Serials & IMEI', panel: <InventorySerials storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
         { id: 'batches', label: 'Batches & expiry', panel: <InventoryBatches storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
         { id: 'weighted', label: 'Weighted & scales', panel: <InventoryWeighted items={rows} /> },
+        { id: 'bundles', label: 'Bundles', panel: <InventoryBundles storeId={storeId} /> },
         { id: 'transfers', label: 'Transfers', panel: <TransfersTab storeId={storeId} /> },
       ]} />
     </div>

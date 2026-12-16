@@ -11,7 +11,7 @@ import {
 import { StorefrontApiError } from '../../lib/api';
 import type { CatalogImportProductInput } from '@storefront/contracts';
 import type {
-  Api, AuditLogEntry, CashierReportRow, CatalogBulkPreviewRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
+  Api, AuditLogEntry, BundleDefinition, CashierReportRow, CatalogBulkPreviewRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
   RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, SerialItem, InventoryBatch, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
@@ -31,6 +31,7 @@ type DB = {
   catalogVersions?:Record<string,number>;
   serialItems?:SerialItem[];
   inventoryBatches?:InventoryBatch[];
+  bundles?:BundleDefinition[];
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -521,6 +522,9 @@ export const demoApi: Api = {
   updateInventoryBatch: (idv,body) => run(()=>{const batch=db.inventoryBatches?.find(b=>b.id===idv)??fail(404,'NOT_FOUND','Batch not found.');if(body.status)batch.status=body.status;if(body.expiryAt!==undefined)batch.expiryAt=body.expiryAt?new Date(body.expiryAt*1000).toISOString():null;if(body.note!==undefined)batch.note=body.note;},'inventory:write'),
   updateVariantBatchTracking: (idv,enabled) => run(()=>{const found=findVariant(idv)??fail(404,'NOT_FOUND','Variant not found.');if(enabled&&found.v.trackingMode==='serial')fail(409,'TRACKING_MODE_CONFLICT','Serial and batch tracking cannot be combined.');found.v.batchTracking=enabled;},'inventory:write'),
   updateVariantMeasurement: (idv,body) => run(()=>{const found=findVariant(idv)??fail(404,'NOT_FOUND','Variant not found.');const onHand=db.inventory.filter(i=>i.variantId===idv).reduce((n,i)=>n+i.onHand,0);if(onHand!==0&&(found.v.measurementMode??'unit')!==body.mode)fail(409,'MEASUREMENT_STOCK_EXISTS','Change measurement only when stock is zero.');if(body.mode==='weighted'&&(found.v.trackingMode==='serial'||found.v.batchTracking))fail(409,'TRACKING_MODE_CONFLICT','Weighted products cannot use serial or batch tracking.');Object.assign(found.v,body.mode==='weighted'?{measurementMode:'weighted' as const,unit:body.unit,quantityScale:1000,priceBasisQuantity:1000,quantityStep:body.quantityStep,scalePlu:body.scalePlu}:{measurementMode:'unit' as const,unit:'pcs',quantityScale:1,priceBasisQuantity:1,quantityStep:1,scalePlu:null});},'catalog:write'),
+  listBundles: () => run(()=>db.bundles??=[],'catalog:read'),
+  updateBundle: (idv,components) => run(()=>{const found=findVariant(idv)??fail(404,'NOT_FOUND','Bundle not found.');if(stock(db.stores[0]!.id,idv).onHand!==0)fail(409,'BUNDLE_STOCK_EXISTS','Bundle stock must be zero.');if(new Set(components.map(c=>c.variantId)).size!==components.length||components.some(c=>c.variantId===idv))fail(422,'INVALID_BUNDLE_COMPONENT','Invalid bundle components.');const rows=components.map(c=>{const hit=findVariant(c.variantId)??fail(404,'NOT_FOUND','Component not found.');if(!hit.v.trackStock||hit.v.isBundle||hit.v.trackingMode==='serial'||hit.v.batchTracking||hit.v.measurementMode==='weighted')fail(422,'INVALID_BUNDLE_COMPONENT','Component is not eligible.');return {...c,productName:hit.p.name,variantName:hit.v.name,sku:hit.v.sku};});found.v.isBundle=true;found.v.trackStock=false;const definition:BundleDefinition={variantId:idv,productName:found.p.name,variantName:found.v.name,sku:found.v.sku,priceMinor:found.v.priceMinor,components:rows};db.bundles??=[];db.bundles=db.bundles.filter(b=>b.variantId!==idv);db.bundles.push(definition);return definition;},'catalog:write'),
+  disableBundle: idv => run(()=>{const found=findVariant(idv)??fail(404,'NOT_FOUND','Bundle not found.');db.bundles=(db.bundles??[]).filter(b=>b.variantId!==idv);found.v.isBundle=false;found.v.trackStock=true;},'catalog:write'),
   adjustInventory: (body, key) => run(() => {
     const prior = db.idem[`adj:${key}`];
     if (prior) return stock(body.storeId, body.variantId);
@@ -649,6 +653,8 @@ export const demoApi: Api = {
       id: uid(), variantId: l.variantId, name: l.nameSnapshot, sku: l.skuSnapshot ?? '',
       quantity: l.quantity, unitPriceMinor: l.unitPriceMinor, discountMinor: l.discountMinor,
       taxMinor: l.taxMinor, totalMinor: l.totalMinor, taxMode: l.taxMode, taxableMinor: l.taxableMinor, returnedQuantity: 0,
+      quantityScale:l.quantityScale,priceBasisQuantity:l.priceBasisQuantity,unit:l.unitSnapshot,
+      bundleComponents:db.bundles?.find(b=>b.variantId===l.variantId)?.components.map(c=>({...c,quantityPerBundle:c.quantity,totalQuantity:c.quantity*l.quantity})),
       serials:(body.lines[i]?.serialItemIds??[]).map(id=>{const s=db.serialItems!.find(s=>s.id===id)!;return {id,identifier:s.identifier,kind:s.kind,status:'sold' as const,warrantyExpiresAt:s.warrantyMonths?new Date(Date.now()+s.warrantyMonths*30*86400000).toISOString():null};}),
     }));
     const order: Order = {
@@ -671,7 +677,9 @@ export const demoApi: Api = {
     const itemCosts: Record<string, number> = {};
     for (const l of lines) {
       const hit = findVariant(l.variantId)!;
-      if (hit.v.trackStock) {
+      const bundle=db.bundles?.find(b=>b.variantId===l.variantId);
+      if(bundle){let cost=0;for(const component of bundle.components){const m=move(session.storeId,component.variantId,-component.quantity*l.quantity,'bundle_sale',order.number);cost+=-m.costDeltaMinor;}orderCostTotal+=cost;itemCosts[l.id]=cost;}
+      else if (hit.v.trackStock) {
         const m = move(session.storeId, l.variantId, -l.quantity, 'sale', order.number);
         orderCostTotal += -m.costDeltaMinor;
         itemCosts[l.id] = -m.costDeltaMinor;
@@ -720,9 +728,8 @@ export const demoApi: Api = {
       const rev = allocateReturnCogs(lineTotalCogs, line.quantity, before, rl.quantity);
       if (rl.restock ?? body.restock) {
         cogsReversedTotal += rev;
-        byVariant[line.variantId] = (byVariant[line.variantId] ?? 0) + rev;
-        const unit = rev > 0 ? Math.round(rev / rl.quantity) : 0;
-        move(order.storeId, line.variantId, rl.quantity, 'return', order.number, undefined, unit, rev);
+        if(line.bundleComponents?.length){for(const component of line.bundleComponents){const quantity=component.quantityPerBundle*rl.quantity,cost=findVariant(component.variantId)?.v.costMinor??0,total=cost*quantity;byVariant[component.variantId]=(byVariant[component.variantId]??0)+total;move(order.storeId,component.variantId,quantity,'bundle_return',order.number,undefined,cost,total);}}
+        else{byVariant[line.variantId] = (byVariant[line.variantId] ?? 0) + rev;const unit = rev > 0 ? Math.round(rev / rl.quantity) : 0;move(order.storeId, line.variantId, rl.quantity, 'return', order.number, undefined, unit, rev);}
       }
     }
     if (cogsReversedTotal > 0) {
