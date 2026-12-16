@@ -1,8 +1,8 @@
 /**
  * All monetary values use currency minor units (e.g. paise/cents).
  * Floats are forbidden at the sales ledger boundary.
- * The first release supports whole-unit quantities; weighted goods
- * require a separately specified decimal-quantity contract.
+ * Quantities are integer base units. `priceBasisQuantity` converts them to a
+ * priced display unit (for example 750 grams at a 1000-gram price basis).
  */
 export type CartLine = Readonly<{
   variantId: string;
@@ -11,6 +11,7 @@ export type CartLine = Readonly<{
   discountMinor?: number;
   taxRateBps?: number;
   taxMode?: 'exclusive' | 'inclusive';
+  priceBasisQuantity?: number;
 }>;
 
 const assertMinor = (n: number, label: string): void => {
@@ -20,7 +21,11 @@ const assertMinor = (n: number, label: string): void => {
 export function calculateLine(line: CartLine) {
   if (!Number.isSafeInteger(line.quantity) || line.quantity <= 0) throw new RangeError('quantity must be a positive integer');
   assertMinor(line.unitPriceMinor, 'unitPriceMinor');
-  const subtotalMinor = line.unitPriceMinor * line.quantity;
+  const basis=line.priceBasisQuantity??1;
+  if(!Number.isSafeInteger(basis)||basis<=0)throw new RangeError('priceBasisQuantity must be a positive integer');
+  const subtotalBig=(BigInt(line.unitPriceMinor)*BigInt(line.quantity)+BigInt(basis)/2n)/BigInt(basis);
+  if(subtotalBig>BigInt(Number.MAX_SAFE_INTEGER))throw new RangeError('subtotalMinor must be a nonnegative safe integer');
+  const subtotalMinor = Number(subtotalBig);
   assertMinor(subtotalMinor, 'subtotalMinor');
   const discountMinor = line.discountMinor ?? 0;
   assertMinor(discountMinor, 'discountMinor');

@@ -31,6 +31,10 @@ export async function post<T>(api: APIRequestContext, path: string, data: unknow
   expect(response.status(), await fail(response)).toBe(expected);
   return (await response.json()) as T;
 }
+export async function put<T>(api: APIRequestContext,path:string,data:unknown,merchant:Merchant,expected=200):Promise<T>{
+  const response=await api.put(prefix+path,{data,headers:{'x-csrf-token':merchant.csrfToken}});
+  expect(response.status(),await fail(response)).toBe(expected);return await response.json() as T;
+}
 export async function get<T>(api: APIRequestContext, path: string, expected = 200): Promise<T> {
   const response = await api.get(prefix + path);
   expect(response.status(), await fail(response)).toBe(expected);

@@ -42,6 +42,7 @@ export type Variant = {
   currency: string; trackStock: boolean | number;
   trackingMode?: 'none'|'serial';
   batchTracking?: boolean;
+  measurementMode?:'unit'|'weighted';quantityScale?:number;priceBasisQuantity?:number;quantityStep?:number;scalePlu?:string|null;selectedQuantity?:number;
   selectedSerialItem?: { id:string; identifier:string; kind:'serial'|'imei'; warrantyMonths:number };
 };
 export type ExistingSkuMode = 'strict' | 'ignore' | 'update';
@@ -139,6 +140,7 @@ export type SaleOrderLine = {
   id: string; variantId: string | null; name: string; sku: string | null; quantity: number;
   unitPriceMinor: MoneyMinor; discountMinor: MoneyMinor; taxMinor: MoneyMinor; totalMinor: MoneyMinor;
   taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: MoneyMinor; returnedQuantity?: number;
+  quantityScale?:number;priceBasisQuantity?:number;unit?:string;
 };
 export type SaleOrderDetail = SaleOrderSummary & {
   cashierId: string; cashierEmail?: string | null; customerTaxId?: string | null; items: SaleOrderLine[];

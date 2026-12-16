@@ -97,16 +97,17 @@ export function ExchangeDialog({order,open,onClose,pending}:{order:Order;open:bo
   const body=decode(current);await exchangeApi.review(order.id,{idempotencyKey:body.idempotencyKey,resolution,note:reviewNote.trim()});await finishPendingReturn(current);
  },onSuccess:()=>{setReviewed(true);setError(null);invalidate();},onError:e=>setError(describeError(e))});
  function add(p:Sellable){
+  if(p.measurementMode==='weighted'&&!p.selectedQuantity){setError(describeError(Error('Scan the replacement scale barcode.')));return;}
   if(p.trackingMode==='serial'&&!p.serialItemId){setError(describeError(Error('Scan the replacement serial or IMEI.')));return;}
   setSelected(prev=>{
    if(p.serialItemId&&prev.some(x=>x.serialItemIds?.includes(p.serialItemId!)))return prev;
-   return prev.some(x=>x.variantId===p.variantId)?prev.map(x=>x.variantId===p.variantId?{...x,quantity:Math.min(100000,x.quantity+1),...(p.serialItemId?{serialItemIds:[...(x.serialItemIds??[]),p.serialItemId],serialNumbers:[...(x.serialNumbers??[]),p.serialNumber??p.serialItemId]}:{})}:x):[...prev,{...p,quantity:1,...(p.serialItemId?{serialItemIds:[p.serialItemId],serialNumbers:[p.serialNumber??p.serialItemId]}:{})}];
+   return prev.some(x=>x.variantId===p.variantId)?prev.map(x=>x.variantId===p.variantId?{...x,quantity:Math.min(100000,x.quantity+(p.selectedQuantity??1)),...(p.serialItemId?{serialItemIds:[...(x.serialItemIds??[]),p.serialItemId],serialNumbers:[...(x.serialNumbers??[]),p.serialNumber??p.serialItemId]}:{})}:x):[...prev,{...p,quantity:p.selectedQuantity??1,...(p.serialItemId?{serialItemIds:[p.serialItemId],serialNumbers:[p.serialNumber??p.serialItemId]}:{})}];
   });
  }
  const scanSerial=useMutation({mutationFn:async()=>{
   const v=await api.findVariantByCode(serialCode.trim(),order.storeId);
-  if(!v?.selectedSerialItem)throw Error('No available serial or IMEI matched at this store.');
-  return {variantId:v.id,productId:v.productId,productName:v.name,variantName:v.name,name:v.name,sku:v.sku,barcode:v.barcode??null,priceMinor:v.priceMinor,taxRateBps:v.taxRateBps??0,taxMode:v.taxMode,categoryId:null,trackStock:v.trackStock,allowBackorder:!!v.allowBackorder,trackingMode:v.trackingMode,serialItemId:v.selectedSerialItem.id,serialNumber:v.selectedSerialItem.identifier} satisfies Sellable;
+  if(!v||(!v.selectedSerialItem&&!v.selectedQuantity))throw Error('No exact unit or scale barcode matched at this store.');
+  return {variantId:v.id,productId:v.productId,productName:v.name,variantName:v.name,name:v.name,sku:v.sku,barcode:v.barcode??null,priceMinor:v.priceMinor,taxRateBps:v.taxRateBps??0,taxMode:v.taxMode,categoryId:null,trackStock:v.trackStock,allowBackorder:!!v.allowBackorder,trackingMode:v.trackingMode,measurementMode:v.measurementMode,quantityScale:v.quantityScale,priceBasisQuantity:v.priceBasisQuantity,quantityStep:v.quantityStep,unit:v.unit,selectedQuantity:v.selectedQuantity,serialItemId:v.selectedSerialItem?.id,serialNumber:v.selectedSerialItem?.identifier} satisfies Sellable;
  },onSuccess:p=>{add(p);setSerialCode('');setError(null);},onError:e=>setError(describeError(e))});
  const busy=quoteMutation.isPending||prepare.isPending||commit.isPending||review.isPending||scanSerial.isPending,done=!!result||reviewed;
  const locked=!!row||!!verified||busy;

@@ -264,6 +264,8 @@ export const liveApi: Api = {
   findVariantByCode: async (code,storeId) => {
     const serial=await one<ServerVariant|null>('/api/v1/inventory/serials/lookup'+qs({code,storeId}));
     if(serial)return normalizeVariant(serial);
+    const weighted=await one<ServerVariant|null>('/api/v1/inventory/scale-lookup'+qs({code}));
+    if(weighted)return normalizeVariant(weighted);
     const found = await many<ServerVariant>('/api/v1/variants' + qs({ barcode: code }));
     return found.length === 1 ? normalizeVariant(found[0]!) : null;
   },
@@ -425,6 +427,7 @@ export const liveApi: Api = {
   registerInventoryBatch: async body => {await one('/api/v1/inventory/batches',{method:'POST',json:body});},
   updateInventoryBatch: async (id,body) => {await one('/api/v1/inventory/batches/'+id,{method:'PATCH',json:body});},
   updateVariantBatchTracking: async (id,enabled) => {await one('/api/v1/catalog/variants/'+id+'/batch-tracking',{method:'PUT',json:{enabled}});},
+  updateVariantMeasurement: async (id,body) => {await one('/api/v1/catalog/variants/'+id+'/measurement',{method:'PUT',json:body});},
   adjustInventory: async (body, idempotencyKey) => {
     const result = await one<{ balance?: { quantity: number; avgCostMinor?: number; totalCostMinor?: number } }>('/api/v1/inventory/adjustments',
       { method: 'POST', json: body, idempotencyKey });

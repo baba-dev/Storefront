@@ -18,8 +18,9 @@ import { InventoryCounts } from './InventoryCounts';
 import { InventoryReorder } from './InventoryReorder';
 import { InventorySerials } from './InventorySerials';
 import { InventoryBatches } from './InventoryBatches';
+import { InventoryWeighted } from './InventoryWeighted';
 
-type Row = { variantId: string; name: string; sku: string; barcode: string | null; onHand: number; threshold: number; track: boolean; avgCostMinor?: number; totalCostMinor?: number };
+type Row = { variantId: string; name: string; sku: string; barcode: string | null; onHand: number; threshold: number; track: boolean; avgCostMinor?: number; totalCostMinor?: number;measurementMode?:'unit'|'weighted';unit?:string;quantityScale?:number;quantityStep?:number;scalePlu?:string|null };
 const REASONS = [['received', 'Stock received'], ['damaged', 'Damaged'], ['lost', 'Lost / stolen'], ['correction', 'Count correction'], ['other', 'Other']] as const;
 
 function useRows(storeId: string | null): { rows: Row[]; query: ReturnType<typeof useQuery<InventoryItem[]>>; ready: boolean } {
@@ -32,6 +33,7 @@ function useRows(storeId: string | null): { rows: Row[]; query: ReturnType<typeo
       variantId: v.id, name: p.variants.length > 1 ? `${p.name} — ${v.name}` : p.name, sku: v.sku, barcode: v.barcode ?? null,
       onHand: stock.get(v.id)?.onHand ?? 0, threshold: stock.get(v.id)?.lowStockThreshold ?? 5, track: v.trackStock,
       avgCostMinor: stock.get(v.id)?.avgCostMinor, totalCostMinor: stock.get(v.id)?.totalCostMinor,
+      measurementMode:v.measurementMode??'unit',unit:v.unit??'pcs',quantityScale:v.quantityScale??1,quantityStep:v.quantityStep??1,scalePlu:v.scalePlu??null,
     })));
   }, [products.data, inv.data]);
   return { rows, query: inv, ready: products.isSuccess && inv.isSuccess };
@@ -53,9 +55,10 @@ function AdjustDialog({ row, storeId, onClose }: { row: Row | null; storeId: str
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
   if (!row) return null;
-  const n = Math.floor(Number(qty));
+  const scale=row.quantityScale??1,step=row.quantityStep??1,weighted=row.measurementMode==='weighted';
+  const n = weighted?Math.round(Number(qty)*scale/step)*step:Math.floor(Number(qty));
   const threshNum = Math.floor(Number(threshold));
-  const validQty = qty.trim() === '' || (Number.isInteger(n) && n > 0 && n < 1_000_000);
+  const validQty = qty.trim() === '' || (Number.isInteger(n) && n > 0 && n < 100_000_000);
   const validThresh = Number.isInteger(threshNum) && threshNum >= 0 && threshNum < 1_000_000;
   const thresholdChanged = validThresh && threshNum !== row.threshold;
   const hasStockDelta = qty.trim() !== '' && Number.isInteger(n) && n > 0 && n < 1_000_000;
@@ -69,7 +72,7 @@ function AdjustDialog({ row, storeId, onClose }: { row: Row | null; storeId: str
         await api.adjustInventory({
           storeId, variantId: row.variantId, delta, reason,
           note: note.trim() || undefined,
-          ...(unitCostMinor !== undefined && unitCostMinor !== null ? { unitCostMinor } : {}),
+          ...(unitCostMinor !== undefined && unitCostMinor !== null ? weighted?{unitCostMinor:Math.round(unitCostMinor/scale),totalCostMinor:Math.round(unitCostMinor*n/scale)}:{ unitCostMinor } : {}),
         }, key);
       }
       if (thresholdChanged) {
@@ -81,12 +84,12 @@ function AdjustDialog({ row, storeId, onClose }: { row: Row | null; storeId: str
     } catch (e) { setError(describeError(e)); if (!isOutcomeUnknown(e)) setKey(newId()); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={onClose} title={`Adjust stock — ${row.name}`} description={`Currently ${row.onHand} on hand. Every change is recorded in the audit ledger.`} dismissible={!busy}
+    <Dialog open onClose={onClose} title={`Adjust stock — ${row.name}`} description={`Currently ${weighted?`${row.onHand/scale} ${row.unit}`:`${row.onHand} on hand`}. Every change is recorded in the audit ledger.`} dismissible={!busy}
       footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button loading={busy} disabled={!validQty || !validThresh || invalidCost || (!hasStockDelta && !thresholdChanged)} onClick={submit}>{hasStockDelta ? `Record ${delta > 0 ? `+${delta}` : delta}` : 'Save threshold'}</Button></>}>
       <div className="stack">
         {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
         <div className="sf-form-grid"><Field label="Change"><Select value={dir} onChange={(e) => { setDir(e.target.value as 'add' | 'remove'); setReason(e.target.value === 'add' ? 'received' : 'damaged'); }}><option value="add">Add stock</option><option value="remove">Remove stock</option></Select></Field>
-          <Field label="Quantity" hint="Leave blank to update threshold only" error={qty && !validQty ? 'Enter a whole number above 0' : undefined}><Input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} data-autofocus /></Field></div>
+          <Field label={weighted?`Quantity (${row.unit})`:'Quantity'} hint="Leave blank to update threshold only" error={qty && !validQty ? `Enter a valid ${weighted?'fractional':'whole'} quantity above 0` : undefined}><Input inputMode={weighted?'decimal':'numeric'} value={qty} onChange={(e) => setQty(e.target.value)} data-autofocus /></Field></div>
         <div className="sf-form-grid">
           <Field label="Reason"><Select value={reason} onChange={(e) => setReason(e.target.value)}>{REASONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
           <Field label="Low-stock alert at" error={!validThresh ? 'Enter 0 or higher' : undefined}><Input inputMode="numeric" value={threshold} onChange={(e) => setThreshold(e.target.value)} /></Field>
@@ -117,7 +120,7 @@ function StockTab({ storeId }: { storeId: string }) {
         <DataGrid caption="Stock on hand" rows={list} rowKey={(r) => r.variantId} emptyTitle="No stock-tracked products" emptyBody="Turn on “Track stock” for a product to manage its inventory here."
           columns={[
             { key: 'n', header: 'Item', sortValue: (r) => r.name, render: (r) => <><span className="cell-strong">{r.name}</span><span className="cell-sub">{r.sku}</span></> },
-            { key: 'o', header: 'On hand', align: 'right', sortValue: (r) => r.onHand, render: (r) => r.onHand },
+            { key: 'o', header: 'On hand', align: 'right', sortValue: (r) => r.onHand, render: (r) => r.measurementMode==='weighted'?`${r.onHand/(r.quantityScale??1000)} ${r.unit}`:r.onHand },
             { key: 's', header: 'Status', render: (r) => r.onHand <= 0 ? <StatusBadge tone="danger">Out of stock</StatusBadge> : r.onHand <= r.threshold ? <StatusBadge tone="warn">Low stock</StatusBadge> : <StatusBadge tone="success">In stock</StatusBadge> },
             { key: 'a', header: 'Actions', align: 'right', render: (r) => can('inventory:write') ? <Button size="sm" variant="secondary" icon={<SlidersHorizontal size={16} aria-hidden />} onClick={() => setAdjust(r)}>Adjust</Button> : <span className="muted">View only</span> },
           ]} />
@@ -396,6 +399,7 @@ export function Inventory() {
         { id: 'stocktake', label: 'Counts', panel: <InventoryCounts storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
         { id: 'serials', label: 'Serials & IMEI', panel: <InventorySerials storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
         { id: 'batches', label: 'Batches & expiry', panel: <InventoryBatches storeId={storeId} items={rows.map(r=>({variantId:r.variantId,name:r.name,sku:r.sku,onHand:r.onHand}))} /> },
+        { id: 'weighted', label: 'Weighted & scales', panel: <InventoryWeighted items={rows} /> },
         { id: 'transfers', label: 'Transfers', panel: <TransfersTab storeId={storeId} /> },
       ]} />
     </div>

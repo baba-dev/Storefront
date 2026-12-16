@@ -23,7 +23,7 @@ export function InventoryCounts({storeId,items}:{storeId:string;items:CountItem[
   const [values,setValues]=useState<Record<string,string>>({}),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
   const [rejecting,setRejecting]=useState(false),[rejectNote,setRejectNote]=useState('');
   const canApprove=me?.role==='owner'||me?.role==='manager';
-  useEffect(()=>{setValues(Object.fromEntries((detail.data?.lines??[]).filter(l=>l.countedQuantity!==null).map(l=>[l.variantId,String(l.countedQuantity)])));},[detail.data]);
+  useEffect(()=>{setValues(Object.fromEntries((detail.data?.lines??[]).filter(l=>l.countedQuantity!==null).map(l=>[l.variantId,String(Number(l.countedQuantity)/(l.quantityScale??1))])));},[detail.data]);
   const visible=useMemo(()=>items.filter(i=>`${i.name} ${i.sku}`.toLowerCase().includes(search.trim().toLowerCase())),[items,search]);
   const refresh=async(id?:string)=>{await Promise.all([qc.invalidateQueries({queryKey:['inventory-counts',storeId]}),qc.invalidateQueries({queryKey:['inventory-count',id??selected]}),qc.invalidateQueries({queryKey:['inventory-full']})]);};
   const create=async()=>{
@@ -34,7 +34,7 @@ export function InventoryCounts({storeId,items}:{storeId:string;items:CountItem[
   const save=async(throwOnFailure=false)=>{
     const d=detail.data;if(!d?.lines)return;
     setBusy(true);setError(null);
-    try{for(const line of d.lines){const raw=values[line.variantId];if(raw!==undefined&&raw!==''&&Number.isInteger(Number(raw))&&Number(raw)>=0&&Number(raw)!==line.countedQuantity)await api.setInventoryCountLine(d.id,line.variantId,Number(raw));}await refresh(d.id);toast.show('Count progress saved.');}
+    try{for(const line of d.lines){const raw=values[line.variantId],scale=line.quantityScale??1,step=line.quantityStep??1,counted=Math.round(Number(raw)*scale/step)*step;if(raw!==undefined&&raw!==''&&Number.isInteger(counted)&&counted>=0&&counted!==line.countedQuantity)await api.setInventoryCountLine(d.id,line.variantId,counted);}await refresh(d.id);toast.show('Count progress saved.');}
     catch(e){setError(describeError(e).message);if(throwOnFailure)throw e;}finally{setBusy(false);}
   };
   const transition=async(action:'submit'|'approve'|'reject')=>{
@@ -59,9 +59,9 @@ export function InventoryCounts({storeId,items}:{storeId:string;items:CountItem[
       </Panel>
       <Panel flush><DataGrid caption="Count lines" rows={count.lines??[]} rowKey={l=>l.variantId} columns={[
         {key:'i',header:'Item',render:l=><><span className="cell-strong">{l.productName}{l.variantName!=='Default'?` — ${l.variantName}`:''}</span><span className="cell-sub">{l.sku??'—'}</span></>},
-        {key:'e',header:'Opening snapshot',align:'right',render:l=>count.status==='draft'?<span className="muted">Hidden while counting</span>:l.expectedQuantity},
-        {key:'c',header:'Counted',align:'right',render:l=>count.status==='draft'?<Input aria-label={`Counted quantity for ${l.productName}`} inputMode="numeric" style={{width:110,textAlign:'right'}} value={values[l.variantId]??''} onChange={e=>setValues({...values,[l.variantId]:e.target.value})}/>:l.countedQuantity},
-        {key:'d',header:'Discrepancy',align:'right',render:l=>{const n=count.status==='draft'?null:l.discrepancyQuantity;return n===null?<span className="muted">Blind</span>:<strong style={{color:n===0?undefined:n<0?'var(--danger)':'var(--success)'}}>{n>0?`+${n}`:n}</strong>;}},
+        {key:'e',header:'Opening snapshot',align:'right',render:l=>count.status==='draft'?<span className="muted">Hidden while counting</span>:`${(l.expectedQuantity??0)/(l.quantityScale??1)}${(l.quantityScale??1)>1?` ${l.unit??''}`:''}`},
+        {key:'c',header:'Counted',align:'right',render:l=>count.status==='draft'?<Input aria-label={`Counted quantity for ${l.productName}`} inputMode={(l.quantityScale??1)>1?'decimal':'numeric'} style={{width:110,textAlign:'right'}} value={values[l.variantId]??''} onChange={e=>setValues({...values,[l.variantId]:e.target.value})}/>:`${Number(l.countedQuantity)/(l.quantityScale??1)}${(l.quantityScale??1)>1?` ${l.unit??''}`:''}`},
+        {key:'d',header:'Discrepancy',align:'right',render:l=>{const n=count.status==='draft'?null:l.discrepancyQuantity;return n===null?<span className="muted">Blind</span>:<strong style={{color:n===0?undefined:n<0?'var(--danger)':'var(--success)'}}>{n>0?'+':''}{n/(l.quantityScale??1)}{(l.quantityScale??1)>1?` ${l.unit??''}`:''}</strong>;}},
       ]}/></Panel>
       {count.status==='draft'?<div className="toolbar"><Button variant="secondary" loading={busy} onClick={()=>void save()}>Save progress</Button><Button loading={busy} onClick={()=>void transition('submit')}>Save & submit for approval</Button></div>:null}
       {count.status==='submitted'&&canApprove?<div className="toolbar"><Button variant="secondary" onClick={()=>setRejecting(true)}>Reject</Button><Button loading={busy} onClick={()=>void transition('approve')}>Approve & post discrepancies</Button></div>:null}

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Minus, Percent, Pause, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Banner, Button, Combobox, Dialog, Field, IconButton, Input, NumericKeypad, Popover, Select } from '@storefront/ui';
-import { cartItemCount, estimateTotals, useCart, type CartLine } from '../../state/cart';
+import { cartItemCount, displayQuantity,estimateTotals,lineGrossMinor,useCart, type CartLine } from '../../state/cart';
 import { useMoney } from '../../components/useMoney';
 import { parseMajor } from '../../lib/money';
 import { useSession } from '../../state/session';
@@ -14,11 +14,13 @@ function QuantityDialog({ line, limit, onClose }: { line: CartLine | null; limit
   const setQty = useCart((s) => s.setQty);
   const [digits, setDigits] = useState('');
   if (!line) return null;
-  const n = digits ? Number(digits) : line.quantity;
+  const scale=line.quantityScale??1,step=line.quantityStep??1;
+  const shown=digits?Number(digits):line.quantity/scale;
+  const n=Math.round(shown*scale/step)*step;
   return (
     <Dialog open onClose={onClose} title={`Quantity — ${line.name}`}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!digits || n < 1 || !quantityAllowed(line.quantity,n,limit)} onClick={() => { setQty(line.variantId, n); onClose(); }}>Set to {n}</Button></>}>
-      <div className="stack"><div className="pay-amount"><strong data-testid="qty-display">{n}</strong></div>{limit!==undefined?<small role="status">{limit} available at this store</small>:null}<NumericKeypad value={digits} onChange={setDigits} maxLength={5} /></div>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!digits || n < step || !quantityAllowed(line.quantity,n,limit)} onClick={() => { setQty(line.variantId, n); onClose(); }}>Set to {line.measurementMode==='weighted'?`${n/scale} ${line.unit}`:n}</Button></>}>
+      <div className="stack"><div className="pay-amount"><strong data-testid="qty-display">{line.measurementMode==='weighted'?`${shown||0} ${line.unit}`:n}</strong></div>{limit!==undefined?<small role="status">{limit/scale} {line.unit??'pcs'} available at this store</small>:null}{line.measurementMode==='weighted'?<Field label={`Quantity (${line.unit})`}><Input inputMode="decimal" value={digits} onChange={e=>setDigits(e.target.value)} data-autofocus/></Field>:<NumericKeypad value={digits} onChange={setDigits} maxLength={5} />}</div>
     </Dialog>
   );
 }
@@ -28,7 +30,7 @@ function LineDiscount({ line }: { line: CartLine }) {
   const { currency, locale, fmt } = useMoney();
   const [kind, setKind] = useState<'amount' | 'percent'>('amount');
   const [val, setVal] = useState('');
-  const gross = line.unitPriceMinor * line.quantity;
+  const gross = lineGrossMinor(line);
   const minor = kind === 'percent' ? (Number(val) >= 0 && Number(val) <= 100 && val ? Math.round(gross * Number(val) / 100) : null) : parseMajor(val || '0', currency, locale);
   return (
     <Popover label={`Discount for ${line.name}`} triggerClassName="sf-btn sf-btn-ghost sf-btn-sm" trigger={<><Percent size={14} aria-hidden />{line.discountMinor ? `−${fmt(line.discountMinor)}` : 'Discount'}<span className="sf-sr-only"> for {line.name}</span></>}>
@@ -126,14 +128,14 @@ export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, b
             return (
               <li key={l.variantId} className="cart-line" data-testid="cart-line">
                 <div className="cart-line-top">
-                  <div><div className="cart-line-name">{l.name}</div><small>{l.sku} · {fmt(l.unitPriceMinor)} each</small>{l.serialNumbers?.length?<small className="cell-sub">{l.serialNumbers.map(s=>`Serial ${s}`).join(' · ')}</small>:null}</div>
-                  <strong className="mono">{fmt(l.unitPriceMinor * l.quantity - l.discountMinor)}</strong>
+                  <div><div className="cart-line-name">{l.name}</div><small>{l.sku} · {fmt(l.unitPriceMinor)} per {l.measurementMode==='weighted'?l.unit:'item'}</small>{l.serialNumbers?.length?<small className="cell-sub">{l.serialNumbers.map(s=>`Serial ${s}`).join(' · ')}</small>:null}</div>
+                  <strong className="mono">{fmt(lineGrossMinor(l) - l.discountMinor)}</strong>
                 </div>
                 <div className="row-between">
                   <div className="qty" role="group" aria-label={`Quantity for ${l.name}`}>
-                    <button type="button" aria-label={`Decrease quantity of ${l.name}`} onClick={() => cart.setQty(l.variantId, l.quantity - 1)}><Minus size={18} aria-hidden /></button>
-                    <button type="button" className="qty-value" aria-label={`Quantity ${l.quantity}. Edit`} disabled={l.trackingMode==='serial'} onClick={() => setQtyLine(l)}>{l.quantity}</button>
-                    <button type="button" aria-label={`Increase quantity of ${l.name}`} disabled={l.trackingMode==='serial'||!quantityAllowed(l.quantity,l.quantity+1,avail)} title={l.trackingMode==='serial'?'Scan another serial or IMEI':''} onClick={() => cart.setQty(l.variantId, l.quantity + 1)}><Plus size={18} aria-hidden /></button>
+                    <button type="button" aria-label={`Decrease quantity of ${l.name}`} onClick={() => cart.setQty(l.variantId, l.quantity - (l.quantityStep??1))}><Minus size={18} aria-hidden /></button>
+                    <button type="button" className="qty-value" aria-label={`Quantity ${displayQuantity(l)}. Edit`} disabled={l.trackingMode==='serial'} onClick={() => setQtyLine(l)}>{displayQuantity(l)}</button>
+                    <button type="button" aria-label={`Increase quantity of ${l.name}`} disabled={l.trackingMode==='serial'||!quantityAllowed(l.quantity,l.quantity+(l.quantityStep??1),avail)} title={l.trackingMode==='serial'?'Scan another serial or IMEI':''} onClick={() => cart.setQty(l.variantId, l.quantity + (l.quantityStep??1))}><Plus size={18} aria-hidden /></button>
                   </div>
                   <div className="row" style={{ gap: 2 }}><LineDiscount line={l} /><IconButton compact label={`Remove ${l.name}`} onClick={() => cart.remove(l.variantId)}><Trash2 size={17} /></IconButton></div>
                 </div>

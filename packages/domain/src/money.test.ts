@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { calculateCart, calculateLine, fiscalYearCode, formatOrderNumber, roundCashMinor } from './money';
 
 describe('money invariants', () => {
+  it('prices weighted base units with fixed-point rounding',()=>{
+    expect(calculateLine({variantId:'kg',quantity:750,priceBasisQuantity:1000,unitPriceMinor:20000})).toMatchObject({subtotalMinor:15000,totalMinor:15000});
+    expect(calculateLine({variantId:'kg',quantity:1,priceBasisQuantity:1000,unitPriceMinor:155})).toMatchObject({subtotalMinor:0});
+  });
   it('calculates integer minor-unit totals', () => {
     expect(calculateLine({ variantId: 'a', unitPriceMinor: 1000, quantity: 2, discountMinor: 100, taxRateBps: 1000 }))
       .toEqual({ subtotalMinor: 2000, discountMinor: 100, taxMinor: 190, totalMinor: 2090 });
