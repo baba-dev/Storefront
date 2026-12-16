@@ -24,3 +24,11 @@ Apply `0042_inventory_counts.sql` only through the protected migration workflow.
 - Velocity uses completed/returned order line quantities from the previous 30 days. It is a retail hint, not a forecast or ERP demand plan.
 - Low-stock alerts are in-app, permission-scoped, and can be snoozed for up to 30 days.
 - No purchase order is created, approved, sent, or paid automatically. CSV export is deliberately review-first.
+
+## N3 bulk catalog editor
+
+- Bulk edits accept at most 500 variants and require catalog price permission.
+- Percentage and exact price/cost changes use integer minor units; no browser-provided resulting amount is trusted.
+- The server returns a row-by-row preview with catalog versions. Commit is idempotent and all-or-nothing.
+- A concurrent item edit invalidates the preview through `CATALOG_BULK_STALE`; no partial catalog update is committed.
+- Category and active/archive changes are catalog concerns only. Stock, prior sale snapshots, WAC balances and accounting history are untouched.

@@ -96,6 +96,11 @@ export type ReorderSuggestion = {
   suggestedQuantity: number; preferredSupplierId: string | null; enabled: boolean | number; alert: boolean;
   snoozedUntil?: UnixSeconds | null;
 };
+export type CatalogBulkPreviewRow = {
+  variantId: string; catalogVersion: number; productId: string; productName: string; variantName: string; sku: string | null;
+  priceMinor: MoneyMinor; newPriceMinor: MoneyMinor; costMinor: MoneyMinor; newCostMinor: MoneyMinor;
+  categoryId: string | null; newCategoryId: string | null; status: 'active'|'archived'; newStatus: 'active'|'archived';
+};
 export type Customer = {
   id: string; name: string; email: string | null; phone: string | null;
   notes: string | null; taxId?: string | null; createdAt?: UnixSeconds;
