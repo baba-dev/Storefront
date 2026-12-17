@@ -13,7 +13,11 @@ const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}
 
 export const GOOD_TOKEN = 'g'.repeat(40);
 export type MockOptions = { noStorage?: boolean; twoStores?: boolean; unverified?: boolean; plan?: { stores: number; registers: number; products: number };
-  user?: { id: string; email: string; password: string; name: string }; status501?: boolean; hasOrg?: boolean; /** Registered business with no store yet (what real sign-up produces before onboarding). */ orgOnly?: boolean };
+  user?: { id: string; email: string; password: string; name: string }; status501?: boolean; hasOrg?: boolean; /** Registered business with no store yet (what real sign-up produces before onboarding). */ orgOnly?: boolean;
+  /** Extra catalog products (named `Bulk item 0001…`, barcode `2000000000NNN`) seeded after the default mug. */ extraProducts?: number;
+  /** When set, unfiltered paged `/pos/bootstrap` honors `limit`/`cursor` with this page size. */ bootstrapPageSize?: number;
+  /** Delay applied to every bootstrap page after the first. */ bootstrapPageDelayMs?: number;
+  /** Pages at or after this index (0-based) answer 503. */ bootstrapFailAfterPages?: number };
 export function createMockApi(opts: MockOptions = {}) {
   const user = opts.user ?? { id: u(900), email: 'owner@example.test', password: 'correct horse battery', name: 'Olive Owner' };
   const s = {
@@ -35,8 +39,10 @@ export function createMockApi(opts: MockOptions = {}) {
     closeKeys: new Map<string,{key:string;hash:string;closedAt:number;closingCashMinor:number}>(),
     dropNextCashMovementResponse:false,dropNextCloseResponse:false,
     checkoutCalls: 0, dropNextCheckoutResponse: false, seq: 100,
+    bootstrapFailAfterPages: opts.bootstrapFailAfterPages as number | undefined,
   };
   if (opts.hasOrg) addProduct('Mock mug', 'MUG-1', '4006381333931', 1000);
+  if (opts.hasOrg) for (let i = 1; i <= (opts.extraProducts ?? 0); i++) { const n = String(i).padStart(4, '0'); addProduct(`Bulk item ${n}`, `BULK-${n}`, `2000000000${String(i).padStart(3, '0')}`, 500); }
 
   function addProduct(name: string, sku: string, barcode: string, priceMinor: number) {
     const pid = u(500 + s.products.length); const vid = u(600 + s.products.length);
@@ -81,6 +87,13 @@ export function createMockApi(opts: MockOptions = {}) {
     if (path === '/pos/bootstrap' && method === 'GET') {
       if(url.searchParams.get('paged')==='1'){
         const term=(url.searchParams.get('search')??'').toLowerCase();
+        if(!term&&opts.bootstrapPageSize){
+          const size=opts.bootstrapPageSize,start=Number(url.searchParams.get('cursor')??0),index=start/size;
+          if(s.bootstrapFailAfterPages!==undefined&&index>=s.bootstrapFailAfterPages)return err(route,503,'SERVICE_UNAVAILABLE','Catalog temporarily unavailable.');
+          if(index>=1&&opts.bootstrapPageDelayMs)await new Promise((resolve)=>setTimeout(resolve,opts.bootstrapPageDelayMs));
+          const end=start+size;
+          return json(route,200,{data:{categories:[],products:s.products.slice(start,end),stock:[],nextCursor:end<s.products.length?String(end):null}});
+        }
         return json(route,200,{data:{categories:[],products:s.products.map(p=>({...p,variants:p.variants.filter(v=>!term||[p.name,v.name,v.sku,v.barcode,...(v.barcodeAliases??[])].some(x=>x?.toLowerCase().includes(term)))})).filter(p=>p.active&&p.variants.length),stock:[],nextCursor:null}});
       }
       return json(route, 200, {
@@ -105,6 +118,7 @@ export function createMockApi(opts: MockOptions = {}) {
       return json(route,200,{data:{barcode:body.barcode}});
     }
     if(path==='/inventory/serials/lookup'&&method==='GET')return json(route,200,{data:null});
+    if(path==='/inventory/scale-lookup'&&method==='GET')return json(route,200,{data:null});
     if (path === '/variants' && method === 'GET') { // the real Worker serves variants separately from products
       const all = s.products.flatMap((p) => p.variants).filter((v) => (!url.searchParams.get('barcode') || [v.barcode,v.sku,...(v.barcodeAliases??[])].some(code=>scanCodeKey(code)===scanCodeKey(url.searchParams.get('barcode')!))) && (!url.searchParams.get('sku') || v.sku === url.searchParams.get('sku')) && (!url.searchParams.get('productId') || v.productId === url.searchParams.get('productId')));
       const cursor = url.searchParams.get('cursor'); const half = Math.ceil(all.length / 2);

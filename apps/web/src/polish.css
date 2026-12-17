@@ -140,6 +140,7 @@
 }
 
 @media screen {
+  .pos-catalog-status { color: var(--muted); font-size: 0.875rem; padding: 2px 4px; }
   .pos-categories { display: flex; gap: 8px; align-items: center; min-width: 0; }
   .pos-categories .chips { flex: 1; min-width: 0; }
   .register-density { display: flex; gap: 4px; flex: none; }

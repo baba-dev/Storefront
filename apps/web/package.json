@@ -11,7 +11,8 @@
     "e2e": "playwright test",
     "e2e:screenshots": "SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts",
     "preview": "vite preview --port 4173 --strictPort",
-    "e2e:real": "playwright test -c playwright.real.config.ts"
+    "e2e:real": "playwright test -c playwright.real.config.ts",
+    "bench:catalog": "BENCH=1 vitest run src/features/register/catalog-loader.bench.test.ts"
   },
   "dependencies": {
     "@storefront/contracts": "workspace:*",
