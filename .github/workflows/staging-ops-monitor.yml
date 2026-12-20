@@ -57,7 +57,7 @@ jobs:
           test -n "$CLOUDFLARE_ACCOUNT_ID"
           pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
             --remote --config wrangler.staging.jsonc --json \
-            --command "$(cat tests/staging-aggregate.sql)" > "$RUNNER_TEMP/monitor.json"
+            --command "$(grep -v '^[[:space:]]*--' tests/staging-aggregate.sql)" > "$RUNNER_TEMP/monitor.json"
           node tests/ops-metrics.mjs "$RUNNER_TEMP/monitor.json"
       - name: Deduplicated GitHub incident on integrity alarms
         if: failure()

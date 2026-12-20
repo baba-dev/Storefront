@@ -102,3 +102,19 @@ test('remote backup gates verify private dedicated destination before export and
   assert.ok(second>first&&second<content.indexOf('wrangler r2 object put'));
  }
 });
+
+test('SQL files passed through wrangler --command never start a flag-like comment line',()=>{
+ // `wrangler d1 execute --command "$(cat file.sql)"` parses a leading `--` comment as a CLI flag and aborts
+ // (seen in staging migration run 50670013903). Every such call must strip full-line SQL comments.
+ const files=['staging-d1-migrate.yml','staging-ops-monitor.yml'];
+ let checked=0;
+ for(const name of files){
+  for(const line of read(name).split('\n')){
+   const m=line.match(/--command "\$\((.*?)\)"/);
+   if(!m)continue;
+   checked+=1;
+   assert.match(m[1],/^grep -v '\^\[\[:space:\]\]\*--' tests\/[\w.-]+\.sql$/,`${name}: strip SQL comment lines before --command: ${line.trim()}`);
+  }
+ }
+ assert.equal(checked,2,'expected the post-migration and ops-monitor SQL calls to be covered');
+});
