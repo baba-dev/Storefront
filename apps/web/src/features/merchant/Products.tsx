@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImagePlus, Plus, Printer, Search, Trash2, Upload } from 'lucide-react';
-import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, SearchInput, Select, StatusBadge, Switch, Textarea, useToast } from '@storefront/ui';
+import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, SearchInput, Select, StatusBadge, Switch, Textarea, useAnnounce, useToast } from '@storefront/ui';
 import type { Category, Product } from '../../api';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
@@ -14,7 +14,7 @@ import { safeReturnTo } from '../barcodes/link';
 import { useLinkPrompt } from '../../lib/scan/link-store';
 import { useScanHandler } from '../../lib/scan/ScanProvider';
 import { useResolveScan } from '../../lib/scan/useCatalogResolver';
-import { VariantBarcodeField, barcodeBlock } from './VariantBarcodeField';
+import { VariantBarcodeField, barcodeBlock, formScanOutcome } from './VariantBarcodeField';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
 import { calculateMarginBps } from '@storefront/domain';
@@ -41,6 +41,7 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
   const readOnly = !can('catalog:write');
   const allProducts = useQuery({ queryKey: ['products', 'all'], queryFn: () => api.listAllProducts() });
   const [focusIdx, setFocusIdx] = useState(0);
+  const announce = useAnnounce();
   const canPrice = can('catalog:price');
   const parsed = variants.map((v) => ({
     price: parseMajor(v.price, currency, locale),
@@ -112,7 +113,13 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
   };
   const upd = (i: number, patch: Partial<VariantDraft>) => setVariants((vs) => vs.map((v, j) => (j === i ? { ...v, ...patch } : v)));
   // While the form is open a scan fills the barcode of the variant you were last working on.
-  useScanHandler({ modal: true, enabled: open && !readOnly, onScan: (e) => upd(Math.min(focusIdx, variants.length - 1), { barcode: e.code }) });
+  useScanHandler({ modal: true, enabled: open && !readOnly, onScan: (e) => {
+    const i = Math.min(focusIdx, variants.length - 1);
+    const outcome = formScanOutcome(variants[i]?.barcode ?? '', e.code);
+    if (outcome === 'set') { upd(i, { barcode: e.code }); announce(`Barcode ${e.code} filled in for variant ${i + 1}.`); }
+    else if (outcome === 'same') announce('That barcode is already set.');
+    else { const m = `Variant ${i + 1} already has a barcode. Clear it first, or add this one as an alternate code.`; toast.show(m, 'danger'); announce(m, true); }
+  } });
 
   return (
     <Dialog sheet open={open} onClose={onClose} title={product ? 'Edit product' : 'New product'} dismissible={!busy}

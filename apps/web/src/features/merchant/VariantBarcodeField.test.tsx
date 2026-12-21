@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnnouncerProvider, ToastProvider } from '@storefront/ui';
 import type { Product } from '../../api';
 import { ScanProvider } from '../../lib/scan/ScanProvider';
-import { VariantBarcodeField, barcodeBlock } from './VariantBarcodeField';
+import { VariantBarcodeField, barcodeBlock, formScanOutcome } from './VariantBarcodeField';
 
 const v = (id: string, barcode: string | null, extra: object = {}) => ({ id, name: 'Default', sku: 'SKU-' + id, barcode, barcodeAliases: [], priceMinor: 100, ...extra });
 const products = [
@@ -54,6 +54,12 @@ describe('barcodeBlock', () => {
   it('blocks text a barcode cannot hold', () => {
     expect(barcodeBlock('bad\u00e9', products)).toEqual(expect.any(String));
   });
+});
+
+describe('formScanOutcome', () => {
+  it('fills an empty barcode', () => { expect(formScanOutcome('', '9780306406157')).toBe('set'); expect(formScanOutcome('   ', '9780306406157')).toBe('set'); });
+  it('does nothing when the variant already has exactly that code', () => { expect(formScanOutcome('9780306406157', '9780306406157')).toBe('same'); });
+  it('never overwrites a different code that is already there (it would unlink the old one on save)', () => { expect(formScanOutcome('4006381333931', '9780306406157')).toBe('keep'); });
 });
 
 describe('VariantBarcodeField', () => {

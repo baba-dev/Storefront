@@ -26,6 +26,13 @@ export function barcodeBlock(code: string, products: readonly Product[], selfVar
   return owner ? `Already used by ${owner.productName}` : null;
 }
 
+/** What a scan does to the product form's barcode: fill it when empty, never replace a different code (saving would unlink the old one). */
+export function formScanOutcome(current: string, scanned: string): 'set' | 'same' | 'keep' {
+  const have = current.trim();
+  if (!have) return 'set';
+  return have === scanned.trim() ? 'same' : 'keep';
+}
+
 export function VariantBarcodeField({ variantId, value, onChange, aliases, readOnly, canWrite, products, onAliasesChanged }: {
   variantId?: string; value: string; onChange(v: string): void; aliases: string[]; readOnly: boolean; canWrite: boolean;
   products: Product[]; onAliasesChanged(): void;
