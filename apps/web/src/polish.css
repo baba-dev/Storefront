@@ -159,3 +159,51 @@
   @media (max-width: 480px) { .pos-categories { flex-wrap: wrap; } .pos-categories .chips { flex-basis: calc(100% - 100px); } }
   @media (prefers-reduced-motion: reduce) { .payment-confirmed > svg { animation: none; } }
 }
+
+/* Register viewport lock (tablet/desktop): the page itself never scrolls.
+   The only scroll regions are the product grid and, when it overflows, the cart lines. */
+@media screen and (min-width: 801px) {
+  html:has(main#main > .pos), body:has(main#main > .pos) { height: 100dvh; overflow: hidden; }
+  body:has(main#main > .pos) #root { height: 100dvh; min-height: 0; display: flex; flex-direction: column; }
+  body:has(main#main > .pos) .demo-banner { flex: none; }
+  body:has(main#main > .pos) .app { flex: 1; min-height: 0; }
+  body:has(main#main > .pos) .sidebar { height: 100%; }
+  body:has(main#main > .pos) .app-main { min-height: 0; }
+  main#main:has(> .pos) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  main#main > .pos, :root[data-mode="demo"] main#main > .pos { flex: 1; height: auto; min-height: 0; }
+  /* Categories wrap instead of scrolling sideways. */
+  .pos-categories { align-items: flex-start; }
+  .pos-categories .chips { flex-wrap: wrap; overflow: visible; padding-bottom: 0; }
+  .pos-categories .chip { min-height: 40px; }
+}
+
+/* Register: sidebar rests as an icon rail and slides over the page on hover/focus,
+   without reflowing the register (a negative margin keeps the layout width at the rail width). */
+@media screen and (min-width: 801px) {
+  body:has(main#main > .pos) .sidebar { width: 76px; flex: 0 0 76px; overflow: hidden; white-space: nowrap; z-index: 80;
+    transition: width .18s var(--ease), flex-basis .18s var(--ease), margin-right .18s var(--ease), box-shadow .18s var(--ease); }
+  body:has(main#main > .pos) .sidebar .nav-label,
+  body:has(main#main > .pos) .sidebar .brand strong,
+  body:has(main#main > .pos) .sidebar .nav-title,
+  body:has(main#main > .pos) .sidebar .user-meta { display: none; }
+  body:has(main#main > .pos) .sidebar .nav-link,
+  body:has(main#main > .pos) .sidebar .brand { justify-content: center; padding: 0; }
+  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) { width: 248px; flex-basis: 248px; margin-right: -172px; box-shadow: var(--shadow-pop); }
+  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .nav-label,
+  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .brand strong,
+  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .nav-title,
+  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .user-meta { display: revert; }
+  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .nav-link { justify-content: flex-start; padding: 0 12px; }
+  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .brand { justify-content: flex-start; padding: 0 22px; }
+  @media (prefers-reduced-motion: reduce) { body:has(main#main > .pos) .sidebar { transition: none; } }
+}
+
+/* Short desktop/tablet viewports: keep the cart totals and Pay button on screen. */
+@media screen and (min-width: 801px) and (max-height: 820px) {
+  main#main > .pos .cart-head { padding-block: 10px; }
+  main#main > .pos .cart-lines { min-height: 120px; }
+  main#main > .pos .cart-foot { flex: none; padding: 10px 18px 12px; gap: 6px; }
+  main#main > .pos .cart-foot .grand { padding-block: 4px 0; font-size: 22px; }
+  main#main > .pos .cart-foot > small:last-child { display: none; }
+  main#main > .pos .totals { gap: 2px; }
+}
