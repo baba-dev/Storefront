@@ -22,6 +22,11 @@ for (const [w, h] of [[1900, 1000], [1440, 900], [1024, 700]] as const) {
       };
     });
     expect(m).toEqual({ pageScrolls: false, chipsSideways: false, gridSideways: false });
+    // Shift/report menu lives in the top bar, not in the register toolbar.
+    await expect(page.locator('.topbar').getByRole('button', { name: /^Reports/ })).toBeVisible();
+    await expect(page.locator('.pos-bar').getByRole('button', { name: /Reports|Front counter/ })).toHaveCount(0);
+    // No horizontal scrollbar in the rail's nav (offsetHeight - clientHeight - borders = scrollbar thickness).
+    expect(await page.locator('.sidebar .nav').evaluate((n) => { const e = n as HTMLElement; return e.offsetHeight - e.clientHeight - (e.offsetHeight - e.getBoundingClientRect().height); })).toBe(0);
     const pay = (await page.getByTestId('pay').boundingBox())!;
     expect(pay.y + pay.height).toBeLessThanOrEqual(h);
 
@@ -44,3 +49,24 @@ for (const [w, h] of [[1900, 1000], [1440, 900], [1024, 700]] as const) {
     await expect(page).toHaveURL(/\/orders/);
   });
 }
+
+test('compact layout is a one-row-per-product table with circular artwork', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await enterDemo(page);
+  await openShift(page);
+  await page.getByRole('button', { name: 'Compact product layout' }).click();
+  const table = page.getByRole('table', { name: 'Products' });
+  await expect(table).toBeVisible();
+  await expect(table.getByRole('columnheader')).toHaveText(['Product', 'Variant', 'SKU', 'Stock', 'Price', 'In cart']);
+  expect(await table.getByRole('row').count()).toBeGreaterThan(5);
+  const art = table.locator('.product-row-art').first();
+  const box = (await art.boundingBox())!;
+  expect(Math.round(box.width)).toBe(Math.round(box.height));
+  expect(await art.evaluate((e) => getComputedStyle(e).borderRadius)).toBe('50%');
+  // Clicking anywhere on a row adds the product.
+  await table.getByRole('row').nth(1).click({ position: { x: 600, y: 20 } });
+  await expect(page.getByTestId('cart-line')).toHaveCount(1);
+  // No page / sideways scrolling in table mode either.
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= document.documentElement.clientHeight + 1)).toBe(true);
+  await page.screenshot({ path: '/tmp/claude-0/s/636738865289/scratchpad/table-view.png' });
+});
