@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { ApiFailure,type AppEnv } from './types';
 import { authenticated } from './security';
 import auth from './auth';
+import wallet from './wallet';
 import catalog from './catalog';
 import sales from './sales';
 import { woo, webhook } from './woocommerce';
@@ -41,6 +42,7 @@ app.route('/api/v1',publicDisplays);
 // Protect catalog and commerce routes independently, even if auth module changes.
 const commerce=new Hono<AppEnv>();
 commerce.use('*',authenticated);
+commerce.route('/',wallet);
 commerce.route('/',catalog);
 commerce.route('/',sales);
 commerce.route('/',woo);

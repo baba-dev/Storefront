@@ -6,13 +6,13 @@ export const permissions = [
   'sales:read', 'sales:create', 'sales:refund',
   'register:open', 'register:close',
   'reports:read', 'members:manage', 'billing:manage',
-  'integrations:manage',
+  'integrations:manage','credit:read','credit:adjust','loyalty:manage',
 ] as const;
 export type Permission = (typeof permissions)[number];
 export const rolePermissions: Record<StorefrontRole, readonly Permission[]> = {
   owner: permissions,
   manager: permissions.filter((p) => p !== 'billing:manage'),
-  cashier: ['catalog:read', 'inventory:read', 'sales:create', 'register:open', 'register:close'],
+  cashier: ['credit:read','catalog:read', 'inventory:read', 'sales:create', 'register:open', 'register:close'],
   inventory: ['catalog:read', 'catalog:write', 'inventory:read', 'inventory:write', 'purchasing:read'],
 };
 export const can = (role: StorefrontRole, permission: Permission): boolean => rolePermissions[role].includes(permission);

@@ -125,7 +125,7 @@ export type RegisterSession = {
   expectedCashAtCloseMinor?: MoneyMinor | null; cashVarianceAtCloseMinor?: MoneyMinor | null;
   closedBy?: string | null; closeNotes?: string | null;
 };
-export type SaleTenderMethod = 'cash' | 'external_card' | 'manual_upi';
+export type SaleTenderMethod = 'cash' | 'external_card' | 'manual_upi' | 'store_credit';
 export type SaleReceipt = {
   id: string; orderNumber?: string | null; status: 'completed'; currency: string;
   subtotalMinor: MoneyMinor; discountMinor: MoneyMinor; taxMinor: MoneyMinor;

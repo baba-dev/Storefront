@@ -4,7 +4,7 @@ describe('complete canonical role-permission matrix',()=>{
  const policy:Record<string,readonly string[]>={
   owner:permissions,
   manager:permissions.filter(p=>p!=='billing:manage'),
-  cashier:['catalog:read','inventory:read','sales:create','register:open','register:close'],
+  cashier:['credit:read','catalog:read','inventory:read','sales:create','register:open','register:close'],
   inventory:['catalog:read','catalog:write','inventory:read','inventory:write','purchasing:read'],
  };
  it('has unique roles and permission definitions',()=>{

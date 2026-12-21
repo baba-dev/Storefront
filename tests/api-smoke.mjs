@@ -411,6 +411,8 @@ await req('POST','/checkout',{
 },pinCashier,409,reuseKey);
 
 // Switch operator back to owner via PIN on the cashier's browser session.
+import {exerciseWallet} from './wallet-smoke.mjs';
+await exerciseWallet(req,owner,pinCashier,other,localCustomer.data.data.id,linkedShift.data.data.id);
 const switched=await req('POST','/auth/pin-switch',{userId:owner.id,pin:'2468'},pinCashier);
 assert.equal(switched.data.data.role,'owner');
 const switchedSess={cookie:pinCashier.cookie,csrf:switched.data.data.csrfToken};
