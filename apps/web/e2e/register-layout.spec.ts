@@ -26,11 +26,17 @@ for (const [w, h] of [[1900, 1000], [1440, 900], [1024, 700]] as const) {
     expect(pay.y + pay.height).toBeLessThanOrEqual(h);
 
     const sidebar = page.locator('.sidebar');
+    const ordersLink = page.getByRole('link', { name: 'Sales & orders' });
+    const linkY = (await ordersLink.boundingBox())!.y;
     const mainX = (await page.locator('.app-main').boundingBox())!.x;
     expect(Math.round((await sidebar.boundingBox())!.width)).toBe(76);
     await sidebar.hover();
     await page.waitForTimeout(400);
     expect(Math.round((await sidebar.boundingBox())!.width)).toBe(248);
     expect((await page.locator('.app-main').boundingBox())!.x).toBe(mainX);
+    // Nav items must not shift vertically when the rail expands (mis-click risk).
+    expect((await ordersLink.boundingBox())!.y).toBe(linkY);
+    await ordersLink.click();
+    await expect(page).toHaveURL(/\/orders/);
   });
 }
