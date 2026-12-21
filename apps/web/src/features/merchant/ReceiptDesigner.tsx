@@ -152,7 +152,7 @@ export function ReceiptDesignerView({ organization: org, stores, demo, busy, err
       <Panel title="Preview" description="Sample data. The thermal printer prints a black-and-white version.">
         <div className="stack">
           <Field label="Preview paper"><Select value={paper} onChange={(e) => setPaper(e.target.value as 'thermal' | 'a4')}><option value="thermal">Thermal (80 mm)</option><option value="a4">A4</option></Select></Field>
-          <div style={{ overflowX: 'auto' }}><div style={{ minWidth: paper === 'a4' ? 640 : undefined }}><ReceiptDocument model={model} paper={paper} fmt={fmt} /></div></div>
+          <div role="region" aria-label="Receipt preview" tabIndex={0} style={{ overflowX: 'auto' }}><div style={{ minWidth: paper === 'a4' ? 640 : undefined }}><ReceiptDocument model={model} paper={paper} fmt={fmt} /></div></div>
         </div>
       </Panel>
     </div>
