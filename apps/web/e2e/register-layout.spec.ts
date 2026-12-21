@@ -33,6 +33,10 @@ for (const [w, h] of [[1900, 1000], [1440, 900], [1024, 700]] as const) {
     await sidebar.hover();
     await page.waitForTimeout(400);
     expect(Math.round((await sidebar.boundingBox())!.width)).toBe(248);
+    // The labels must come back with the width (regression: blank expanded rail).
+    await expect(sidebar.getByText('Sales & orders', { exact: true })).toBeVisible();
+    await expect(sidebar.getByText('Workspace', { exact: true })).toBeVisible();
+    await expect(sidebar.getByText('Storefront', { exact: true })).toBeVisible();
     expect((await page.locator('.app-main').boundingBox())!.x).toBe(mainX);
     // Nav items must not shift vertically when the rail expands (mis-click risk).
     expect((await ordersLink.boundingBox())!.y).toBe(linkY);
