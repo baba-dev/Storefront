@@ -12,6 +12,8 @@ import { QueryBoundary } from '../../components/QueryBoundary';
 import { CatalogImportBody, useCatalogImport } from './CatalogImport';
 import { safeReturnTo } from '../barcodes/link';
 import { useLinkPrompt } from '../../lib/scan/link-store';
+import { useScanHandler } from '../../lib/scan/ScanProvider';
+import { VariantBarcodeField, barcodeBlock } from './VariantBarcodeField';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
 import { calculateMarginBps } from '@storefront/domain';
@@ -36,6 +38,8 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
   const readOnly = !can('catalog:write');
+  const allProducts = useQuery({ queryKey: ['products', 'all'], queryFn: () => api.listAllProducts() });
+  const [focusIdx, setFocusIdx] = useState(0);
   const canPrice = can('catalog:price');
   const parsed = variants.map((v) => ({
     price: parseMajor(v.price, currency, locale),
@@ -68,6 +72,10 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
     catch (e) { setPhotoError(describeError(e).message); } finally { setPhotoBusy(false); }
   };
   const save = async () => {
+    for (const [i, v] of variants.entries()) {
+      const block = barcodeBlock(v.barcode, allProducts.data ?? [], v.id);
+      if (block) { setError({ kind: 'validation', title: 'Check the barcode', message: `Variant ${i + 1} barcode: ${block}`, retryable: false, code: 'barcode_invalid', fieldErrors: {}, details: null }); return; }
+    }
     setBusy(true); setError(null);
     let createdId: string | null = null;
     try {
@@ -102,6 +110,8 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
     } catch (e) { setError(describeError(e)); } finally { setBusy(false); }
   };
   const upd = (i: number, patch: Partial<VariantDraft>) => setVariants((vs) => vs.map((v, j) => (j === i ? { ...v, ...patch } : v)));
+  // While the form is open a scan fills the barcode of the variant you were last working on.
+  useScanHandler({ modal: true, enabled: open && !readOnly, onScan: (e) => upd(Math.min(focusIdx, variants.length - 1), { barcode: e.code }) });
 
   return (
     <Dialog sheet open={open} onClose={onClose} title={product ? 'Edit product' : 'New product'} dismissible={!busy}
@@ -140,12 +150,12 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
           const profit = netPrice !== null && cVal !== null ? netPrice - cVal : null;
           const marginBps = netPrice !== null && cVal !== null ? calculateMarginBps(netPrice, cVal) : 0;
           return (
-          <fieldset key={v.id ?? `new-${i}`} className="sf-panel" style={{ padding: 16, margin: 0 }}>
+          <fieldset key={v.id ?? `new-${i}`} className="sf-panel" style={{ padding: 16, margin: 0 }} onFocusCapture={() => setFocusIdx(i)}>
             <legend className="sf-label" style={{ padding: '0 6px' }}>Variant {i + 1}</legend>
             <div className="sf-form-grid">
               <Field label="Variant name" required><Input value={v.name} disabled={readOnly} onChange={(e) => upd(i, { name: e.target.value })} /></Field>
               <Field label="SKU" required><Input value={v.sku} disabled={readOnly} onChange={(e) => upd(i, { sku: e.target.value })} /></Field>
-              <Field label="Barcode"><Input value={v.barcode} inputMode="text" disabled={readOnly} onChange={(e) => upd(i, { barcode: e.target.value })} /></Field>
+              <VariantBarcodeField variantId={v.id} value={v.barcode} onChange={(b) => upd(i, { barcode: b })} aliases={product?.variants.find((x) => x.id === v.id)?.barcodeAliases ?? []} readOnly={readOnly} canWrite={can('catalog:write')} products={allProducts.data ?? []} onAliasesChanged={() => { void qc.invalidateQueries({ queryKey: ['products'] }); void qc.invalidateQueries({ queryKey: ['catalog'] }); }} />
               <Field label="Unit"><Input value={v.unit} disabled={readOnly} placeholder="pcs, kg, ltr…" onChange={(e) => upd(i, { unit: e.target.value })} /></Field>
               <Field label="Tax code (HSN/SAC)"><Input value={v.taxCode} disabled={readOnly} placeholder="Optional" onChange={(e) => upd(i, { taxCode: e.target.value })} /></Field>
               <Field label={`Price (${currency})`} required error={v.price && parsed[i]!.price === null ? `Use up to ${digits} decimals, e.g. ${formatMoney(123456, currency, locale)}` : undefined}><Input inputMode="decimal" value={v.price} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { price: e.target.value })} /></Field>
