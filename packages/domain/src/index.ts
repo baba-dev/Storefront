@@ -9,3 +9,4 @@ export * from './currency';
 export * from './cogs';
 
 export * from './barcode';
+export * from './store-code';

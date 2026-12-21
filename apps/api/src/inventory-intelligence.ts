@@ -448,8 +448,12 @@ inventoryIntelligence.get('/inventory/scale-lookup',async c=>{
     v.measurement_mode AS measurementMode,v.quantity_scale AS quantityScale,v.price_basis_quantity AS priceBasisQuantity,
     v.quantity_step AS quantityStep,v.scale_plu AS scalePlu,v.is_bundle AS isBundle
     FROM variants v JOIN products pr ON pr.id=v.product_id AND pr.organization_id=v.organization_id
-    WHERE v.organization_id=? AND v.scale_plu=? AND v.measurement_mode='weighted' AND pr.status='active'`)
-    .bind(p.organizationId,plu).first<Record<string,unknown>>();
+    WHERE v.organization_id=? AND v.scale_plu=? AND v.measurement_mode='weighted' AND pr.status='active'
+      AND NOT EXISTS(SELECT 1 FROM variant_scan_codes s
+       JOIN variants x ON x.id=s.variant_id AND x.organization_id=s.organization_id
+       JOIN products xp ON xp.id=x.product_id AND xp.organization_id=x.organization_id
+       WHERE s.organization_id=v.organization_id AND s.scan_key=? AND xp.status='active')`)
+    .bind(p.organizationId,plu,code).first<Record<string,unknown>>();
   if(row&&p.role==='cashier')delete row.costMinor;
   return c.json(asData(row&&quantity%Number(row.quantityStep??1)===0?{...row,selectedQuantity:quantity}:null));
 });

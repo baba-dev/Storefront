@@ -21,5 +21,8 @@ One view model (`apps/web/src/lib/receipt/model.ts`) feeds the on-screen/print r
 - **Thermal ESC/POS** is text only: no colour, images or QR. Detailed adds contact, warranty notes, terms and signature lines. Logo rasterisation is not implemented yet.
 - **Offline:** a missing logo or thumbnail is skipped; the receipt still renders and prints.
 
-## Server status
-Live mode needs PR-A to ship the contract in `docs/handoffs/pr-b-receipt-template-contract.md` (template storage, store contact, receipt line images/descriptions, share snapshot). Until then live businesses keep the Simple receipt, and saving a template or store contact details will be rejected or ignored by the live API. Demo mode stores everything in the sandbox.
+## Server rollout
+
+Apply additive migration 0049 through the protected migration workflow before releasing the Worker. Existing templates default to null. Rolling the Worker back leaves the nullable columns and existing immutable shares in place. Verify the MEDIA binding separately for uploads.
+
+Standard shares freeze the current configuration and visible product details at issue time. They inline up to eight distinct small PNG/JPEG/WebP assets, with a 100,000-character limit per data URL and 400,000 total per snapshot. Missing or oversized media is omitted. The Worker does no image resizing. Gift shares never include template text, contact, images or monetary fields. The current public page reads the original fields only. PR-B can render the new fields without authenticated media requests.

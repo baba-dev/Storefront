@@ -153,10 +153,9 @@ export const authenticated:ApiMiddleware=async(c,next)=>{
 export async function throttle(c:ApiContext,scope:string,identifier:string,max=10):Promise<void> {
  const key=await sha256(pepper(c)+':rate:'+scope+':'+identifier);
  const current=now(),window=900;
- await c.env.DB.prepare(`INSERT INTO auth_attempts(key,attempts,window_start) VALUES(?,1,?)
+ const row=await c.env.DB.prepare(`INSERT INTO auth_attempts(key,attempts,window_start) VALUES(?,1,?)
  ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN auth_attempts.window_start<? THEN 1 ELSE auth_attempts.attempts+1 END,
- window_start=CASE WHEN auth_attempts.window_start<? THEN excluded.window_start ELSE auth_attempts.window_start END`)
- .bind(key,current,current-window,current-window).run();
- const row=await c.env.DB.prepare('SELECT attempts FROM auth_attempts WHERE key=?').bind(key).first<{attempts:number}>();
- if((row?.attempts??0)>max)return fail('RATE_LIMITED','Too many attempts; retry later.',429);
+ window_start=CASE WHEN auth_attempts.window_start<? THEN excluded.window_start ELSE auth_attempts.window_start END
+ RETURNING attempts`).bind(key,current,current-window,current-window).first<{attempts:number}>();
+ if(!row||row.attempts>max)return fail('RATE_LIMITED','Too many attempts; retry later.',429);
 }

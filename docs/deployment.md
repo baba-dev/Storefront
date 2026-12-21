@@ -31,3 +31,9 @@ This document is for **development/preview environments only**. PR-A is not auth
 - Never put live credentials, session peppers or D1/R2 administrator keys in repository files or public frontend variables.
 - `.dev.vars` is local-only and gitignored; rotate secrets and revoke sessions when compromised.
 - Use separate production/preview D1 and R2 resources. Verify redirect domains and email sender identity.
+
+## PR-A receipt and scan migrations
+
+Back up D1 and rehearse the restore before applying 0049 then 0050 through the protected workflow. Both are additive. Verify a standard and a gift link, store membership, a legacy label, a new SF label, one weighted lookup and a rejected second approval on staging. Check the optional MEDIA binding with a small logo. Existing labels are preserved. To detect pre-existing overlap without exposing identifiers, count rows from `exact_scale_codes e JOIN variants v ON v.organization_id=e.organization_id AND v.scale_plu=e.plu` for the affected organization. Review matches with the merchant before changing identifiers.
+
+For application rollback, restore the prior Worker and retain the extra schema and issued codes. Old clients should use auto/Code 128 for SF labels. Do not drop the reservation triggers during live writes. If schema restoration is required, pause writes and reconcile post-backup transactions under the restore runbook.

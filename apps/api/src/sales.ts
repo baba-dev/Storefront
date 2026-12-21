@@ -1,3 +1,4 @@
+import { receiptSettings, receiptProducts } from './receipt-presentation';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
@@ -804,9 +805,18 @@ sales.get('/orders/:id/receipt', async c => {
   if (p.role === 'cashier') requirePermission(c,'sales:create'); else requirePermission(c,'sales:read');
   const order = await loadOrder(c, c.req.param('id'));
   if (p.role === 'cashier' && order.cashierId !== p.userId) fail('FORBIDDEN', 'Cashiers can print only their own receipts.', 403);
-  const store = await c.env.DB.prepare('SELECT name,address FROM stores WHERE id=? AND organization_id=?').bind(order.storeId, p.organizationId).first();
-  const organization = await c.env.DB.prepare('SELECT name,currency,receipt_header AS receiptHeader,receipt_footer AS receiptFooter,tax_id AS taxId FROM organizations WHERE id=?').bind(p.organizationId).first();
-  return c.json(asData({ organization, store, order:stripOrderCosts(order,p.role) }));
+  const store = await c.env.DB.prepare('SELECT name,address,phone,email,website FROM stores WHERE id=? AND organization_id=?').bind(order.storeId, p.organizationId).first();
+  const profile = await c.env.DB.prepare('SELECT name,currency,receipt_template AS raw,receipt_header AS receiptHeader,receipt_footer AS receiptFooter,tax_id AS taxId FROM organizations WHERE id=?').bind(p.organizationId).first<{raw:string|null;name:string}>();
+  if (!profile) fail('NOT_FOUND','Organization not found.',404);
+  const {raw,...details}=profile;
+  const organization={...details,...receiptSettings(raw)};
+  const products=await receiptProducts(c,p.organizationId,order.id);
+  const receipt=stripOrderCosts(order,'cashier'); // Receipts never carry internal costs, even for managers.
+  const items=receipt.items.map(item=>{
+    const product=products.get(String((item as Record<string,unknown>).id));
+    return {...item,imageUrl:product?.assetId?'/api/v1/media/'+product.assetId:null,shortDescription:product?.shortDescription??null};
+  });
+  return c.json(asData({ organization, store, order:{...receipt,items} }));
 });
 
 const returnItemsSchema=z.array(z.object({orderItemId:id,quantity:z.number().int().positive().max(100000),restock:z.boolean().default(false),serialItemIds:z.array(id).max(100).optional(),batchReturns:z.array(z.object({id,quantity:z.number().int().positive().max(100000)})).max(100).optional()})).min(1).max(100);
