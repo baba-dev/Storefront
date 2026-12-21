@@ -1,3 +1,4 @@
+import type { ReceiptSettings } from './receipts';
 /**
  * Shared API result shape. PR-B imports these types from @storefront/contracts
  * rather than duplicating financial DTOs in the browser.
@@ -10,18 +11,19 @@ export type MerchantRole = 'owner' | 'manager' | 'cashier' | 'inventory';
 export type MoneyMinor = number;
 export type UnixSeconds = number;
 export type MemberOrg = { organizationId: string; name: string; role: MerchantRole };
-export type AuthSession = {
+export type AuthSession = ReceiptSettings & {
   id: string; email: string; organizationId: string; role: MerchantRole;
   csrfToken: string; emailVerified?: boolean; organizations?: MemberOrg[];
   storeId?: string; registerId?: string;
 };
-export type OrganizationProfile = {
+export type OrganizationProfile = ReceiptSettings & {
   id: string; name: string; currency: string; createdAt?: UnixSeconds;
   defaultTaxRateBps: number; taxInclusive: boolean; cashRoundingMinor: number;
   receiptHeader: string | null; receiptFooter: string | null; taxId: string | null;
   fiscalYearStartMonth: number;
 };
 export type Store = {
+  phone?: string | null; email?: string | null; website?: string | null;
   id: string; name: string; timezone: string; address?: string | null;
   code?: string | null; active?: boolean; createdAt: UnixSeconds;
 };
@@ -138,6 +140,7 @@ export type SaleOrderSummary = {
   paymentMethods?: SaleTenderMethod[]; createdAt: UnixSeconds;
 };
 export type SaleOrderLine = {
+  imageUrl?: string | null; shortDescription?: string | null;
   id: string; variantId: string | null; name: string; sku: string | null; quantity: number;
   unitPriceMinor: MoneyMinor; discountMinor: MoneyMinor; taxMinor: MoneyMinor; totalMinor: MoneyMinor;
   taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: MoneyMinor; returnedQuantity?: number;

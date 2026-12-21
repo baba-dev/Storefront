@@ -6,7 +6,7 @@ import type {
 } from './types';
 import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
 import { chunkCatalogProducts, mergeImportPreview, parseImportRequest } from './catalog-import';
-import { activeStore, activeRegister, normalizeAudit, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
+import { mediaUrl, activeStore, activeRegister, normalizeAudit, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
 
 /** CSRF token lives in module memory only; never in localStorage/sessionStorage. */
 let csrfToken: string | undefined;
@@ -128,6 +128,7 @@ export const liveApi: Api = {
       ...(body.receiptHeader !== undefined ? { receiptHeader: body.receiptHeader } : {}),
       ...(body.receiptFooter !== undefined ? { receiptFooter: body.receiptFooter } : {}),
       ...(body.taxId !== undefined ? { taxId: body.taxId } : {}),
+      ...(body.receiptTemplate !== undefined ? { receiptTemplate: body.receiptTemplate } : {}),
       ...(body.fiscalYearStartMonth !== undefined ? { fiscalYearStartMonth: body.fiscalYearStartMonth } : {}),
     };
     const updated = await one<Organization>('/api/v1/organization', { method: 'PATCH', json: payload });
@@ -144,6 +145,9 @@ export const liveApi: Api = {
       ...(body.name !== undefined ? { name: body.name } : {}),
       ...(body.timezone !== undefined ? { timezone: body.timezone } : {}),
       ...(body.address !== undefined ? { address: body.address } : {}),
+      ...(body.phone !== undefined ? { phone: body.phone } : {}),
+      ...(body.email !== undefined ? { email: body.email } : {}),
+      ...(body.website !== undefined ? { website: body.website } : {}),
       ...(body.code !== undefined ? { code: body.code } : {}),
       ...(body.active !== undefined ? { active: body.active } : {}),
     },
@@ -477,6 +481,19 @@ export const liveApi: Api = {
     return asTransfer(record);
   },
   listTransfers: async () => (await many<ArrayTransfer & { receivedAt?: number | null }>('/api/v1/inventory/transfers')).map(asTransfer),
+  uploadLogo: async (file) => {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new StorefrontApiError('INVALID_MEDIA_TYPE', 'Use a PNG, JPEG or WebP image.', 422);
+    if (file.size > 2 * 1024 * 1024) throw new StorefrontApiError('FILE_TOO_LARGE', 'Maximum image size is 2 MB.', 422);
+    let response: Response;
+    try { response = await fetch('/api/v1/media', { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': file.type, ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) }, body: file }); }
+    catch { throw new StorefrontApiError('NETWORK_UNAVAILABLE', 'Unable to reach Storefront. Your connection may be offline.', 0); }
+    const payload = await response.json().catch(() => null) as { data?: { id: string }; error?: { code?: string; message?: string; details?: unknown } } | null;
+    if (!response.ok || !payload?.data?.id) {
+      if (response.status === 401) onUnauthorized?.();
+      throw new StorefrontApiError(payload?.error?.code ?? 'HTTP_' + response.status, payload?.error?.message ?? 'Upload failed (' + response.status + ')', response.status, payload?.error?.details);
+    }
+    return { id: payload.data.id, url: mediaUrl(payload.data.id)! };
+  },
   uploadProductImage: async (productId, file) => {
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new StorefrontApiError('INVALID_MEDIA_TYPE', 'Use a PNG, JPEG or WebP image.', 422);
     if (file.size > 2 * 1024 * 1024) throw new StorefrontApiError('FILE_TOO_LARGE', 'Maximum image size is 2 MB.', 422);

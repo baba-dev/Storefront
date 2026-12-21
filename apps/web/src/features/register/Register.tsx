@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Clock, LayoutGrid, List, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
@@ -257,6 +258,9 @@ function RegisterWorkspace() {
   }, [session, holdCurrent, cart.lines.length, payOpen,ready,modalBusy,stockBlocked,shortcutPreset]);
 
   /* ---- gating screens ---- */
+  // The shift/report menu lives in the app top bar to free space on the register.
+  const [topbarSlot, setTopbarSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => { setTopbarSlot(document.getElementById('topbar-actions')); }, []);
   if (registersQ.isPending) return <div className="page"><LoadingBlock rows={5} label="Loading registers" /></div>;
   if (registersQ.isError) return <div className="page"><ErrorPanel error={registersQ.error} onRetry={() => void registersQ.refetch()} /></div>;
   if (!storeId) return <div className="page"><EmptyState icon={StoreIcon} title="No store selected">Choose a store from the top bar, or create one in Settings.</EmptyState></div>;
@@ -288,16 +292,18 @@ function RegisterWorkspace() {
           <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => {setHeldSearch('');setHeldOpen(true);}}>Held{held.length ? ` (${held.length})` : ''}</Button>
           {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
           <Button variant="ghost" icon={<LockKeyhole size={18} aria-hidden />} onClick={() => setLocked(true)} title="Lock register or switch cashier">Lock</Button>
-          <Dropdown triggerClassName="sf-btn sf-btn-secondary" trigger={<><Clock size={18} aria-hidden />{registerName}<span className="sf-sr-only"> shift options</span></>} entries={[
-            { type: 'label', id: 'l', label: `Opened ${formatDateTime(session.openedAt)}` },
-            { id: 'xrep', label: 'X-Report (mid-shift)…', onSelect: () => setReportSessionId(session.id) },
-            { id: 'drawer', label: 'Open drawer (No Sale)…', onSelect: () => setDrawerOpen(true) },
-            { id: 'cash', label: 'Cash in / out…', onSelect: () => setCashOpen(true) },
-            { id: 'hist', label: 'Shift history (X / Z)…', onSelect: () => setHistoryOpen(true) },
-            { id: 'close', label: 'Close shift…', onSelect: () => setCloseOpen(true) },
-            { id: 'switch', label: 'Switch register', onSelect: () => setRegister(null) },
-          ]} />
         </div>
+        {topbarSlot ? createPortal(
+  <Dropdown triggerClassName="sf-btn sf-btn-secondary" trigger={<><Clock size={18} aria-hidden /><span className="topbar-reports-label">Reports</span><span className="sf-sr-only"> and shift options for {registerName}</span></>} entries={[
+    { type: 'label', id: 'l', label: `${registerName} · opened ${formatDateTime(session.openedAt)}` },
+    { id: 'xrep', label: 'X-Report (mid-shift)…', onSelect: () => setReportSessionId(session.id) },
+    { id: 'drawer', label: 'Open drawer (No Sale)…', onSelect: () => setDrawerOpen(true) },
+    { id: 'cash', label: 'Cash in / out…', onSelect: () => setCashOpen(true) },
+    { id: 'hist', label: 'Shift history (X / Z)…', onSelect: () => setHistoryOpen(true) },
+    { id: 'close', label: 'Close shift…', onSelect: () => setCloseOpen(true) },
+    { id: 'switch', label: 'Switch register', onSelect: () => setRegister(null) },
+  ]} />,
+          topbarSlot) : null}
         {sessionQ.data?.cached ? <Banner tone="warn" title="Using your last known open shift.">We could not reach the server to verify it. It will be checked when you reconnect.</Banner> : null}
         {catalogQ.data?.fromCache ? <Banner tone="warn" title="Offline catalog.">Showing products saved {catalogQ.data.cachedAt ? formatDateTime(new Date(catalogQ.data.cachedAt).toISOString()) : 'earlier'}. Prices and stock may be out of date.</Banner> : null}
         {catalogQ.data ? <CatalogLoadStatus complete={catalogQ.data.complete} loadError={catalogQ.data.loadError} count={baseCatalog.length} onRetry={() => void catalogQ.refetch()} /> : null}
@@ -316,7 +322,36 @@ function RegisterWorkspace() {
               {search ? `Nothing matches “${search}”. Press Enter to look up an exact barcode or SKU.` : onlyFavorites ? 'Use Manage favorites to pin frequently sold products.' : 'Add products in the catalog to start selling.'}
             </EmptyState>
           ) : (
-            <ul className="product-grid" style={{ listStyle: 'none', margin: 0, padding: 0 }} aria-label="Products">
+            registerDensity === 'compact' ? (
+              <table className="product-table" aria-label="Products">
+                <thead><tr><th scope="col">Product</th><th scope="col">Variant</th><th scope="col">SKU</th><th scope="col" className="num">Stock</th><th scope="col" className="num">Price</th><th scope="col" className="num">In cart</th></tr></thead>
+                <tbody>
+                  {visible.map((p) => {
+                    const avail = stockQ.data?.get(p.variantId);
+                    const out = p.trackStock && !p.allowBackorder && avail !== undefined && avail <= 0;
+                    const low = p.trackStock && avail !== undefined && avail > 0 && avail <= 5;
+                    const inCart = quantityByVariant.get(p.variantId) ?? 0;
+                    const variant = p.variantName && p.variantName !== 'Default' ? p.variantName : '';
+                    return (
+                      <tr key={p.variantId} data-in-cart={inCart > 0} data-out={out}>
+                        <td>
+                          <button type="button" className="product-row-btn" disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
+                            <span className="product-row-art"><ProductArtwork name={p.productName} variantId={p.variantId} imageUrl={p.imageUrl} compact /></span>
+                            <strong>{p.productName}{variant ? <span className="sf-sr-only"> — {variant}</span> : null}</strong>
+                          </button>
+                        </td>
+                        <td className="muted">{variant || '—'}</td>
+                        <td className="mono muted">{p.sku}</td>
+                        <td className="num">{out ? <StatusBadge tone="danger">Out</StatusBadge> : low ? <StatusBadge tone="warn">{avail} left</StatusBadge> : p.trackStock && avail !== undefined ? <span className="mono">{avail}</span> : <span className="muted">—</span>}</td>
+                        <td className="num mono"><b>{fmt(p.priceMinor)}</b></td>
+                        <td className="num">{inCart > 0 ? <span className="product-row-incart"><Check size={13} aria-hidden />{inCart}</span> : <span className="muted">—</span>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <ul className="product-grid" style={{ listStyle: 'none', margin: 0, padding: 0 }} aria-label="Products">
               {visible.map((p) => {
                 const avail = stockQ.data?.get(p.variantId);
                 const out = p.trackStock && !p.allowBackorder && avail !== undefined && avail <= 0;
@@ -337,6 +372,7 @@ function RegisterWorkspace() {
                 );
               })}
             </ul>
+            )
           )}
         </div>
         <div className="kbd-hints sf-no-print" aria-hidden><span><kbd>/</kbd> search</span><span><kbd>Enter</kbd> add exact barcode</span>{keys && <><span><kbd>{keys.hold}</kbd> hold</span><span><kbd>{keys.pay}</kbd> pay</span></>}</div>

@@ -58,3 +58,6 @@ export type TenderLineInput = z.infer<typeof tenderLineSchema>;
 export type CheckoutRequest = z.infer<typeof checkoutRequestSchema>;
 
 export * from './api';
+
+export * from './receipts';
+export * from './scans';

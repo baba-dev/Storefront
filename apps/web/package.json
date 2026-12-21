@@ -15,12 +15,14 @@
     "bench:catalog": "BENCH=1 vitest run src/features/register/catalog-loader.bench.test.ts"
   },
   "dependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "@storefront/contracts": "workspace:*",
     "@storefront/domain": "workspace:*",
     "@storefront/ui": "workspace:*",
     "@tanstack/react-query": "^5.90.0",
     "dexie": "^4.2.0",
     "lucide-react": "^0.468.0",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router": "^7.9.0",
