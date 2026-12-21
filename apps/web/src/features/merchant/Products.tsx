@@ -13,6 +13,7 @@ import { CatalogImportBody, useCatalogImport } from './CatalogImport';
 import { safeReturnTo } from '../barcodes/link';
 import { useLinkPrompt } from '../../lib/scan/link-store';
 import { useScanHandler } from '../../lib/scan/ScanProvider';
+import { useResolveScan } from '../../lib/scan/useCatalogResolver';
 import { VariantBarcodeField, barcodeBlock } from './VariantBarcodeField';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
@@ -266,6 +267,15 @@ export function Products() {
     setSeed({ barcode: params.get('barcode')?.slice(0, 80) || undefined, returnTo: safeReturnTo(params.get('return')) ?? undefined });
     setEditing('new'); setParams({}, { replace: true });
   }, [params, canWrite, setParams]);
+  useEffect(() => { // /products?focus=<variantId>: open the product that owns that variant (from a scan elsewhere)
+    const focus = params.get('focus');
+    if (!focus || !products.data) return;
+    const match = products.data.find((p) => p.variants.some((v) => v.id === focus));
+    if (match) setEditing(match);
+    setParams({}, { replace: true });
+  }, [params, products.data, setParams]);
+  const openScanned = useResolveScan({ onHit: (hit) => setEditing(hit.product) });
+  useScanHandler({ enabled: !editing && !bulkEditor, onScan: (e) => void openScanned(e.code) });
   const catName = useMemo(() => new Map((categories.data ?? []).map((c) => [c.id, c.name])), [categories.data]);
 
   const rows = useMemo(() => {

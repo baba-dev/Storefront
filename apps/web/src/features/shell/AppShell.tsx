@@ -1,6 +1,7 @@
 import { LinkHost } from '../barcodes/LinkHost';
 import { ScanButton } from '../../components/scan/ScanButton';
 import { ScanProvider } from '../../lib/scan/ScanProvider';
+import { ScanDefaults } from '../barcodes/ScanDefaults';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
@@ -228,6 +229,7 @@ export function AppShell() {
         message={`${signOutBlocked} payment or refund request(s) require recovery before logout. Open the register recovery queue for sales or Sales & orders for refunds.`}
         confirmLabel="Return to point of sale" onCancel={() => setSignOutBlocked(0)} onConfirm={() => { setSignOutBlocked(0); navigate('/pos'); }} />
       <LinkHost />
+      <ScanDefaults />
     </ScanProvider>
   );
 }

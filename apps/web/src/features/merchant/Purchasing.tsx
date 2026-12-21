@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
-import { Banner, Button, Combobox, DataGrid, Dialog, Field, Input, Panel, Select, StatusBadge, Tabs, useToast, type Tone } from '@storefront/ui';
+import { Banner, Button, Combobox, DataGrid, Dialog, Field, Input, Panel, Select, StatusBadge, Tabs, useAnnounce, useToast, type Tone } from '@storefront/ui';
 import type { LandedAllocationMethod, PurchaseOrderDetail, PurchaseOrderLine, PurchaseOrderStatus, PurchaseOrderSummary, Supplier } from '../../api';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
@@ -10,6 +10,9 @@ import { ErrorPanel, QueryBoundary } from '../../components/QueryBoundary';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { formatDateTime, newId } from '../../lib/format';
 import { parseMajor } from '../../lib/money';
+import { useScanHandler } from '../../lib/scan/ScanProvider';
+import { useResolveScan } from '../../lib/scan/useCatalogResolver';
+import { receiveScan } from './scan-actions';
 import { isOutcomeUnknown } from '../../state/sales-queue';
 
 const tone: Record<PurchaseOrderStatus, Tone> = { ordered: 'info', partial: 'warn', received: 'success', cancelled: 'neutral' };
@@ -130,6 +133,18 @@ function PurchaseOrderDialog({ id, onClose }: { id: string; onClose: () => void 
   const [error, setError] = useState<FriendlyError | null>(null);
   const [unknown, setUnknown] = useState(false);
   const writable = can('inventory:write');
+  const announce = useAnnounce();
+  const recvRef = useRef(recv); recvRef.current = recv;
+  const scanReceive = useResolveScan({ onHit: (hit) => {
+    const d = po.data;
+    if (!d) return;
+    const r = receiveScan(d.items, recvRef.current, hit.variant.id);
+    if (r.kind === 'not-on-order') { toast.show(`${hit.product.name} is not on this order. Nothing was changed.`, 'danger'); announce(`${hit.product.name} is not on this order.`, true); return; }
+    if (r.kind === 'full') { toast.show(`${hit.product.name} is already fully received.`, 'danger'); announce(`${hit.product.name} is already fully received.`, true); return; }
+    setRecv(r.recv); announce(`${hit.product.name}: receiving ${r.recv[r.itemId]}.`);
+  } });
+  // The receiving dialog owns scanning while it is open (modal), so the page behind never reacts.
+  useScanHandler({ modal: true, enabled: writable && !!po.data && po.data.status !== 'received' && po.data.status !== 'cancelled', onScan: (e) => void scanReceive(e.code) });
 
   const submit = async (detail: PurchaseOrderDetail) => {
     const items = detail.items.map((l) => ({ itemId: l.id, quantity: Math.floor(Number(recv[l.id] ?? 0)) })).filter((x) => x.quantity > 0);
