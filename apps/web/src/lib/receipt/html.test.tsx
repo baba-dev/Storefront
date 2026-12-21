@@ -85,6 +85,12 @@ describe('ReceiptDocument (Detailed)', () => {
     return r;
   };
   const build = (r: Receipt, shareUrl?: string) => buildReceiptModel(r, resolveTemplate(r.organization.receiptTemplate), { labelOf, shareUrl });
+  it('uses a compact list (no table) at thermal width so nothing collapses', () => {
+    const { container } = render(<ReceiptDocument model={build(detailed())} paper="thermal" fmt={fmt} />);
+    expect(container.querySelector('table')).toBeNull();
+    const root = screen.getByTestId('receipt');
+    for (const t of ['Kettle', 'K-1', 'Warranty until', 'Tax 10%', 'INR 910.00', 'Keep this for service claims.', 'Customer signature']) expect(root).toHaveTextContent(t);
+  });
   it('renders a line table with sku, warranty, tax breakdown, notes and terms', () => {
     render(<ReceiptDocument model={build(detailed())} paper="a4" fmt={fmt} />);
     const root = screen.getByTestId('receipt');
@@ -105,5 +111,19 @@ describe('ReceiptDocument (Detailed)', () => {
     unmount();
     const again = render(<ReceiptDocument model={build(detailed())} paper="a4" fmt={fmt} />);
     expect(again.container.querySelector('svg.r-qr')).toBeNull();
+  });
+});
+
+describe('toggled sections render on every layout', () => {
+  const rich = (preset: 'simple' | 'beautiful') => {
+    const r = receipt({ receiptTemplate: { version: 1, preset, texts: { warrantyNotes: 'Keep this slip.', terms: 'Exchange within 7 days.' }, signature: { customer: true, authorised: true }, show: { warranty: true, signature: true, taxBreakdown: true, qr: true } } });
+    r.order.lines = [line({ taxableMinor: 91000 })];
+    return buildReceiptModel(r, resolveTemplate(r.organization.receiptTemplate), { labelOf, shareUrl: 'https://x.test/s#t' });
+  };
+  it.each(['simple', 'beautiful'] as const)('%s shows warranty notes, terms, tax breakdown, signatures and QR when enabled', (p) => {
+    const { container } = render(<ReceiptDocument model={rich(p)} paper="thermal" fmt={fmt} />);
+    const root = screen.getByTestId('receipt');
+    for (const t of ['Keep this slip.', 'Exchange within 7 days.', 'Tax 10%', 'Customer signature', 'Authorised signatory']) expect(root).toHaveTextContent(t);
+    expect(container.querySelector('svg.r-qr')).not.toBeNull();
   });
 });

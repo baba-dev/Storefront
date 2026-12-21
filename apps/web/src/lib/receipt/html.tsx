@@ -5,6 +5,7 @@ import type { ReceiptViewModel } from './model';
 import { qrModules, qrPath } from './qr';
 
 const wrap: CSSProperties = { overflowWrap: 'anywhere' };
+const cellWrap: CSSProperties = { overflowWrap: 'break-word', minWidth: '9em' };
 
 /** Decorative image: a failed or blocked load simply disappears (receipts must print offline). */
 function SafeImage({ src, className }: { src: string; className: string }) {
@@ -43,21 +44,35 @@ function Detailed({ model: m, paper, fmt, printCopy }: ReceiptDocumentProps) {
           {m.meta.customer ? <div style={wrap}>Billed to: {m.meta.customer}</div> : null}
         </div>
       </header>
-      <table className="r-table">
-        <thead><tr><th scope="col">Item</th><th scope="col" className="r-num">Qty</th><th scope="col" className="r-num">Rate</th><th scope="col" className="r-num">Amount</th></tr></thead>
-        <tbody>
+      {paper === 'a4' ? (
+        <table className="r-table">
+          <thead><tr><th scope="col">Item</th><th scope="col" className="r-num">Qty</th><th scope="col" className="r-num">Rate</th><th scope="col" className="r-num">Amount</th></tr></thead>
+          <tbody>
+            {m.lines.map((l) => (
+              <tr key={l.id}>
+                <td style={cellWrap}>{l.name}{l.sku ? <span className="r-desc"> · {l.sku}</span> : null}{l.description ? <div className="r-desc">{l.description}</div> : null}{l.warranty ? <div className="r-desc">{l.warranty}</div> : null}{l.returned ? <div className="r-desc">{l.returned} returned</div> : null}</td>
+                <td className="r-num">{l.qtyLabel}</td>
+                <td className="r-num">{fmt(l.unitPriceMinor)}{l.discountMinor ? <div className="r-desc">−{fmt(l.discountMinor)}</div> : null}</td>
+                <td className="r-num">{fmt(l.totalMinor)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div className="r-list">
           {m.lines.map((l) => (
-            <tr key={l.id}>
-              <td style={wrap}>{l.name}{l.sku ? <span className="r-desc"> · {l.sku}</span> : null}{l.description ? <div className="r-desc">{l.description}</div> : null}{l.warranty ? <div className="r-desc">{l.warranty}</div> : null}{l.returned ? <div className="r-desc">{l.returned} returned</div> : null}</td>
-              <td className="r-num">{l.qtyLabel}</td>
-              <td className="r-num">{fmt(l.unitPriceMinor)}{l.discountMinor ? <div className="r-desc">−{fmt(l.discountMinor)}</div> : null}</td>
-              <td className="r-num">{fmt(l.totalMinor)}</td>
-            </tr>
+            <div key={l.id} className="r-line">
+              <div style={wrap}>{l.name}{l.sku ? ` (${l.sku})` : ''}</div>
+              {l.description ? <div className="r-desc" style={wrap}>{l.description}</div> : null}
+              {l.warranty ? <div className="r-desc">{l.warranty}</div> : null}
+              {l.returned ? <div className="r-desc">{l.returned} returned</div> : null}
+              <div className="r-row"><span>{l.qtyLabel} × {fmt(l.unitPriceMinor)}{l.discountMinor ? ` (−${fmt(l.discountMinor)})` : ''}</span><span>{fmt(l.totalMinor)}</span></div>
+            </div>
           ))}
-        </tbody>
-      </table>
+        </div>
+      )}
       <div className="r-inv-sums">
-        {m.taxBreakdown ? (
+        {m.taxBreakdown && paper !== 'a4' ? <div className="r-list">{m.taxBreakdown.map((b) => <div key={b.ratePct} className="r-row"><span>Tax {b.ratePct}% on {fmt(b.taxableMinor)}</span><span>{fmt(b.taxMinor)}</span></div>)}</div> : m.taxBreakdown ? (
           <table className="r-table r-tax">
             <thead><tr><th scope="col">Tax</th><th scope="col" className="r-num">Taxable</th><th scope="col" className="r-num">Amount</th></tr></thead>
             <tbody>{m.taxBreakdown.map((b) => <tr key={b.ratePct}><td>Tax {b.ratePct}%</td><td className="r-num">{fmt(b.taxableMinor)}</td><td className="r-num">{fmt(b.taxMinor)}</td></tr>)}</tbody>
@@ -145,7 +160,17 @@ export function ReceiptDocument(props: ReceiptDocumentProps) {
               {p.manual ? <div className="muted" style={{ fontSize: '.85em' }}>Confirmed manually by cashier</div> : null}
             </div>
           ))}
+          {m.taxBreakdown ? <><hr />{m.taxBreakdown.map((b) => <div key={b.ratePct} className="r-row"><span>Tax {b.ratePct}% on {fmt(b.taxableMinor)}</span><span>{fmt(b.taxMinor)}</span></div>)}</> : null}
           {m.footer.text ? <><hr /><div className="r-center" style={wrap}>{m.footer.text}</div></> : null}
+          {m.footer.warrantyNotes ? <><hr /><div className="r-desc" style={wrap}><strong>Warranty</strong> {m.footer.warrantyNotes}</div></> : null}
+          {m.footer.terms ? <div className="r-desc" style={{ ...wrap, marginTop: 6 }}><strong>Terms</strong> {m.footer.terms}</div> : null}
+          {m.footer.signature ? (
+            <div className="r-sigs" style={{ marginTop: 20 }}>
+              {m.footer.signature.customer ? <div className="r-sig"><span className="r-sigline" /><div>Customer signature</div></div> : null}
+              {m.footer.signature.authorised ? <div className="r-sig"><span className="r-sigline" /><div>{m.footer.signature.label || 'Authorised signatory'}</div></div> : null}
+            </div>
+          ) : null}
+          {m.footer.qrUrl ? <div className="r-center" style={{ marginTop: 8 }}><Qr url={m.footer.qrUrl} /></div> : null}
         </>
       )}
     </div>

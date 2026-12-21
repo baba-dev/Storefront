@@ -36,7 +36,7 @@
 .receipt[data-preset="detailed"] .r-table { width: 100%; border-collapse: collapse; margin: 12px 0; }
 .receipt[data-preset="detailed"] .r-table th { text-align: left; font-size: .8em; text-transform: uppercase; letter-spacing: .05em; color: #fff; background: var(--r-accent); padding: 6px 8px; }
 .receipt[data-preset="detailed"] .r-table td { padding: 6px 8px; border-bottom: 1px solid #e4e4e4; vertical-align: top; }
-.receipt[data-preset="detailed"] .r-num { text-align: right; white-space: nowrap; }
+.receipt[data-preset="detailed"] .r-num, .receipt[data-preset="detailed"] .r-table th.r-num { text-align: right; white-space: nowrap; }
 .receipt[data-preset="detailed"] .r-inv-sums { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
 .receipt[data-preset="detailed"] .r-tax { margin: 0; }
 .receipt[data-preset="detailed"] .r-pay, .receipt[data-preset="detailed"] .r-note { margin-top: 12px; padding-top: 8px; border-top: 1px dashed #bbb; }
@@ -47,3 +47,12 @@
 .receipt .r-qr { width: 88px; height: 88px; flex: none; }
 .receipt[data-paper="thermal"][data-preset="detailed"] .r-inv-head, .receipt[data-paper="thermal"][data-preset="detailed"] .r-inv-sums { grid-template-columns: 1fr; }
 .receipt[data-paper="thermal"][data-preset="detailed"] .r-inv-meta { text-align: left; }
+
+/* Shared signature lines for the compact layouts (Detailed has its own grid). */
+.receipt:not([data-preset="detailed"]) .r-sigs { display: flex; gap: 16px; }
+.receipt:not([data-preset="detailed"]) .r-sig { flex: 1; font-size: .85em; }
+.receipt:not([data-preset="detailed"]) .r-sigline { display: block; border-bottom: 1px solid #111; height: 28px; margin-bottom: 3px; }
+.receipt .r-center .r-qr { margin: 0 auto; }
+.receipt[data-preset="detailed"] .r-list .r-line { padding: 5px 0; border-bottom: 1px solid #e4e4e4; }
+.receipt[data-paper="thermal"][data-preset="detailed"] .r-inv-sums { display: block; }
+.receipt[data-paper="thermal"][data-preset="detailed"] .r-totals { margin-top: 8px; }
