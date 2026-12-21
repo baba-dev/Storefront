@@ -24,10 +24,15 @@ Last updated: 2026-11-30. Branch: feat/pr-a-commerce-engine, draft PR #4. This i
 **Register, transactions and reporting**
 - POST /register-sessions/open; GET /register-sessions/active?registerId=.
 - GET /register-sessions/:id/summary, POST /register-sessions/:id/cash-movements, POST /register-sessions/:id/close.
-- POST /checkout — body {registerSessionId,idempotencyKey,lines:[{variantId,quantity,discountMinor?}],tender:{method:'cash'|'external_card'|'manual_upi',amountMinor}}. The Idempotency-Key header must match the body. Server-side variant price, tax, available-stock and session checks; one D1 transactional batch creates order, immutable lines, manual payment, stock ledger, idempotency record and sync outbox.
+- POST /checkout — body {registerSessionId,idempotencyKey,lines:[{variantId,quantity,discountMinor?,serialItemIds?}], tender | tenders (1-5 split lines), expectedPayableMinor?, quoteToken?}; tender line {method:'cash'|'external_card'|'manual_upi',amountMinor,attestedByCashier?,reference?}. POST /checkout/quote returns a signed server quote. The Idempotency-Key header must match the body. Server-side variant price, tax, available-stock and session checks; one D1 transactional batch creates order, immutable lines, manual payment, stock ledger, idempotency record and sync outbox.
 - GET /orders; GET /orders/:id; GET /orders/:id/receipt; POST /orders/:id/returns.
 - GET /reports/summary?storeId=&from=&to=; GET /reports/products?from=&to=. from/to are currently Unix seconds.
 - No integrated payment-gateway confirmation; electronic method labels mean the **cashier attested** the payment externally. No automatic actual fund movement on refund.
+
+**Inventory intelligence, operators and receipts (added after the first preview)**
+- Counts, serials/IMEI, batches/expiry, bundles, weighted items, reorder policies and valuation: see the Inventory intelligence paragraph in docs/api-contract.md.
+- POST /auth/pin-switch, /auth/manager-override, /team/me/pin; GET /team/operators, /audit-log, /reports/cashiers, /pos/bootstrap.
+- Receipt sharing (private links, email, gift receipts, revoke), customer display pairing, offline recovery reviews, bulk catalog updates and import jobs.
 
 **Purchasing**
 - GET/POST/PATCH /suppliers and /suppliers/:id.
@@ -45,7 +50,7 @@ Last updated: 2026-11-30. Branch: feat/pr-a-commerce-engine, draft PR #4. This i
 - Session is HttpOnly SameSite=Lax cookie named storefront_session. Non-GET authenticated operations require X-CSRF-Token from /auth/me; do not store session tokens in localStorage.
 - Business scope comes from the server-validated session and membership; never accept UI-supplied organizationId to authorize a request.
 - Responses follow {data:...} and failures {error:{code,message,details:[]}}.
-- Money values are integer minor units; POS quantity units are integers in this version. D1 timestamps are Unix epoch seconds. The frontend should format them to ISO/local time.
+- Money values are integer minor units; POS quantities are integers (weighted items use scaled integer units via the variant's quantityScale/quantityStep). D1 timestamps are Unix epoch seconds. The frontend should format them to ISO/local time.
 
 ## How to validate
 ```sh
