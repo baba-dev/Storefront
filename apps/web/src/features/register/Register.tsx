@@ -22,7 +22,7 @@ import { UnsyncedSales } from './Unsynced';
 import { ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
-import { useScanner } from './useScanner';
+import { useScanHandler } from '../../lib/scan/ScanProvider';
 import { CatalogLoadStatus, catalogLoadState, scanMissMessage } from './CatalogLoadStatus';
 import { playScanSound } from '../../lib/scan-sound';
 import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen, orderedFavorites } from './interaction';
@@ -230,7 +230,7 @@ function RegisterWorkspace() {
   const nextSession=session?.id??null;
   if(activeScope.current!==nextScope||inputSession.current!==nextSession)inputGeneration.current++;
   activeScope.current=nextScope;inputSession.current=nextSession;
-  useScanner({ enabled: scannerMode && !!session && ready && !modalBusy, onScan: (c) => void handleCode(c) });
+  useScanHandler({ enabled: !!session && ready && !modalBusy, onScan: (e) => { if (e.source === 'wedge' && !scannerMode) return; void handleCode(e.code); } });
   const totals = ready?estimateTotals(cart):estimateTotals({lines:[],orderDiscount:null,customer:null});
   const count = cartItemCount(cart.lines);
   const stockBlocked = cart.lines.some(l => l.trackStock && !backorderIds.has(l.variantId) && !quantityAllowed(0,l.quantity,knownQuantityLimit(true,false,stockQ.data?.get(l.variantId))));

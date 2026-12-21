@@ -1,3 +1,4 @@
+import { ScanProvider } from '../../lib/scan/ScanProvider';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
@@ -176,7 +177,7 @@ export function AppShell() {
   ];
 
   return (
-    <>
+    <ScanProvider>
       <a href="#main" className="sf-skip-link">Skip to content</a>
       <DemoBanner />
       <div className="app">
@@ -221,6 +222,6 @@ export function AppShell() {
       <ConfirmDialog open={signOutBlocked > 0} tone="danger" title="Recover payments before signing out"
         message={`${signOutBlocked} payment or refund request(s) require recovery before logout. Open the register recovery queue for sales or Sales & orders for refunds.`}
         confirmLabel="Return to point of sale" onCancel={() => setSignOutBlocked(0)} onConfirm={() => { setSignOutBlocked(0); navigate('/pos'); }} />
-    </>
+    </ScanProvider>
   );
 }
