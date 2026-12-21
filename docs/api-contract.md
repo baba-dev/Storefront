@@ -60,3 +60,20 @@ Receipt templates (migration 0049, see docs/handoffs/pr-b-receipt-template-contr
 - Offline cash sales remain **provisional** until an acknowledged replay; offline payment gateways are not supported.
 - Public preview storefront data is illustrative and must be isolated from authenticated merchant records.
 - No production merchant launch until the backend, frontend, payment and Cloudflare quota/failover behaviors pass end-to-end.
+
+## Store credit and loyalty (0051)
+
+Amounts use integer minor units and points use whole numbers. Balances belong to the organization and customer across all stores. The Worker resolves identity, currency, prices, discounts and tax. Loyalty starts disabled. Existing store credit remains usable while loyalty is paused.
+
+| API under `/api/v1` | Access and behavior |
+| --- | --- |
+| GET `/customers/:id/wallet?before=<revision>` | Owner, manager and cashier. Returns creditMinor, points, currency, rules and revision. Managers and owners get up to 20 entries newest first. Pass next as before until null. Cashiers get no activity. |
+| POST `/customers/:id/wallet/adjustments` | Owner or manager with their own register PIN. Send storeId, revision, unit (credit or points), signed nonzero delta, reason, pin and idempotencyKey with matching Idempotency-Key. 201 on create, 200 on replay, 409 for stale revision, changed request or insufficient balance. PIN is excluded from storage and replay hashes. |
+| GET or PUT `/loyalty` | Manager or owner. PUT replaces enabled, pointsPerMajorUnit, redeemValueMinorPerPoint and minRedeemPoints. Rate, value and minimum are positive integers up to 1,000,000. |
+| GET `/reports/credit-liability` | reports:read. Current organization-wide outstandingMinor, customers holding credit, points, lifetime issuedMinor including credit refunds, spentMinor, shortfalls and up to ten recent exceptions linking order and refund. Manual deductions equal issued minus spent minus outstanding. |
+
+At checkout select a customer before spending. Send optional loyaltyRedeemPoints and the full ordered tenders array (method and amountMinor) to POST `/checkout/quote` when redeeming. At most one positive store_credit amount is allowed among five total tenders. The signed quote binds amounts, methods, points request, rules and balance revision. Submit the same mix, quoteToken and expectedPayableMinor to POST `/checkout`. Expected payable is the full order total after discounts, tax and cash rounding, including the credit portion. Credit is a payment. Only cash contributes to change or drawer totals. Provisional sales allow one cash tender and cannot redeem. An accepted cash replay earns once.
+
+Points reduce the pre-tax price. Whole-point redemption is capped at the remaining gross price. Earning excludes discounts, tax and credit. Authenticated sale and receipt details include the original storeCreditAppliedMinor, storeCreditBalanceMinor, loyaltyEarnedPoints, loyaltyRedeemedPoints and loyaltyBalance when a movement was posted. Public receipt snapshots omit wallet data.
+
+For returns keep `method=original` and echo the verified payouts and refund amount, or use `method=store_credit` with expectedRefundMinor for the original customer. A credit-funded order cannot be cashed out. On exchanges set refundToCredit to true and send one matching store_credit expected payout to credit the original customer. Replacement and return commit together. The replacement uses the pre-exchange balance. Partial returns restore redeemed points and reverse earned points using original per-line allocations. Unavailable earned points produce an audited shortfall, never debt.

@@ -25,3 +25,7 @@ Runs on every PR in the `validate` job after the API smoke test, against local `
 
 Remaining limits: local CPU is a proxy, not Cloudflare's meter. After deploys, check real numbers in the dashboard
 (Workers & Pages > storefront-pos-staging > Metrics > CPU time) or the GraphQL `workersInvocationsAdaptive` quantiles.
+
+### Customer wallets
+
+Budget one wallet event and one audit record per adjustment or participating sale/return leg. Exchanges can post two legs. Existing order items store point allocations. Customer reads use the organization/customer/revision index and bounded 20-entry pages. Liability reporting aggregates organization history and displays ten recent point shortfalls. Monitor D1 rows read, rows written, storage and report latency as history grows. The local CPU gate samples common API routes and does not measure a full merchant wallet history.
