@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Minus, Percent, Pause, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { Banner, Button, Combobox, Dialog, Field, IconButton, Input, NumericKeypad, Popover, Select } from '@storefront/ui';
+import { Banner, Button, Combobox, Dialog, Field, IconButton, Input, NumericKeypad, Select } from '@storefront/ui';
 import { cartItemCount, displayQuantity,estimateTotals,lineGrossMinor,useCart, type CartLine } from '../../state/cart';
 import { useMoney } from '../../components/useMoney';
 import { parseMajor } from '../../lib/money';
@@ -28,21 +28,25 @@ function QuantityDialog({ line, limit, onClose }: { line: CartLine | null; limit
 function LineDiscount({ line }: { line: CartLine }) {
   const set = useCart((s) => s.setLineDiscount);
   const { currency, locale, fmt } = useMoney();
+  const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<'amount' | 'percent'>('amount');
   const [val, setVal] = useState('');
   const gross = lineGrossMinor(line);
   const minor = kind === 'percent' ? (Number(val) >= 0 && Number(val) <= 100 && val ? Math.round(gross * Number(val) / 100) : null) : parseMajor(val || '0', currency, locale);
+  const formId = `line-discount-${line.variantId}`;
+  const apply = () => { if (minor !== null && minor <= gross) { set(line.variantId, minor); setOpen(false); } };
   return (
-    <Popover label={`Discount for ${line.name}`} triggerClassName="sf-btn sf-btn-ghost sf-btn-sm" trigger={<><Percent size={14} aria-hidden />{line.discountMinor ? `−${fmt(line.discountMinor)}` : 'Discount'}<span className="sf-sr-only"> for {line.name}</span></>}>
-      {(close) => (
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); if (minor !== null) { set(line.variantId, minor); close(); } }}>
+    <>
+      <Button size="sm" variant="ghost" onClick={() => { setVal(''); setKind('amount'); setOpen(true); }}><Percent size={14} aria-hidden />{line.discountMinor ? `−${fmt(line.discountMinor)}` : 'Discount'}<span className="sf-sr-only"> for {line.name}</span></Button>
+      <Dialog open={open} onClose={() => setOpen(false)} title={`Discount — ${line.name}`}
+        footer={<><Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>{line.discountMinor ? <Button variant="ghost" onClick={() => { set(line.variantId, 0); setOpen(false); }}>Remove</Button> : null}<Button type="submit" form={formId} disabled={minor === null || minor > gross}>Apply</Button></>}>
+        <form id={formId} className="stack" onSubmit={(e) => { e.preventDefault(); apply(); }}>
           <Field label="Type"><Select value={kind} onChange={(e) => setKind(e.target.value as 'amount' | 'percent')}><option value="amount">Amount ({currency})</option><option value="percent">Percent (%)</option></Select></Field>
           <Field label="Value" error={val && minor === null ? 'Enter a valid number' : minor !== null && minor > gross ? 'More than the line total' : undefined}><Input inputMode="decimal" value={val} onChange={(e) => setVal(e.target.value)} data-autofocus /></Field>
-          <div className="row"><Button type="submit" size="sm" disabled={minor === null || minor > gross}>Apply</Button>{line.discountMinor ? <Button size="sm" variant="ghost" onClick={() => { set(line.variantId, 0); close(); }}>Remove</Button> : null}</div>
           <small>The server validates discounts and may require manager approval.</small>
         </form>
-      )}
-    </Popover>
+      </Dialog>
+    </>
   );
 }
 
@@ -50,22 +54,25 @@ function OrderDiscount() {
   const d = useCart((s) => s.orderDiscount);
   const setD = useCart((s) => s.setOrderDiscount);
   const { currency, locale } = useMoney();
+  const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<'amount' | 'percent'>('percent');
   const [val, setVal] = useState('');
   const minor = kind === 'amount' ? parseMajor(val || '0', currency, locale) : null;
   const pct = Number(val);
   const valid = kind === 'percent' ? val !== '' && pct > 0 && pct <= 100 : minor !== null && minor > 0;
+  const apply = () => { if (!valid) return; setD(kind === 'percent' ? { kind: 'percent', value: pct } : { kind: 'amount', valueMinor: minor! }); setOpen(false); };
   return (
-    <Popover label="Order discount" triggerClassName="sf-btn sf-btn-secondary sf-btn-sm" trigger={<><Percent size={14} aria-hidden />{d ? 'Edit discount' : 'Order discount'}</>}>
-      {(close) => (
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); if (!valid) return; setD(kind === 'percent' ? { kind: 'percent', value: pct } : { kind: 'amount', valueMinor: minor! }); close(); }}>
+    <>
+      <Button size="sm" variant="secondary" onClick={() => { setVal(''); setOpen(true); }}><Percent size={14} aria-hidden />{d ? 'Edit discount' : 'Order discount'}</Button>
+      <Dialog open={open} onClose={() => setOpen(false)} title="Order discount"
+        footer={<><Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>{d ? <Button variant="ghost" onClick={() => { setD(null); setOpen(false); }}>Remove</Button> : null}<Button type="submit" form="order-discount-form" disabled={!valid}>Apply</Button></>}>
+        <form id="order-discount-form" className="stack" onSubmit={(e) => { e.preventDefault(); apply(); }}>
           <Field label="Type"><Select value={kind} onChange={(e) => setKind(e.target.value as 'amount' | 'percent')}><option value="percent">Percent (%)</option><option value="amount">Amount ({currency})</option></Select></Field>
           <Field label="Value"><Input inputMode="decimal" value={val} onChange={(e) => setVal(e.target.value)} data-autofocus /></Field>
-          <div className="row"><Button type="submit" size="sm" disabled={!valid}>Apply</Button>{d ? <Button size="sm" variant="ghost" onClick={() => { setD(null); close(); }}>Remove</Button> : null}</div>
           <small>Spread across items; the server checks it before accepting payment.</small>
         </form>
-      )}
-    </Popover>
+      </Dialog>
+    </>
   );
 }
 
@@ -74,21 +81,21 @@ function CustomerPicker() {
   const customer = useCart((s) => s.customer);
   const setCustomer = useCart((s) => s.setCustomer);
   const q = useQuery({ queryKey: ['customers', ''], queryFn: () => api.listCustomers(), staleTime: 60_000, retry: false });
+  const [picking, setPicking] = useState(false);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState(''); const [phone, setPhone] = useState('');
   const [err, setErr] = useState<string | null>(null);
   return (
     <>
-      <Popover label="Customer" triggerClassName="sf-btn sf-btn-secondary sf-btn-sm" trigger={<><UserRound size={14} aria-hidden />{customer ? customer.name : 'Add customer'}</>}>
-        {(close) => (
-          <div className="stack" style={{ minWidth: 260 }}>
-            {q.isError ? <small className="sf-error-text">Customers are unavailable right now.</small> : null}
-            <Combobox label="Find customer" placeholder="Search customers" value={customer?.id ?? null} onChange={(id) => { const c = q.data?.find((x) => x.id === id); if (c) { setCustomer({ id: c.id, name: c.name }); close(); } }}
-              options={(q.data ?? []).map((c) => ({ value: c.id, label: c.name, hint: c.phone ?? c.email ?? undefined }))} />
-            <div className="row"><Button size="sm" variant="secondary" onClick={() => { close(); setAdding(true); }}>New customer</Button>{customer ? <Button size="sm" variant="ghost" onClick={() => { setCustomer(null); close(); }}>Remove</Button> : null}</div>
-          </div>
-        )}
-      </Popover>
+      <Button size="sm" variant="secondary" onClick={() => setPicking(true)}><UserRound size={14} aria-hidden />{customer ? customer.name : 'Add customer'}</Button>
+      <Dialog open={picking} onClose={() => setPicking(false)} title="Customer"
+        footer={<><Button variant="secondary" onClick={() => setPicking(false)}>Close</Button>{customer ? <Button variant="ghost" onClick={() => { setCustomer(null); setPicking(false); }}>Remove</Button> : null}<Button onClick={() => { setPicking(false); setAdding(true); }}>New customer</Button></>}>
+        <div className="stack">
+          {q.isError ? <small className="sf-error-text">Customers are unavailable right now.</small> : null}
+          <Combobox label="Find customer" placeholder="Search customers" value={customer?.id ?? null} onChange={(id) => { const c = q.data?.find((x) => x.id === id); if (c) { setCustomer({ id: c.id, name: c.name }); setPicking(false); } }}
+            options={(q.data ?? []).map((c) => ({ value: c.id, label: c.name, hint: c.phone ?? c.email ?? undefined }))} />
+        </div>
+      </Dialog>
       <Dialog open={adding} onClose={() => setAdding(false)} title="New customer" footer={<><Button variant="secondary" onClick={() => setAdding(false)}>Cancel</Button>
         <Button disabled={!name.trim()} onClick={async () => { try { const c = await api.createCustomer({ name: name.trim(), phone: phone.trim() || undefined }); setCustomer({ id: c.id, name: c.name }); void q.refetch(); setAdding(false); setName(''); setPhone(''); setErr(null); } catch (e) { setErr(describeError(e).message); } }}>Save & assign</Button></>}>
         <div className="stack">{err ? <Banner tone="danger">{err}</Banner> : null}<Field label="Name" required><Input value={name} onChange={(e) => setName(e.target.value)} data-autofocus /></Field><Field label="Phone"><Input inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></Field></div>
