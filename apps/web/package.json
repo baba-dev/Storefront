@@ -15,6 +15,7 @@
     "bench:catalog": "BENCH=1 vitest run src/features/register/catalog-loader.bench.test.ts"
   },
   "dependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "@storefront/contracts": "workspace:*",
     "@storefront/domain": "workspace:*",
     "@storefront/ui": "workspace:*",

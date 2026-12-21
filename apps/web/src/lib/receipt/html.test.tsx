@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { OrderLine, Receipt } from '../../api';
 import { ReceiptDocument } from './html';
@@ -48,5 +48,31 @@ describe('ReceiptDocument (Simple)', () => {
     const r = receipt({ receiptTemplate: presetDefaults('beautiful') });
     render(<ReceiptDocument model={model(r)} paper="thermal" fmt={fmt} />);
     expect(screen.getByTestId('receipt')).toHaveAttribute('data-preset', 'beautiful');
+  });
+});
+
+describe('ReceiptDocument (Beautiful)', () => {
+  const beautiful = () => receipt({ receiptTemplate: { version: 1, preset: 'beautiful', accent: '#B4532A' } }) as Receipt;
+  const withMedia = () => { const r = beautiful(); r.order.lines = [line({ imageUrl: 'https://img.test/k.png', shortDescription: '1.7L steel kettle' })]; return r; };
+  it('shows the description and a thumbnail for each line', () => {
+    const { container } = render(<ReceiptDocument model={model(withMedia())} paper="thermal" fmt={fmt} />);
+    expect(screen.getByText('1.7L steel kettle')).toBeInTheDocument();
+    expect(container.querySelector('img')).toHaveAttribute('src', 'https://img.test/k.png');
+  });
+  it('hides a thumbnail that fails to load but keeps the line and its total', () => {
+    const { container } = render(<ReceiptDocument model={model(withMedia())} paper="thermal" fmt={fmt} />);
+    fireEvent.error(container.querySelector('img')!);
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByTestId('receipt')).toHaveTextContent('Kettle');
+    expect(screen.getByTestId('receipt')).toHaveTextContent('INR 1000.00');
+  });
+  it('exposes the accent as a CSS variable', () => {
+    render(<ReceiptDocument model={model(withMedia())} paper="thermal" fmt={fmt} />);
+    expect(screen.getByTestId('receipt').style.getPropertyValue('--r-accent')).toBe('#B4532A');
+  });
+  it('Simple never renders images', () => {
+    const r = withMedia(); r.organization.receiptTemplate = undefined;
+    const { container } = render(<ReceiptDocument model={model(r)} paper="thermal" fmt={fmt} />);
+    expect(container.querySelector('img')).toBeNull();
   });
 });

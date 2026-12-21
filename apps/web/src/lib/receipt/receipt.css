@@ -1,0 +1,26 @@
+/* Preset styles. Simple (default) lives in app.css and is deliberately untouched. */
+.receipt .r-line { display: block; }
+.receipt .r-line-media { display: flex; gap: 8px; align-items: flex-start; }
+.receipt .r-line-body { flex: 1; min-width: 0; }
+.receipt .r-desc { color: #555; font-size: .88em; }
+.receipt .r-logo { display: block; max-width: 160px; max-height: 64px; margin: 0 auto 8px; object-fit: contain; }
+.receipt .r-thumb { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; flex: none; background: #f3f1ee; }
+
+/* Beautiful: colourful, rounded, modern type. Screen + A4 + colour print. */
+.receipt[data-preset="beautiful"] { font-family: "Plus Jakarta Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif; border: 1px solid color-mix(in srgb, var(--r-accent) 25%, #fff); border-radius: 16px; padding: 0 0 16px; overflow: hidden; line-height: 1.5; }
+.receipt[data-preset="beautiful"] > * { margin-left: 16px; margin-right: 16px; }
+.receipt[data-preset="beautiful"] > .r-flag { margin-top: 12px; }
+.receipt[data-preset="beautiful"] h3 { margin: 0 -16px 8px; padding: 14px 16px 4px; background: var(--r-accent); color: #fff; font-size: 17px; letter-spacing: -.2px; border-radius: 0; }
+.receipt[data-preset="beautiful"] .r-logo { margin: 12px auto 0; }
+.receipt[data-preset="beautiful"] .r-logo + h3 { margin-top: 8px; }
+.receipt[data-preset="beautiful"] hr { border-top: 1px solid color-mix(in srgb, var(--r-accent) 28%, #fff); }
+.receipt[data-preset="beautiful"] .r-line { padding: 6px 0; }
+.receipt[data-preset="beautiful"] .r-row[style*="font-size"] { color: var(--r-accent); font-size: 1.35em !important; }
+.receipt[data-preset="beautiful"] .r-thumb { width: 52px; height: 52px; }
+.receipt[data-paper="thermal"][data-preset="beautiful"] .r-thumb { width: 36px; height: 36px; }
+.receipt[data-preset="beautiful"][data-paper="a4"] { max-width: 760px; }
+
+@media print {
+  .receipt-sheet .receipt[data-preset="beautiful"], .receipt-sheet .receipt[data-preset="detailed"] { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .receipt-sheet .receipt[data-preset="beautiful"] { border: 0; border-radius: 0; }
+}
