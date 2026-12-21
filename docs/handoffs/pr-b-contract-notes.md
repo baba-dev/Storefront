@@ -20,8 +20,7 @@ response schemas. Everything below goes **beyond** the written contract and need
 ## Gaps (UI shows honest "not available" states instead of faking)
 - Password recovery endpoint (`POST /auth/password-reset`) and email-verification resend.
 - `POST /variants` is used for adding variants to an existing product.
-- `GET /inventory/transfers` (list), per-staff reports, audit-log listing, product media upload (R2), billing/plan management.
-- Cash pay-in/pay-out adjustments and manager-override credentials for returns/discounts (UI gates by role; server remains authoritative).
+- Product media upload still needs the R2 `MEDIA` binding per environment, and billing/plan management is read-only.
 - `customerId` filter on `GET /orders` (customer history is filtered client-side per store).
 - Server support for replaying **provisional offline cash sales** (same `POST /checkout` + original idempotency key). The UI queue is enabled in demo, and in live only with `VITE_PROVISIONAL_QUEUE=true`.
 
@@ -41,3 +40,8 @@ No longer gaps: password recovery, transfers list, cash pay-in/out, subscription
   `"r2_buckets":[{"binding":"MEDIA","bucket_name":"storefront-media-local"}]` (local R2 is simulated). Production needs a real bucket per environment (see docs/deployment.md).
 - `POST /media` takes the raw image body with `Content-Type: image/png|jpeg|webp` (<= 2 MB); the UI links it with `PATCH /products/:id { imageAssetId }`. Images are private: `GET /media/:id` needs the session cookie, so offline the UI falls back to the product artwork.
 - Purchase-order receipts are idempotent (`Idempotency-Key` + body key). The UI reuses the key when the outcome is unknown. `POST /purchase-orders` has no cancel/edit endpoint yet, so the UI only creates and receives.
+
+## Update: gaps closed since the first slice (verified against `apps/api/src` routes)
+No longer gaps: audit-log listing (`GET /audit-log`), per-staff reports (`GET /reports/cashiers`), manager override and PIN switching (`POST /auth/manager-override`, `/auth/pin-switch`, `/team/me/pin`), split tender (`tenders[]`, max 5), server quotes (`POST /checkout/quote` + `quoteToken`), weighted items, serials/IMEI, batches/expiry, bundles, stock counts, reorder policies, receipt sharing (private links, email, gift receipts), customer display pairing and offline recovery reviews.
+Still open: product media needs the R2 binding per environment; purchase orders have no cancel/edit; loyalty/store credit, promotions, and an hourly sales report do not exist yet; the receipt WhatsApp/SMS hand-off is client-only and delivery is never confirmed.
+Provisional offline cash replay is server-supported (idempotent replay, reconciled payments return `OFFLINE_PAYMENT_ALREADY_REVIEWED`) but stays off in live builds unless `VITE_PROVISIONAL_QUEUE=true`.

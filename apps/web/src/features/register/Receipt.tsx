@@ -117,7 +117,7 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
             } catch { /* user cancelled share */ }
           }}>{typeof navigator.share === 'function' ? 'Share' : 'Copy text'}</Button>
       </div>
-      {canShare&&!demo?<ReceiptShareControls key={receipt.order.id+String(giftMode)} orderId={receipt.order.id} gift={giftMode}/>:null}
+      {canShare&&!demo?<ReceiptShareControls key={receipt.order.id+String(giftMode)} orderId={receipt.order.id} gift={giftMode} orderNumber={receipt.order.number} merchant={receipt.organization?.name}/>:null}
       <div className="receipt-sheet" data-paper={paper} aria-hidden="true"><ReceiptView receipt={receipt} paper={paper} demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} printCopy /></div>
     </div>
   );
