@@ -21,6 +21,7 @@ function CustomerSheet({ customer, onClose }: { customer: Customer | 'new'; onCl
   const [f, setF] = useState({ name: existing?.name ?? '', email: existing?.email ?? '', phone: existing?.phone ?? '', taxId: existing?.taxId ?? '', notes: existing?.notes ?? '' });
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
   const canHistory = can('sales:read') && !!existing && !!workspace.storeId;
   const history = useQuery({ queryKey: ['orders', workspace.storeId, 'customer', existing?.id], enabled: canHistory, queryFn: () => api.listOrders({ storeId: workspace.storeId!, from: isoDay(addDays(new Date(), -365)), to: isoDay(new Date()) }) });
   const mine: Order[] = (history.data ?? []).filter((o) => o.customerId === existing?.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -34,10 +35,11 @@ function CustomerSheet({ customer, onClose }: { customer: Customer | 'new'; onCl
   };
   return (
     <Dialog sheet open onClose={onClose} title={existing ? existing.name : 'New customer'} description={existing ? `Customer since ${formatDate(existing.createdAt)}` : undefined} dismissible={!busy}
-      footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Close</Button><Button loading={busy} disabled={!f.name.trim()} onClick={save}>Save</Button></>}>
+      footer={adjusting?null:<><Button variant="secondary" onClick={onClose} disabled={busy}>Close</Button><Button loading={busy} disabled={!f.name.trim()} onClick={save}>Save</Button></>}>
       <div className="stack">
         {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
-        {existing && <CustomerBalance key={existing.id} id={existing.id} />}
+        {existing && <CustomerBalance key={existing.id} id={existing.id} editing={adjusting} setEditing={setAdjusting} />}
+        {!adjusting&&<>
         <Field label="Name" required error={error?.fieldErrors.name}><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} data-autofocus /></Field>
         <Field label="Email"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
         <Field label="Phone"><Input type="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
@@ -52,6 +54,7 @@ function CustomerSheet({ customer, onClose }: { customer: Customer | 'new'; onCl
             <small>History shows sales recorded in the selected store.</small>
           </section>
         ) : null}
+        </>}
       </div>
     </Dialog>
   );

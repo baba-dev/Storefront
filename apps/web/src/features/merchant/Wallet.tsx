@@ -64,6 +64,7 @@ function Adjustment({id,balance,close}:{id:string;balance:CustomerWallet;close:(
   };
   return <fieldset className="wallet-edit" disabled={busy}>
     <legend>Adjust balance</legend>
+    <small>Changes apply across all stores and appear in the audit log.</small>
     <div className="wallet-pair">
       <Field label="Balance"><Select value={unit} onChange={e=>{setUnit(e.target.value==='points'?'points':'credit');setAmount('');}}>
         <option value="credit">Store credit</option><option value="points">Points</option>
@@ -85,14 +86,14 @@ function Adjustment({id,balance,close}:{id:string;balance:CustomerWallet;close:(
   </fieldset>;
 }
 
-export function CustomerBalance({id}:{id:string}){
+export function CustomerBalance({id,editing,setEditing}:{id:string;editing:boolean;setEditing:(value:boolean)=>void}){
   const {can,mode,offlineSession,workspace}=useSession();
   const {fmt,locale}=useMoney();
-  const [editing,setEditing]=useState(false);
   const query=useWallet(id),balance=query.data?.pages[0];
   if(mode!=='live'||!can('credit:read')) return null;
-  if(offlineSession)return <small>Reconnect to view balances.</small>;
-  if(query.isError)return <ErrorPanel error={query.error} onRetry={()=>void query.refetch()}/>;
+  if(offlineSession)return <><small>Reconnect to view balances.</small>{editing&&<Button variant="secondary" onClick={()=>setEditing(false)}>Cancel adjustment</Button>}</>;
+  if(query.isError)return <><ErrorPanel error={query.error} onRetry={()=>void query.refetch()}/>
+    {editing&&<Button variant="secondary" onClick={()=>setEditing(false)}>Cancel adjustment</Button>}</>;
   if(!balance)return <small role="status">Checking balance…</small>;
   return <section className="wallet" aria-label="Customer wallet">
     <div className="wallet-face"><Engraving/>
