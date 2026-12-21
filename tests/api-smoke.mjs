@@ -47,6 +47,15 @@ const other=authResult(await req('POST','/auth/register',{
  // A raw-password login cannot unlock a key-based account.
  await req('POST','/auth/login',{email,password:'passphrase-for-tests-12345'},{},401);
 }
+// Race two identical signups. The loser must not create a second organization or session.
+{
+ const input={email:'race-'+trace+'@storefront.test',passwordKey:'Z'.repeat(43),organizationName:'Race fixture',storeName:'Test shop'};
+ const attempts=await Promise.all([0,1].map(()=>req('POST','/auth/register',input,{},null)));
+ assert.equal(attempts.filter(x=>x.data.data?.csrfToken).length,1);
+ const loser=attempts.find(x=>x.data.error);
+ assert.equal(loser?.data.error.code,'ALREADY_REGISTERED');
+ assert.equal(loser.headers.get('set-cookie'),null);
+}
 const who=await req('GET','/auth/me',undefined,owner);
 assert.equal(who.data.data.organizationId,owner.organizationId);
 await req('GET','/auth/me',undefined,{},401);

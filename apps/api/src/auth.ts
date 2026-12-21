@@ -23,8 +23,7 @@ auth.post('/auth/register',async c=>{
  if(c.env.APP_ENV!=='development' && (!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM||!c.env.APP_BASE_URL?.startsWith('https://')))
   fail('REGISTRATION_DISABLED','Email verification is not configured. Registration is unavailable.',503);
  const uid=apiId(),org=apiId(),store=apiId(),reg=apiId(),ts=now(),hash=await hashCredential(c,body);
- const passwordExists=await c.env.DB.prepare('SELECT 1 AS n FROM users WHERE email=?').bind(body.email).first();
- if(passwordExists)return fail('ALREADY_REGISTERED','This email address is already registered.',409);
+ // The unique users.email index arbitrates concurrent signups in the same batch.
  try{
   await c.env.DB.batch([
    c.env.DB.prepare('INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)').bind(uid,body.email,hash,ts),
@@ -34,7 +33,11 @@ auth.post('/auth/register',async c=>{
    c.env.DB.prepare('INSERT INTO registers(id,organization_id,store_id,name) VALUES(?,?,?,?)').bind(reg,org,store,'Register 01'),
    c.env.DB.prepare('INSERT INTO plan_entitlements(organization_id,plan,max_stores,max_registers,max_products,created_at) VALUES(?,?,?,?,?,?)').bind(org,'free',1,1,500,ts)
   ]);
- }catch(err){sqlError(err);}
+ }catch(err){
+  if(String(err).includes('UNIQUE constraint failed: users.email'))
+   return fail('ALREADY_REGISTERED','This email address is already registered.',409);
+  sqlError(err);
+ }
  if(c.env.APP_ENV!=='development'){
   // Production accounts must confirm ownership before a session is granted.
   const token=await emailToken(c,uid,'verify');
