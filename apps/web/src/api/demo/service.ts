@@ -149,7 +149,7 @@ function toReceipt(order: Order): Receipt {
   return {
     order: { ...order, lines },
     store: { name: store?.name ?? 'Store', address: store?.address, phone: store?.phone, email: store?.email, website: store?.website },
-    organization: { name: db.org.name, receiptHeader: db.org.receiptHeader, receiptFooter: db.org.receiptFooter, taxId: db.org.taxId, receiptTemplate: db.org.receiptTemplate },
+    organization: { name: db.org.name, receiptHeader: db.org.receiptHeader, receiptFooter: db.org.receiptFooter, taxId: db.org.taxId, receiptTemplate: db.org.receiptTemplate, logoUrl: db.org.logoUrl },
     printedAt: new Date().toISOString(),
   };
 }
@@ -888,6 +888,14 @@ export const demoApi: Api = {
     const reader = new FileReader();
     reader.onerror = () => reject(new StorefrontApiError('READ_FAILED', 'Could not read that file.', 422));
     reader.onload = () => { run(() => { const p = db.products.find((x) => x.id === productId) ?? fail(404, 'NOT_FOUND', 'Product not found'); p.imageUrl = String(reader.result); return p; }, 'catalog:write').then(resolve, reject); };
+    reader.readAsDataURL(file);
+  }),
+  uploadLogo: (file) => new Promise<{ id: string; url: string }>((resolve, reject) => {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return reject(new StorefrontApiError('INVALID_MEDIA_TYPE', 'Use a PNG, JPEG or WebP image.', 422));
+    if (file.size > 300 * 1024) return reject(new StorefrontApiError('FILE_TOO_LARGE', 'Demo logos are limited to 300 KB (the live limit is 2 MB).', 422));
+    const reader = new FileReader();
+    reader.onerror = () => reject(new StorefrontApiError('READ_FAILED', 'Could not read that file.', 422));
+    reader.onload = () => resolve({ id: 'demo-logo', url: String(reader.result) });
     reader.readAsDataURL(file);
   }),
   removeProductImage: (productId) => run(() => { const p = db.products.find((x) => x.id === productId) ?? fail(404, 'NOT_FOUND', 'Product not found'); p.imageUrl = null; return p; }, 'catalog:write'),

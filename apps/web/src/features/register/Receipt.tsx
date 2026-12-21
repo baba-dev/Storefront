@@ -15,7 +15,7 @@ import { ReceiptShareControls } from './SharedReceipt';
 
 export type Paper = 'thermal' | 'a4';
 const PAPER_KEY = 'storefront-paper';
-const readPaper = (): Paper => { try { return localStorage.getItem(PAPER_KEY) === 'a4' ? 'a4' : 'thermal'; } catch { return 'thermal'; } };
+const readPaper = (fallback: Paper = 'thermal'): Paper => { try { const v = localStorage.getItem(PAPER_KEY); return v === 'a4' || v === 'thermal' ? v : fallback; } catch { return fallback; } };
 
 /** Receipt rendered ONLY from server-provided data (or clearly flagged as provisional). */
 export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy, gift, template, shareUrl }: { receipt: ReceiptData; paper: Paper; demo?: boolean; provisionalLabel?: string; printCopy?: boolean; gift?: boolean; template?: ReceiptTemplate; shareUrl?: string }) {
@@ -32,7 +32,7 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
   const { mode } = useSession();
   const { printerTransport, printerCols } = usePrefs();
   const toast = useToast();
-  const [paper, setPaper] = useState<Paper>(readPaper);
+  const [paper, setPaper] = useState<Paper>(() => readPaper(templateFor(receipt).defaultPaper));
   const [printing, setPrinting] = useState(false);
   const [gift,setGift]=useState(false);
   const [shareUrl,setShareUrl]=useState<string|null>(null);

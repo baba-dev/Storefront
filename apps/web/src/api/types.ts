@@ -16,6 +16,8 @@ export type Organization = {
   receiptHeader?: string | null; receiptFooter?: string | null;
   /** Receipt designer config (JSON; see lib/receipt/template.ts). Proposed contract field. */
   receiptTemplate?: unknown;
+  /** Server-resolved URL of the receipt logo (from receiptTemplate.logoAssetId). Proposed contract field. */
+  logoUrl?: string | null;
   cashRoundingMinor?: number;
   taxId?: string | null;
   fiscalYearStartMonth?: number;
@@ -358,6 +360,8 @@ export interface Api {
   receiveTransfer(id: Id): Promise<Transfer>;
   listTransfers(): Promise<Transfer[]>;
   uploadProductImage(productId: Id, file: File): Promise<Product>;
+  /** Upload a receipt logo to organization media. Returns the asset id and a URL usable in <img>. */
+  uploadLogo(file: File): Promise<{ id: Id; url: string }>;
   removeProductImage(productId: Id): Promise<Product>;
   listSuppliers(): Promise<Supplier[]>;
   createSupplier(body: { name: string; email?: string | null; phone?: string | null }): Promise<Supplier>;
