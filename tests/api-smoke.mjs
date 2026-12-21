@@ -63,7 +63,7 @@ const [allocatedA,allocatedB]=await Promise.all([
  req('POST','/variants/'+id+'/barcode/generate',undefined,owner)
 ]);
 const generated=allocatedA.data.data.barcode;
-assert.match(generated,/^20\d{11}$/);
+assert.match(generated,/^SF[0-9A-HJKMNP-TV-Z]{9}$/);
 assert.equal(allocatedB.data.data.barcode,generated);
 const barcodeLookup=await req('GET','/variants?barcode='+generated,undefined,owner);
 assert.equal(barcodeLookup.data.data[0].id,id);
@@ -321,6 +321,76 @@ assert.equal(splitReceipt.data.data.order.payments.length,2);
  assert.doesNotMatch(JSON.stringify(await redeem(gift)),/Minor|imageUrl|logo|shortDescription|storeContact|receiptTemplate|currency/);
  await req('POST',route+'/receipt-shares/revoke',{},owner);
  await req('POST','/receipt-shares/redeem',{token:standard},undefined,404);
+}
+
+// A cashier can add exactly the code and variant a manager approved, once.
+{
+ const create=async name=>(await req('POST','/products',{name,priceMinor:1500,currency:'INR'},owner,201)).data.data;
+ const primary=await create('Scan fixture'),secondary=await create('Weighted fixture');
+ const path='/variants/'+primary.variantId;
+ const scan=async (code,session=pinCashier,expected=200,store=owner.storeId)=>
+  (await req('GET','/catalog/scan-lookup?storeId='+store+'&code='+encodeURIComponent(code),undefined,session,expected)).data.data;
+ assert.deepEqual(await scan('unknown'),{kind:'none',variant:null});
+ await scan('unknown',other,404);
+ await scan('unknown',{},401);
+ await scan('invalid\n',owner,422);
+ await req('PATCH',path,{barcode:'FIRST'},pinCashier,403);
+ const approve=async barcode=>(await req('POST','/auth/manager-override',{
+  action:'barcode_link',variantId:primary.variantId,barcode,managerUserId:owner.id,pin:'2468'
+ },pinCashier,201)).data.data.overrideToken;
+ const grant=await approve('FIRST');
+ const payload={barcode:'FIRST',overrideToken:grant,source:'scan_camera'};
+ await req('POST',path+'/barcode/link',{...payload,priceMinor:1},pinCashier,422);
+ await req('POST',path+'/barcode/link',{...payload,barcode:'DIFFERENT'},pinCashier,409);
+ await req('POST','/variants/'+secondary.variantId+'/barcode/link',payload,pinCashier,409);
+ const race=await Promise.all([0,1].map(()=>req('POST',path+'/barcode/link',payload,pinCashier,null)));
+ assert.equal(race.filter(r=>r.data.data?.placement==='main').length,1);
+ assert.equal(race.filter(r=>r.data.error?.code==='LINK_NOT_APPROVED').length,1);
+ const alt=await req('POST',path+'/barcode/link',{barcode:'SECOND',overrideToken:await approve('SECOND')},pinCashier);
+ assert.equal(alt.data.data.placement,'alternate');
+ const promote=path+'/barcode/make-main';
+ await req('POST',promote,{barcode:'SECOND'},other,404);
+ await req('POST',promote,{barcode:'SECOND'},pinCashier,403);
+ await req('POST',promote,{barcode:'unknown'},owner,404);
+ for(let i=0;i<2;i++)await req('POST',promote,{barcode:'SECOND'},owner);
+ const first=await scan('first');
+ assert.equal(first.kind,'variant');assert.equal(first.variant.barcode,'SECOND');
+ assert.deepEqual(first.variant.barcodeAliases,['FIRST']);
+ assert.equal(first.variant.costMinor,undefined);
+ assert.equal(first.variant.priceMinor,1500);
+ const ean=plu=>{
+  const digits='21'+plu+'00750';
+  const sum=[...digits].reduce((n,d,i)=>n+Number(d)*(i%2?3:1),0);
+  return digits+(10-sum%10)%10;
+ };
+ const measurement='/catalog/variants/'+secondary.variantId+'/measurement';
+ const weighted={mode:'weighted',unit:'kg',scalePlu:'12345',quantityStep:5};
+ const exact=ean('12345');
+ await req('PATCH',path,{barcode:exact,source:'scan_wedge'},owner);
+ assert.equal((await scan(exact)).kind,'variant');
+ assert.equal((await req('PUT',measurement,weighted,owner,422)).data.error.code,'RESERVED_CODE');
+ await req('PATCH',path,{barcode:'THIRD'},owner);
+ await req('PUT',measurement,weighted,owner);
+ const weight=await scan(exact);
+ assert.equal(weight.kind,'weighted');assert.equal(weight.variant.selectedQuantity,750);
+ assert.equal(weight.variant.id,secondary.variantId);
+ for(const [method,url,body] of [
+  ['PATCH',path,{barcode:exact}],['POST',path+'/barcode-aliases',{barcode:exact}],
+  ['POST','/products',{name:'Reserved',sku:exact,currency:'INR',priceMinor:10}]
+ ])assert.equal((await req(method,url,body,owner,422)).data.error.code,'RESERVED_CODE');
+ const cross=await req('POST','/products',{name:'Allowed',barcode:exact,currency:'INR',priceMinor:10},other,201);
+ assert.equal((await scan(exact,other,200,other.storeId)).variant.id,cross.data.data.variantId);
+ const events=(await req('GET','/audit-log?limit=100',undefined,owner)).data.data.filter(e=>e.targetId===primary.variantId);
+ const edits=events.filter(e=>e.action==='variant.barcode.updated');
+ assert.equal(edits.length,2);
+ assert.deepEqual(JSON.parse(edits.find(e=>JSON.parse(e.detailJson).new===exact).detailJson),{old:'SECOND',new:exact,source:'scan_wedge'});
+ assert.equal(events.filter(e=>e.action==='variant.barcode.promoted').length,1);
+ const serialized=await create('Serial fixture');
+ await req('POST','/inventory/adjustments',{storeId:owner.storeId,variantId:serialized.variantId,delta:1,reason:'Serial test'},owner,201);
+ await req('POST','/inventory/serials',{storeId:owner.storeId,variantId:serialized.variantId,kind:'serial',identifiers:['THIRD']},owner,201);
+ const serial=await scan('THIRD');
+ assert.equal(serial.kind,'serial');assert.equal(serial.variant.id,serialized.variantId);
+ assert.equal(serial.variant.selectedSerialItem.identifier,'THIRD');
 }
 
 // Reusing the single-use override token must fail with 409 OVERRIDE_ALREADY_USED.

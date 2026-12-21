@@ -1,4 +1,4 @@
-import { receiptTemplateSchema, storeContactSchema } from '@storefront/contracts';
+import { barcodeValueSchema, receiptTemplateSchema, storeContactSchema } from '@storefront/contracts';
 import { receiptSettings } from './receipt-presentation';
 import { Hono } from 'hono';
 import { currencyMinorDigits, normalizeStoreCode } from '@storefront/domain';
@@ -183,7 +183,8 @@ auth.post('/auth/pin-switch',async c=>{
 auth.post('/auth/manager-override',async c=>{
  const p=principal(c);
  const body=parseBody(await jsonBody(c),z.object({
-  action:z.enum(['discount','refund','drawer_open']),
+  action:z.enum(['discount','refund','drawer_open','barcode_link']),
+  variantId:z.string().uuid().optional(),barcode:barcodeValueSchema.optional(),
   registerSessionId:z.string().uuid().optional(),
   managerUserId:z.string().uuid().optional(),
   pin:z.string().regex(pinPattern).optional(),
@@ -219,6 +220,22 @@ auth.post('/auth/manager-override',async c=>{
  }
  const rawToken=randomToken(),tokenHash=await sha256(pepper(c)+':override:'+rawToken);
  const idValue=apiId(),ts=now(),expiresAt=ts+180;
+ if(body.action==='barcode_link'){
+  if(p.role!=='cashier'||body.registerSessionId!==undefined||!body.variantId||!body.barcode)
+   fail('VALIDATION_ERROR','Barcode approval needs a cashier, variant and exact barcode.',422);
+  const variant=await c.env.DB.prepare(`SELECT 1 FROM variants v JOIN products pr
+   ON pr.id=v.product_id AND pr.organization_id=v.organization_id
+   WHERE v.id=? AND v.organization_id=? AND pr.status='active'`).bind(body.variantId,p.organizationId).first();
+  if(!variant)fail('NOT_FOUND','Active variant not found.',404);
+  await c.env.DB.batch([
+   c.env.DB.prepare('DELETE FROM barcode_link_grants WHERE organization_id=? AND expires_at<=?').bind(p.organizationId,ts),
+   c.env.DB.prepare(`INSERT INTO barcode_link_grants(token_hash,organization_id,manager_id,actor_id,auth_session_id,variant_id,barcode,expires_at)
+    VALUES(?,?,?,?,?,?,?,?)`).bind(tokenHash,p.organizationId,mgr.userId,p.userId,p.sessionId,body.variantId,body.barcode,expiresAt),
+   c.env.DB.prepare(`INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at)
+    VALUES(?,?,?,'auth.barcode_link_approved',?,?,?)`).bind(idValue,p.organizationId,mgr.userId,body.variantId,JSON.stringify({actorId:p.userId,barcode:body.barcode}),ts)
+  ]);
+  return c.json(asData({overrideToken:rawToken,managerId:mgr.userId,expiresAt}),201);
+ }
  await c.env.DB.batch([
   c.env.DB.prepare('INSERT INTO override_tokens(id,organization_id,manager_id,action,register_session_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)')
    .bind(idValue,p.organizationId,mgr.userId,body.action,body.registerSessionId??null,tokenHash,expiresAt,ts),
