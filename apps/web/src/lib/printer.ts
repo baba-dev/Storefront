@@ -1,5 +1,6 @@
 import type { Receipt } from '../api';
 import { buildDrawerKickEscPos, buildReceiptEscPos } from './escpos';
+import type { ReceiptTemplate } from './receipt/template';
 import type { PrinterTransport } from '../state/prefs';
 
 type SerialPortLike = {
@@ -109,7 +110,7 @@ export async function sendEscPos(transport: PrinterTransport, bytes: Uint8Array)
 export async function printEscPosReceipt(
   receipt: Receipt,
   fmt: (minor: number) => string,
-  opts: { transport: PrinterTransport; widthCols: 32 | 48; openDrawer?: boolean; demo?: boolean }
+  opts: { transport: PrinterTransport; widthCols: 32 | 48; openDrawer?: boolean; demo?: boolean; template?: ReceiptTemplate }
 ): Promise<void> {
   if (opts.transport === 'browser') {
     window.print();
@@ -119,6 +120,7 @@ export async function printEscPosReceipt(
     widthCols: opts.widthCols,
     openDrawer: opts.openDrawer,
     demo: opts.demo,
+    template: opts.template,
   });
   await sendEscPos(opts.transport, bytes);
 }

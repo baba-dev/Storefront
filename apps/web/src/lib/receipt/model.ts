@@ -1,4 +1,4 @@
-import type { OrderLine, Receipt } from '../../api';
+import type { OrderLine, Receipt, TenderMethod } from '../../api';
 import { tenderLabel } from '../receipt-text';
 import type { ReceiptPreset, ReceiptTemplate } from './template';
 
@@ -6,11 +6,11 @@ export type ReceiptViewModel = {
   theme: { preset: ReceiptPreset; accent: string };
   flags: { demo: boolean; provisionalLabel?: string; gift: boolean };
   header: { title: string; logoUrl?: string; storeName: string; address?: string; contact: string[]; taxId?: string };
-  meta: { number: string; createdAt: string; customer?: string };
+  meta: { number: string; createdAt: string; customer?: string; customerName?: string; customerTaxId?: string };
   lines: { id: string; name: string; sku?: string; qtyLabel: string; unitPriceMinor: number; discountMinor: number; totalMinor: number; imageUrl?: string; description?: string; warranty?: string; returned?: number }[];
   totals: { label: string; valueMinor: number; kind: 'normal' | 'discount' | 'total' | 'rounding' }[];
   taxBreakdown?: { ratePct: number; taxableMinor: number; taxMinor: number }[];
-  payments: { id: string; label: string; amountMinor: number; reference?: string; changeMinor?: number; manual: boolean; refund: boolean }[];
+  payments: { id: string; method: TenderMethod; label: string; amountMinor: number; reference?: string; changeMinor?: number; manual: boolean; refund: boolean }[];
   footer: { text?: string; warrantyNotes?: string; terms?: string; signature?: { customer: boolean; authorised: boolean; label: string }; qrUrl?: string };
 };
 
@@ -73,7 +73,7 @@ export function buildReceiptModel(receipt: Receipt, template: ReceiptTemplate, c
     { label: 'TOTAL', valueMinor: o.totalMinor, kind: 'total' },
   ];
   const payments: ReceiptViewModel["payments"] = gift || !show.payments ? [] : o.payments.map((p) => ({
-    id: p.id, label: `${p.amountMinor < 0 ? 'Refund · ' : ''}${tenderLabel[p.method]}`, amountMinor: p.amountMinor,
+    id: p.id, method: p.method, label: `${p.amountMinor < 0 ? 'Refund · ' : ''}${tenderLabel[p.method]}`, amountMinor: p.amountMinor,
     ...(p.reference ? { reference: p.reference } : {}), ...(p.changeMinor ? { changeMinor: p.changeMinor } : {}),
     manual: p.confirmedBy === 'cashier' && p.method !== 'cash', refund: p.amountMinor < 0,
   }));
@@ -90,7 +90,7 @@ export function buildReceiptModel(receipt: Receipt, template: ReceiptTemplate, c
     theme: { preset: template.preset, accent: template.accent },
     flags: { demo: !!ctx.demo, ...(ctx.provisionalLabel ? { provisionalLabel: ctx.provisionalLabel } : {}), gift },
     header,
-    meta: { number: o.number, createdAt: o.createdAt, ...(show.customer && cust ? { customer: cust } : {}) },
+    meta: { number: o.number, createdAt: o.createdAt, ...(show.customer && cust ? { customer: cust, customerName: o.customerName!, ...(o.customerTaxId ? { customerTaxId: o.customerTaxId } : {}) } : {}) },
     lines, totals,
     ...(!gift && show.taxBreakdown && breakdown(o.lines) ? { taxBreakdown: breakdown(o.lines)! } : {}),
     payments, footer,
