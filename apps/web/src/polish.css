@@ -188,13 +188,13 @@
   body:has(main#main > .pos) .sidebar .user-meta { display: none; }
   body:has(main#main > .pos) .sidebar .nav-link,
   body:has(main#main > .pos) .sidebar .brand { justify-content: center; padding: 0; }
-  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) { width: 248px; flex-basis: 248px; margin-right: -172px; box-shadow: var(--shadow-pop); }
-  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .nav-label,
-  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .brand strong,
-  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .nav-title,
-  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .user-meta { display: revert; }
-  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .nav-link { justify-content: flex-start; padding: 0 12px; }
-  body:has(main#main > .pos) .sidebar:is(:hover, :focus-within) .brand { justify-content: flex-start; padding: 0 22px; }
+  body:has(main#main > .pos) .sidebar:is([data-hot="true"], :focus-within) { width: 248px; flex-basis: 248px; margin-right: -172px; box-shadow: var(--shadow-pop); }
+  body:has(main#main > .pos) .sidebar:is([data-hot="true"], :focus-within) .nav-label,
+  body:has(main#main > .pos) .sidebar:is([data-hot="true"], :focus-within) .brand strong,
+  body:has(main#main > .pos) .sidebar:is([data-hot="true"], :focus-within) .nav-title,
+  body:has(main#main > .pos) .sidebar:is([data-hot="true"], :focus-within) .user-meta { display: revert; }
+  body:has(main#main > .pos) .sidebar:is([data-hot="true"], :focus-within) .nav-link { justify-content: flex-start; padding: 0 12px; }
+  body:has(main#main > .pos) .sidebar:is([data-hot="true"], :focus-within) .brand { justify-content: flex-start; padding: 0 22px; }
   @media (prefers-reduced-motion: reduce) { body:has(main#main > .pos) .sidebar { transition: none; } }
 }
 
