@@ -128,6 +128,7 @@ export const liveApi: Api = {
       ...(body.receiptHeader !== undefined ? { receiptHeader: body.receiptHeader } : {}),
       ...(body.receiptFooter !== undefined ? { receiptFooter: body.receiptFooter } : {}),
       ...(body.taxId !== undefined ? { taxId: body.taxId } : {}),
+      ...(body.receiptTemplate !== undefined ? { receiptTemplate: body.receiptTemplate } : {}),
       ...(body.fiscalYearStartMonth !== undefined ? { fiscalYearStartMonth: body.fiscalYearStartMonth } : {}),
     };
     const updated = await one<Organization>('/api/v1/organization', { method: 'PATCH', json: payload });
@@ -144,6 +145,9 @@ export const liveApi: Api = {
       ...(body.name !== undefined ? { name: body.name } : {}),
       ...(body.timezone !== undefined ? { timezone: body.timezone } : {}),
       ...(body.address !== undefined ? { address: body.address } : {}),
+      ...(body.phone !== undefined ? { phone: body.phone } : {}),
+      ...(body.email !== undefined ? { email: body.email } : {}),
+      ...(body.website !== undefined ? { website: body.website } : {}),
       ...(body.code !== undefined ? { code: body.code } : {}),
       ...(body.active !== undefined ? { active: body.active } : {}),
     },

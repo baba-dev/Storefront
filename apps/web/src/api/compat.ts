@@ -95,7 +95,7 @@ export function normalizeCustomer(raw: Customer & { createdAt?: number | string 
 type ServerOrder = (SaleOrderSummary | SaleOrderDetail) & {
   cashierId?: string; cashierEmail?: string | null; customerId?: string | null; customerName?: string | null; customerTaxId?: string | null;
   orderNumber?: string | null; roundingMinor?: number; paymentMethods?: SaleTenderMethod[];
-  items?: Array<{ id: string; variantId: string | null; name: string; sku: string | null; quantity: number; unitPriceMinor: number; discountMinor: number; taxMinor: number; totalMinor: number; taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: number; returnedQuantity?: number; bundleComponents?:Order['lines'][number]['bundleComponents']; quantityScale?:number;priceBasisQuantity?:number;unit?:string; batches?:Array<{id:string;batchNumber:string;quantity:number;returnedQuantity:number;expiryAt?:number|null}>; serials?:Array<{id:string;identifier:string;kind:'serial'|'imei';status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyExpiresAt?:number|null}> }>;
+  items?: Array<{ id: string; variantId: string | null; name: string; sku: string | null; imageUrl?: string | null; shortDescription?: string | null; quantity: number; unitPriceMinor: number; discountMinor: number; taxMinor: number; totalMinor: number; taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: number; returnedQuantity?: number; bundleComponents?:Order['lines'][number]['bundleComponents']; quantityScale?:number;priceBasisQuantity?:number;unit?:string; batches?:Array<{id:string;batchNumber:string;quantity:number;returnedQuantity:number;expiryAt?:number|null}>; serials?:Array<{id:string;identifier:string;kind:'serial'|'imei';status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyExpiresAt?:number|null}> }>;
   payments?: Array<{ id: string; method: SaleTenderMethod; amountMinor: number; changeMinor?: number; status: string; reference?: string | null; verification?: 'cashier_attested' | 'provider_verified'; attestedByUserId?: string | null }>;
 };
 export function normalizeOrder(raw: Order | ServerOrder): Order {
@@ -124,6 +124,7 @@ export function normalizeOrder(raw: Order | ServerOrder): Order {
     paymentMethods: o.paymentMethods,
     lines: (o.items ?? []).map((line) => ({
       id: line.id, variantId: line.variantId ?? '', name: line.name, sku: line.sku ?? '',
+      ...(line.imageUrl ? { imageUrl: line.imageUrl } : {}), ...(line.shortDescription ? { shortDescription: line.shortDescription } : {}),
       quantity: line.quantity, unitPriceMinor: line.unitPriceMinor, discountMinor: line.discountMinor,
       taxMinor: line.taxMinor, totalMinor: line.totalMinor, taxMode: line.taxMode ?? 'exclusive',
       taxableMinor: line.taxableMinor, returnedQuantity: line.returnedQuantity ?? 0,
@@ -140,7 +141,7 @@ export function normalizeOrder(raw: Order | ServerOrder): Order {
     })),
   };
 }
-export function normalizeReceipt(raw: Receipt | { order: Order | ServerOrder; store: { name: string; address?: string | null }; organization: { name: string; receiptHeader?: string | null; receiptFooter?: string | null; taxId?: string | null }; printedAt?: string }): Receipt {
+export function normalizeReceipt(raw: Receipt | { order: Order | ServerOrder; store: Receipt['store']; organization: Receipt['organization']; printedAt?: string }): Receipt {
   return { ...raw, order: normalizeOrder(raw.order), printedAt: raw.printedAt ?? new Date().toISOString() };
 }
 export function normalizeSummary(raw: ReportSummary | SalesSummary, currency: string): ReportSummary {
