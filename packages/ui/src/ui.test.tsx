@@ -174,3 +174,16 @@ describe('Toast + Badge', () => {
     expect(screen.getByText('Low')).toBeInTheDocument();
   });
 });
+
+describe('Toast action', () => {
+  it('renders an action button that runs once and dismisses the toast', async () => {
+    const onClick = vi.fn();
+    function Trigger() { const t = useToast(); return <button onClick={() => t.show('Not in catalog', 'danger', { action: { label: 'Link…', onClick } })}>go</button>; }
+    render(<ToastProvider><Trigger /></ToastProvider>);
+    await userEvent.setup().click(screen.getByText('go'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Not in catalog');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Link…' }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

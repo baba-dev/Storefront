@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImagePlus, Plus, Printer, Search, Trash2, Upload } from 'lucide-react';
 import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, SearchInput, Select, StatusBadge, Switch, Textarea, useToast } from '@storefront/ui';
@@ -10,6 +11,8 @@ import { PageHead } from '../../components/PageHead';
 import { QueryBoundary } from '../../components/QueryBoundary';
 import { CatalogImportBody, useCatalogImport } from './CatalogImport';
 import { BarcodeLabelStudio } from './BarcodeLabelStudio';
+import { safeReturnTo } from '../barcodes/link';
+import { useLinkPrompt } from '../../lib/scan/link-store';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
 import { calculateMarginBps } from '@storefront/domain';
@@ -19,7 +22,7 @@ import { BulkCatalogEditor } from './BulkCatalogEditor';
 type VariantDraft = { id?: string; name: string; sku: string; barcode: string; unit: string; taxCode: string; price: string; cost: string; taxPct: string; taxMode: 'exclusive' | 'inclusive'; trackStock: boolean };
 const emptyVariant = (): VariantDraft => ({ name: 'Default', sku: '', barcode: '', unit: 'pcs', taxCode: '', price: '', cost: '', taxPct: '', taxMode: 'exclusive', trackStock: true });
 
-function ProductSheet({ product, categories, open, onClose }: { product: Product | null; categories: Category[]; open: boolean; onClose: () => void }) {
+function ProductSheet({ product, categories, open, onClose, initialBarcode, onSaved }: { product: Product | null; categories: Category[]; open: boolean; onClose: () => void; initialBarcode?: string; onSaved?: (created: boolean) => void }) {
   const { api, me, can } = useSession();
   const { currency, locale } = useMoney();
   const qc = useQueryClient();
@@ -30,7 +33,7 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
   const [brand, setBrand] = useState(product?.brand ?? '');
   const [description, setDescription] = useState(product?.description ?? '');
   const [active, setActive] = useState(product?.active ?? true);
-  const [variants, setVariants] = useState<VariantDraft[]>(product?.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode ?? '', unit: v.unit ?? 'pcs', taxCode: v.taxCode ?? '', price: (v.priceMinor / 10 ** digits).toFixed(digits), cost: v.costMinor ? (v.costMinor / 10 ** digits).toFixed(digits) : '', taxPct: v.taxRateBps !== undefined ? String(v.taxRateBps / 100) : '', taxMode: v.taxMode ?? 'exclusive', trackStock: v.trackStock })) ?? [emptyVariant()]);
+  const [variants, setVariants] = useState<VariantDraft[]>(product?.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode ?? '', unit: v.unit ?? 'pcs', taxCode: v.taxCode ?? '', price: (v.priceMinor / 10 ** digits).toFixed(digits), cost: v.costMinor ? (v.costMinor / 10 ** digits).toFixed(digits) : '', taxPct: v.taxRateBps !== undefined ? String(v.taxRateBps / 100) : '', taxMode: v.taxMode ?? 'exclusive', trackStock: v.trackStock })) ?? [{ ...emptyVariant(), barcode: initialBarcode ?? '' }]);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
   const readOnly = !can('catalog:write');
@@ -96,7 +99,7 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
         catch (e) { toast.show(`Product created, but the photo could not be uploaded: ${describeError(e).message}`, 'danger'); }
       }
       await qc.invalidateQueries({ queryKey: ['products'] }); await qc.invalidateQueries({ queryKey: ['catalog'] });
-      toast.show(product ? 'Product updated' : 'Product created'); onClose();
+      toast.show(product ? 'Product updated' : 'Product created'); onSaved?.(!product); onClose();
     } catch (e) { setError(describeError(e)); } finally { setBusy(false); }
   };
   const upd = (i: number, patch: Partial<VariantDraft>) => setVariants((vs) => vs.map((v, j) => (j === i ? { ...v, ...patch } : v)));
@@ -247,6 +250,14 @@ export function Products() {
   const [bulkEditor, setBulkEditor] = useState(false);
   const [newCat, setNewCat] = useState<string | null>(null);
   const canWrite = can('catalog:write');
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [seed, setSeed] = useState<{ barcode?: string; returnTo?: string } | null>(null);
+  useEffect(() => { // "Create new product with this code": /products?new=1&barcode=…&return=…
+    if (params.get('new') !== '1' || !canWrite) return;
+    setSeed({ barcode: params.get('barcode')?.slice(0, 80) || undefined, returnTo: safeReturnTo(params.get('return')) ?? undefined });
+    setEditing('new'); setParams({}, { replace: true });
+  }, [params, canWrite, setParams]);
   const catName = useMemo(() => new Map((categories.data ?? []).map((c) => [c.id, c.name])), [categories.data]);
 
   const rows = useMemo(() => {
@@ -305,7 +316,9 @@ export function Products() {
             ]} />
         )}</QueryBoundary>
       </Panel>
-      {editing ? <ProductSheet key={editing === 'new' ? 'new' : editing.id} product={editing === 'new' ? null : editing} categories={categories.data ?? []} open onClose={() => setEditing(null)} /> : null}
+      {editing ? <ProductSheet key={editing === 'new' ? 'new' : editing.id} product={editing === 'new' ? null : editing} categories={categories.data ?? []} open initialBarcode={editing === 'new' ? seed?.barcode : undefined}
+        onClose={() => { setEditing(null); setSeed(null); }}
+        onSaved={(created) => { if (created && seed?.barcode && seed.returnTo) { useLinkPrompt.getState().setReplay({ code: seed.barcode, path: seed.returnTo.split('?')[0]! }); navigate(seed.returnTo); } }} /> : null}
       <ImportDialog categories={categories.data ?? []} open={importing} onClose={() => setImporting(false)} />
       <Dialog open={newCat !== null} onClose={() => setNewCat(null)} title="New category" footer={<><Button variant="secondary" onClick={() => setNewCat(null)}>Cancel</Button><Button disabled={!newCat?.trim()} onClick={async () => { try { await api.createCategory(newCat!.trim()); await qc.invalidateQueries({ queryKey: ['categories'] }); setNewCat(null); } catch (e) { toast.show(describeError(e).message, 'danger'); } }}>Create</Button></>}>
         <Field label="Category name"><Input value={newCat ?? ''} onChange={(e) => setNewCat(e.target.value)} data-autofocus /></Field>

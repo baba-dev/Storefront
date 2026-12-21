@@ -3,18 +3,19 @@ import { CircleAlert, Info, X } from 'lucide-react';
 import { cn } from './cn';
 
 export type ToastTone = 'neutral' | 'danger';
-type ToastItem = { id: number; message: string; tone: ToastTone };
-type ToastApi = { show: (message: string, tone?: ToastTone) => void };
+export type ToastAction = { label: string; onClick: () => void };
+type ToastItem = { id: number; message: string; tone: ToastTone; action?: ToastAction };
+type ToastApi = { show: (message: string, tone?: ToastTone, options?: { action?: ToastAction }) => void };
 const ToastContext = createContext<ToastApi | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const next = useRef(1);
   const dismiss = useCallback((id: number) => setItems((cur) => cur.filter((t) => t.id !== id)), []);
-  const show = useCallback((message: string, tone: ToastTone = 'neutral') => {
+  const show = useCallback((message: string, tone: ToastTone = 'neutral', options?: { action?: ToastAction }) => {
     const id = next.current++;
-    setItems((cur) => [...cur.slice(-3), { id, message, tone }]);
-    window.setTimeout(() => dismiss(id), tone === 'danger' ? 9000 : 5000);
+    setItems((cur) => [...cur.slice(-3), { id, message, tone, action: options?.action }]);
+    window.setTimeout(() => dismiss(id), options?.action ? 15000 : tone === 'danger' ? 9000 : 5000);
   }, [dismiss]);
   const api = useMemo(() => ({ show }), [show]);
   return (
@@ -25,6 +26,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div key={t.id} className={cn('sf-toast', t.tone === 'danger' && 'sf-toast-danger')} role={t.tone === 'danger' ? 'alert' : 'status'}>
             {t.tone === 'danger' ? <CircleAlert size={18} aria-hidden /> : <Info size={18} aria-hidden />}
             <span style={{ flex: 1 }}>{t.message}</span>
+            {t.action ? <button type="button" className="sf-toast-action" onClick={() => { const run = t.action!.onClick; dismiss(t.id); run(); }}>{t.action.label}</button> : null}
             <button type="button" aria-label="Dismiss notification" onClick={() => dismiss(t.id)}><X size={16} /></button>
           </div>
         ))}

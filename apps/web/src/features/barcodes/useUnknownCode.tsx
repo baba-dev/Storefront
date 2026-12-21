@@ -1,0 +1,26 @@
+import { useCallback } from 'react';
+import { useAnnounce, useToast } from '@storefront/ui';
+import { useLinkPrompt } from '../../lib/scan/link-store';
+import { useConnectivity } from '../../state/connectivity';
+import { useSession } from '../../state/session';
+
+/**
+ * Reports a code that is not in the catalog WITHOUT interrupting what the user is doing: a toast, with a
+ * "Link…" action for people who may write the catalog. `replay` runs once the code has been linked.
+ */
+export function useUnknownCode(replay: (code: string) => void) {
+  const toast = useToast();
+  const announce = useAnnounce();
+  const { can } = useSession();
+  const online = useConnectivity((s) => s.browserOnline && s.serviceReachable);
+  const canLink = can('catalog:write') && online;
+  return useCallback((code: string, message: string) => {
+    if (canLink) {
+      toast.show(message, 'danger', { action: { label: 'Link…', onClick: () => useLinkPrompt.getState().open({ code, onLinked: () => replay(code) }) } });
+      announce(`${message} Use Link to attach it to a product.`, true);
+      return;
+    }
+    const text = can('catalog:write') ? message : `${message} Ask a manager to link it.`;
+    toast.show(text, 'danger'); announce(text, true);
+  }, [canLink, can, toast, announce, replay]);
+}

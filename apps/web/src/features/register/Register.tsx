@@ -23,6 +23,7 @@ import { ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
 import { useScanHandler } from '../../lib/scan/ScanProvider';
+import { useUnknownCode } from '../barcodes/useUnknownCode';
 import { CatalogLoadStatus, catalogLoadState, scanMissMessage } from './CatalogLoadStatus';
 import { playScanSound } from '../../lib/scan-sound';
 import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen, orderedFavorites } from './interaction';
@@ -165,6 +166,8 @@ function RegisterWorkspace() {
     if (scanned && qty > inCart && usePrefs.getState().scanSound) playScanSound();
   }, [cart, stockQ.data, toast, announce,key]);
 
+  const handleCodeRef = useRef<(c: string) => void>(() => undefined);
+  const reportUnknown = useUnknownCode(useCallback((c: string) => handleCodeRef.current(c), []));
   const handleCode = useCallback(async (raw: string, manualNameCandidate?: Sellable) => {
     const code = raw.trim();
     if (!code || !canAcceptRegisterInput(key,activeScope.current)) return;
@@ -184,8 +187,11 @@ function RegisterWorkspace() {
       finally{pendingLookup.current=false;}
     }
     if (manualNameCandidate) { addItem(manualNameCandidate); setSearch(''); return; }
-    const miss=scanMissMessage(code,catalogLoadState(catalogQ.data),online);toast.show(miss, 'danger'); announce(miss, true);
-  }, [scanIndex, addItem, online, api, me, toast, announce,key,catalogQ.data?.complete,catalogQ.data?.loadError]);
+    const loadState=catalogLoadState(catalogQ.data);const miss=scanMissMessage(code,loadState,online);
+    // Only a confirmed miss (server checked, or catalog fully loaded) may offer to link; a partial catalog must not.
+    if(online||loadState==='complete')reportUnknown(code,miss);else{toast.show(miss,'danger');announce(miss,true);}
+  }, [scanIndex, addItem, online, api, me, toast, announce,key,catalogQ.data?.complete,catalogQ.data?.loadError,reportUnknown]);
+  handleCodeRef.current=(c)=>void handleCode(c);
 
   /* ---- hold / resume ---- */
   const held = useLiveQuery(() => (scope ? listHeldCarts(scope) : Promise.resolve([] as CartDraftRecord[])), [key], [] as CartDraftRecord[]);

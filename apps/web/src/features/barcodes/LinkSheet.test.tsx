@@ -1,0 +1,68 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AnnouncerProvider, ToastProvider } from '@storefront/ui';
+import { ScanProvider } from '../../lib/scan/ScanProvider';
+import { useConnectivity } from '../../state/connectivity';
+import { LinkSheet } from './LinkSheet';
+
+const products = [
+  { id: 'p1', name: 'Blue mug', active: true, variants: [{ id: 'v1', name: '350 ml', sku: 'MUG-350', barcode: null, barcodeAliases: [] }] },
+  { id: 'p2', name: 'Tea tin', active: true, variants: [{ id: 'v2', name: 'Default', sku: 'TEA-1', barcode: '8901234567890', barcodeAliases: [] }] },
+];
+const api = { listAllProducts: vi.fn(async () => products), updateVariant: vi.fn(async () => ({})), addVariantBarcodeAlias: vi.fn(async () => ({ barcode: 'x' })) };
+let perms = new Set(['catalog:read', 'catalog:write']);
+vi.mock('../../state/session', () => ({ useSession: () => ({ api, can: (p: string) => perms.has(p), mode: 'demo' }) }));
+
+const setup = (props: Partial<React.ComponentProps<typeof LinkSheet>> = {}) => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onLinked = vi.fn(), onClose = vi.fn(), onCreate = vi.fn();
+  render(<QueryClientProvider client={qc}><AnnouncerProvider><ToastProvider><ScanProvider>
+    <LinkSheet code="4006381333931" onClose={onClose} onLinked={onLinked} onCreate={onCreate} {...props} />
+  </ScanProvider></ToastProvider></AnnouncerProvider></QueryClientProvider>);
+  return { onLinked, onClose, onCreate };
+};
+beforeEach(() => { perms = new Set(['catalog:read', 'catalog:write']); useConnectivity.setState({ browserOnline: true, serviceReachable: true }); api.updateVariant.mockClear(); api.addVariantBarcodeAlias.mockClear(); });
+
+describe('LinkSheet', () => {
+  it('shows the code with its status and narrows by name, SKU and barcode', async () => {
+    setup(); const u = userEvent.setup();
+    expect(await screen.findByText('Valid EAN-13')).toBeInTheDocument();
+    const find = screen.getByRole('searchbox', { name: /find a product/i });
+    await u.type(find, 'tea'); expect(await screen.findByText(/Tea tin/)).toBeInTheDocument(); expect(screen.queryByText(/Blue mug/)).toBeNull();
+    await u.clear(find); await u.type(find, 'mug-350'); expect(await screen.findByText(/Blue mug/)).toBeInTheDocument();
+    await u.clear(find); await u.type(find, '8901234567890'); expect(await screen.findByText(/Tea tin/)).toBeInTheDocument();
+  });
+  it('Enter links the highlighted product (main code when it has none) and reports it', async () => {
+    const { onLinked } = setup(); const u = userEvent.setup();
+    await u.type(await screen.findByRole('searchbox', { name: /find a product/i }), 'mug{Enter}');
+    await waitFor(() => expect(api.updateVariant).toHaveBeenCalledWith('v1', { barcode: '4006381333931' }));
+    await waitFor(() => expect(onLinked).toHaveBeenCalledWith({ variantId: 'v1', role: 'main' }));
+  });
+  it('a product that already has a code gets an alternate', async () => {
+    const { onLinked } = setup(); const u = userEvent.setup();
+    await u.type(await screen.findByRole('searchbox', { name: /find a product/i }), 'tea{Enter}');
+    await waitFor(() => expect(onLinked).toHaveBeenCalledWith({ variantId: 'v2', role: 'alternate' }));
+  });
+  it('offers to create a new product with this code', async () => {
+    const { onCreate } = setup(); await userEvent.setup().click(await screen.findByRole('button', { name: /create new product/i }));
+    expect(onCreate).toHaveBeenCalled();
+  });
+  it('offline: explains and disables linking', async () => {
+    useConnectivity.setState({ browserOnline: false, serviceReachable: true }); setup();
+    expect(await screen.findByText(/linking needs a connection/i)).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: /find a product/i })).toBeDisabled();
+  });
+  it('a scale-like code cannot be linked', async () => {
+    api.listAllProducts.mockResolvedValueOnce([{ id: 'p3', name: 'Rice', active: true, variants: [{ id: 'v3', name: 'Loose', sku: 'R', barcode: null, barcodeAliases: [], measurementMode: 'weighted', scalePlu: '12345' }] }] as never);
+    setup({ code: '2012345000018' });
+    expect(await screen.findByText(/weighing-scale label/i)).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: /find a product/i })).toBeDisabled();
+  });
+  it('renders nothing for a role that cannot write the catalog', async () => {
+    perms = new Set(['catalog:read']); setup();
+    await waitFor(() => expect(api.listAllProducts).toHaveBeenCalled());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
