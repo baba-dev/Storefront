@@ -35,6 +35,7 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
   const [paper, setPaper] = useState<Paper>(readPaper);
   const [printing, setPrinting] = useState(false);
   const [gift,setGift]=useState(false);
+  const [shareUrl,setShareUrl]=useState<string|null>(null);
   const demo = mode === 'demo';
   const canShare = !provisionalLabel && ['completed','partially_returned','returned'].includes(receipt.order.status);
   const giftMode=canShare&&gift;
@@ -60,7 +61,7 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
 
   return (
     <div className="stack sf-no-print">
-      <ReceiptView receipt={receipt} paper="thermal" demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} />
+      <ReceiptView receipt={receipt} paper="thermal" demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} shareUrl={shareUrl??undefined} />
       <div className="row" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
         {canShare?<Select aria-label="Receipt type" value={giftMode?'gift':'standard'} onChange={e=>setGift(e.target.value==='gift')} style={{width:'auto'}}><option value="standard">Standard receipt</option><option value="gift">Gift receipt (no prices)</option></Select>:null}
         <label className="sr-only sf-sr-only" htmlFor="paper">Paper size</label>
@@ -84,8 +85,8 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
             } catch { /* user cancelled share */ }
           }}>{typeof navigator.share === 'function' ? 'Share' : 'Copy text'}</Button>
       </div>
-      {canShare&&!demo?<ReceiptShareControls key={receipt.order.id+String(giftMode)} orderId={receipt.order.id} gift={giftMode} orderNumber={receipt.order.number} merchant={receipt.organization?.name}/>:null}
-      <div className="receipt-sheet" data-paper={paper} aria-hidden="true"><ReceiptView receipt={receipt} paper={paper} demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} printCopy /></div>
+      {canShare&&!demo?<ReceiptShareControls key={receipt.order.id+String(giftMode)} orderId={receipt.order.id} gift={giftMode} orderNumber={receipt.order.number} merchant={receipt.organization?.name} onLink={setShareUrl}/>:null}
+      <div className="receipt-sheet" data-paper={paper} aria-hidden="true"><ReceiptView receipt={receipt} paper={paper} demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} shareUrl={shareUrl??undefined} printCopy /></div>
     </div>
   );
 }

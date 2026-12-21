@@ -6,11 +6,12 @@ import {describeError} from '../../lib/errors';
 import {normalizePhone,receiptMessage,smsUrl,whatsappUrl} from '../../lib/receipt-share-links';
 type Share={id:string;token:string;expiresAt:number};
 type Snapshot={kind:'standard'|'gift';number:string;merchant:string;store:string;createdAt:number;issuedAt:number;status:string;currency?:string;subtotalMinor?:number;discountMinor?:number;taxMinor?:number;roundingMinor?:number;totalMinor?:number;lines:Array<{name:string;quantity:number;returnedQuantity:number;unitPriceMinor?:number;totalMinor?:number}>};
-export function ReceiptShareControls({orderId,gift,orderNumber,merchant}:{orderId:string;gift:boolean;orderNumber?:string;merchant?:string}){
+export function ReceiptShareControls({orderId,gift,orderNumber,merchant,onLink}:{orderId:string;gift:boolean;orderNumber?:string;merchant?:string;onLink?:(url:string|null)=>void}){
  const [open,setOpen]=useState(false),[share,setShare]=useState<Share|null>(null),[busy,setBusy]=useState(false),[email,setEmail]=useState(''),[consent,setConsent]=useState(false),[phone,setPhone]=useState(''),[phoneConsent,setPhoneConsent]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
  const key=useRef(crypto.randomUUID()),working=useRef(false);
  async function perform(task:()=>Promise<void>){if(working.current)return;working.current=true;setBusy(true);setError('');setMessage('');try{await task();}catch(e){setError(describeError(e).message);}finally{working.current=false;setBusy(false);}}
  const link=share?new URL('/shared-receipt#'+share.token,window.location.origin).href:'';
+ useEffect(()=>{onLink?.(link||null);},[link]); // eslint-disable-line react-hooks/exhaustive-deps
  const phoneDigits=normalizePhone(phone),phoneReady=!!phoneDigits&&phoneConsent&&!busy,text=receiptMessage({merchant,number:orderNumber??'',link,gift});
  function openMessage(url:string,app:string){if(url.startsWith('sms:'))window.open(url,'_self');else window.open(url,'_blank','noopener,noreferrer');setMessage(`${app} opened with the message ready. Send it there — delivery is not confirmed.`);}
  return <div className="stack"><Button variant="secondary" onClick={()=>setOpen(!open)}>{open?'Hide digital delivery':'Digital receipt link / email / WhatsApp / SMS'}</Button>{open?<><small>Share only with the intended recipient. Anyone holding the link can read it for seven days. No customer identity, cost or payment reference is included.</small>{error?<Banner tone="danger" title="Delivery action not confirmed">{error}</Banner>:null}{message?<Banner tone="success" title={message}/>:null}

@@ -76,3 +76,34 @@ describe('ReceiptDocument (Beautiful)', () => {
     expect(container.querySelector('img')).toBeNull();
   });
 });
+
+describe('ReceiptDocument (Detailed)', () => {
+  const detailed = (extra: Record<string, unknown> = {}, over: Partial<Receipt['store']> = {}) => {
+    const r = receipt({ receiptTemplate: { version: 1, preset: 'detailed', texts: { warrantyNotes: 'Keep this for service claims.', terms: 'No returns after 7 days.' }, ...extra, show: { qr: true, ...((extra.show as object | undefined) ?? {}) } } });
+    r.store = { ...r.store, phone: '+91 111', ...over };
+    r.order.lines = [line({ taxableMinor: 91000, serials: [{ id: 's', identifier: 'A', kind: 'serial', status: 'sold', warrantyExpiresAt: '2027-03-01T00:00:00Z' }] })];
+    return r;
+  };
+  const build = (r: Receipt, shareUrl?: string) => buildReceiptModel(r, resolveTemplate(r.organization.receiptTemplate), { labelOf, shareUrl });
+  it('renders a line table with sku, warranty, tax breakdown, notes and terms', () => {
+    render(<ReceiptDocument model={build(detailed())} paper="a4" fmt={fmt} />);
+    const root = screen.getByTestId('receipt');
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(expect.arrayContaining(['Item', 'Qty', 'Rate', 'Amount']));
+    for (const t of ['K-1', 'Warranty until', 'Tax 10%', 'INR 910.00', 'Keep this for service claims.', 'No returns after 7 days.', '+91 111']) expect(root).toHaveTextContent(t);
+  });
+  it('shows signature lines when enabled and omits them when disabled', () => {
+    const { unmount } = render(<ReceiptDocument model={build(detailed())} paper="a4" fmt={fmt} />);
+    expect(screen.getByText('Customer signature')).toBeInTheDocument();
+    expect(screen.getByText('Authorised signatory')).toBeInTheDocument();
+    unmount();
+    render(<ReceiptDocument model={build(detailed({ show: { signature: false } }))} paper="a4" fmt={fmt} />);
+    expect(screen.queryByText('Customer signature')).toBeNull();
+  });
+  it('renders a QR only when a share url exists', () => {
+    const { container, unmount } = render(<ReceiptDocument model={build(detailed(), 'https://x.test/s#t')} paper="a4" fmt={fmt} />);
+    expect(container.querySelector('svg.r-qr')).not.toBeNull();
+    unmount();
+    const again = render(<ReceiptDocument model={build(detailed())} paper="a4" fmt={fmt} />);
+    expect(again.container.querySelector('svg.r-qr')).toBeNull();
+  });
+});
