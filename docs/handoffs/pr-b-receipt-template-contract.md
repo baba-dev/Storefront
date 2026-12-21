@@ -1,6 +1,6 @@
 # PR-B → PR-A: receipt template contract requests
 
-Status: **proposed**. The web app (PR-B) is built and tested against these shapes in demo mode and against a mocked live adapter (`apps/web/src/api/receipt-live.test.ts`). Until the server ships them, live mode degrades to the Simple receipt: unknown/absent fields are ignored and nothing breaks.
+Status: **API implemented with migration 0049**. The designer sends the full v1 object. Null clears it and omission preserves it. Standard shares carry receiptTemplate, optional logoUrl and storeContact, and optional imageUrl and shortDescription on lines. PR-B still needs to render those additions on the public page. The web app (PR-B) is built and tested against these shapes in demo mode and against a mocked live adapter (`apps/web/src/api/receipt-live.test.ts`). On older servers, live mode degrades to the Simple receipt: unknown/absent fields are ignored and nothing breaks.
 
 ## 1. Organization template
 - `organizations.receipt_template` (TEXT, JSON). `PATCH /organization` accepts `receiptTemplate` (object); `GET /organization` and `/auth/me` return it.

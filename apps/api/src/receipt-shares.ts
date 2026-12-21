@@ -1,3 +1,4 @@
+import {receiptSettings,receiptProducts,shareImages} from './receipt-presentation';
 import {Hono} from 'hono';
 import {z} from 'zod';
 import type {AppEnv,ApiContext} from './types';
@@ -11,14 +12,14 @@ async function tokenFor(c:ApiContext,id:string,organizationId:string){
  const enc=new TextEncoder(),key=await crypto.subtle.importKey('raw',enc.encode(pepper(c)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
  return hex(await crypto.subtle.sign('HMAC',key,enc.encode('storefront-receipt-share-v1:'+organizationId+':'+id)));
 }
-type Share={id:string;organizationId:string;orderId:string;actorId:string;kind:string;snapshotJson:string;expiresAt:number;revokedAt:number|null};
-const shareColumns='id,organization_id AS organizationId,order_id AS orderId,actor_id AS actorId,kind,snapshot_json AS snapshotJson,expires_at AS expiresAt,revoked_at AS revokedAt';
+type Share={id:string;organizationId:string;orderId:string;actorId:string;kind:string;expiresAt:number;revokedAt:number|null};
+const shareColumns='id,organization_id AS organizationId,order_id AS orderId,actor_id AS actorId,kind,expires_at AS expiresAt,revoked_at AS revokedAt';
 async function authorizedOrder(c:ApiContext,p:ReturnType<typeof requirePermission>,orderId:string){
  const order=await c.env.DB.prepare(`SELECT o.id,o.cashier_id AS cashierId,o.order_number AS number,o.status,o.currency,o.created_at AS createdAt,
  o.subtotal_minor AS subtotalMinor,o.discount_minor AS discountMinor,o.tax_minor AS taxMinor,o.rounding_minor AS roundingMinor,o.total_minor AS totalMinor,
- st.name AS storeName,org.name AS organizationName
+ st.name AS storeName,st.phone,st.email,st.website,org.receipt_template AS raw,org.receipt_header AS header,org.receipt_footer AS footer,org.name AS organizationName
  FROM orders o JOIN stores st ON st.id=o.store_id AND st.organization_id=o.organization_id JOIN organizations org ON org.id=o.organization_id
- WHERE o.id=? AND o.organization_id=?`).bind(orderId,p.organizationId).first<{id:string;cashierId:string;number:string|null;status:string;currency:string;createdAt:number;subtotalMinor:number;discountMinor:number;taxMinor:number;roundingMinor:number;totalMinor:number;storeName:string;organizationName:string}>();
+ WHERE o.id=? AND o.organization_id=?`).bind(orderId,p.organizationId).first<{id:string;cashierId:string;number:string|null;status:string;currency:string;createdAt:number;subtotalMinor:number;discountMinor:number;taxMinor:number;roundingMinor:number;totalMinor:number;storeName:string;organizationName:string;phone:string|null;email:string|null;website:string|null;raw:string|null;header:string|null;footer:string|null}>();
  if(!order||p.role==='cashier'&&order.cashierId!==p.userId)fail('NOT_FOUND','Receipt not found.',404);
  if(!['completed','partially_returned','returned'].includes(order!.status))fail('RECEIPT_NOT_FINAL','Only recorded sales can be shared.',409);
  return order!;
@@ -35,11 +36,31 @@ receiptShares.post('/orders/:id/receipt-shares',async c=>{
  if(!row)row=await findActive();
  if(!row){
   await throttle(c,'receipt-share-create',p.organizationId,100);
-  const items=await c.env.DB.prepare(`SELECT name_snapshot AS name,oi.quantity,oi.unit_price_minor AS unitPriceMinor,oi.discount_minor AS discountMinor,oi.tax_minor AS taxMinor,
+  const items=await c.env.DB.prepare(`SELECT oi.id,name_snapshot AS name,oi.quantity,oi.unit_price_minor AS unitPriceMinor,oi.discount_minor AS discountMinor,oi.tax_minor AS taxMinor,
    oi.total_minor AS totalMinor,COALESCE(rq.quantity,0) AS returnedQuantity FROM order_items oi
    LEFT JOIN returned_quantities rq ON rq.order_item_id=oi.id WHERE oi.order_id=? ORDER BY oi.id`).bind(order.id).all<Record<string,unknown>>();
+  const template=body.kind==='standard'?receiptSettings(order.raw).receiptTemplate:null;
+  const extras=new Map<string,{imageUrl?:string|null;shortDescription?:string|null}>();
+  let presentation={};
+  if(template){
+   const {show,texts}=template;
+   const products:Awaited<ReturnType<typeof receiptProducts>>=show.productImage||show.productDescription?await receiptProducts(c,p.organizationId,order.id):new Map();
+   const image=await shareImages(c,p.organizationId,template,products);
+   presentation={
+    receiptTemplate:{...template,logoAssetId:null,texts:{...texts,header:texts.header||order.header||'',footer:texts.footer||order.footer||''}},
+    ...(show.logo?{logoUrl:image(template.logoAssetId)}:{}),
+    ...(show.storeContact?{storeContact:{phone:order.phone,email:order.email,website:order.website}}:{})
+   };
+   for(const item of items.results){
+    const product=products.get(String(item.id));
+    if(product)extras.set(String(item.id),{
+     ...(show.productImage?{imageUrl:image(product.assetId)}:{}),
+     ...(show.productDescription?{shortDescription:product.shortDescription}:{})
+    });
+   }
+  }
   const snapshot={kind:body.kind,number:order.number??'Receipt',store:order.storeName,merchant:order.organizationName,createdAt:order.createdAt,issuedAt:now(),
-   status:order.status,lines:items.results.map(x=>({name:x.name,quantity:x.quantity,returnedQuantity:x.returnedQuantity,...(body.kind==='standard'?{unitPriceMinor:x.unitPriceMinor,discountMinor:x.discountMinor,taxMinor:x.taxMinor,totalMinor:x.totalMinor}:{})})),
+   status:order.status,...presentation,lines:items.results.map(x=>({name:x.name,quantity:x.quantity,returnedQuantity:x.returnedQuantity,...(body.kind==='standard'?{...extras.get(String(x.id)),unitPriceMinor:x.unitPriceMinor,discountMinor:x.discountMinor,taxMinor:x.taxMinor,totalMinor:x.totalMinor}:{})})),
    ...(body.kind==='standard'?{currency:order.currency,subtotalMinor:order.subtotalMinor,discountMinor:order.discountMinor,taxMinor:order.taxMinor,roundingMinor:order.roundingMinor,totalMinor:order.totalMinor}:{})};
   const token=await tokenFor(c,body.id,p.organizationId),hash=await sha256(token),created=now();
   await c.env.DB.batch([

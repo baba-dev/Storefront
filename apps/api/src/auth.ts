@@ -1,3 +1,5 @@
+import { receiptTemplateSchema, storeContactSchema } from '@storefront/contracts';
+import { receiptSettings } from './receipt-presentation';
 import { Hono } from 'hono';
 import { currencyMinorDigits, normalizeStoreCode } from '@storefront/domain';
 import { z } from 'zod';
@@ -141,10 +143,10 @@ for(const route of ['/auth/me','/auth/logout','/auth/select-organization','/auth
  auth.use(route,authenticated);
 auth.get('/auth/me',async c=>{
  const p=principal(c);
- const verified=await c.env.DB.prepare('SELECT email_verified_at AS verifiedAt FROM users WHERE id=?').bind(p.userId).first<{verifiedAt:number|null}>();
+ const verified=await c.env.DB.prepare('SELECT u.email_verified_at AS verifiedAt,o.receipt_template AS raw FROM users u JOIN organizations o ON o.id=? WHERE u.id=?').bind(p.organizationId,p.userId).first<{verifiedAt:number|null;raw:string|null}>();
  const memberships=await c.env.DB.prepare(`SELECT m.organization_id AS organizationId,o.name,m.role FROM memberships m
  JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=? AND m.status='active' ORDER BY o.created_at`).bind(p.userId).all();
- return c.json(asData({id:p.userId,email:p.email,emailVerified:!!verified?.verifiedAt,organizationId:p.organizationId,role:p.role,csrfToken:p.csrfToken,organizations:memberships.results}));
+ return c.json(asData({id:p.userId,email:p.email,emailVerified:!!verified?.verifiedAt,organizationId:p.organizationId,role:p.role,csrfToken:p.csrfToken,organizations:memberships.results,...receiptSettings(verified?.raw??null)}));
 });
 auth.post('/auth/logout',async c=>{
  await c.env.DB.prepare('UPDATE auth_sessions SET revoked_at=? WHERE id=?').bind(now(),principal(c).sessionId).run();
@@ -229,9 +231,10 @@ auth.get('/organization',async c=>{
  const p=principal(c),org=await c.env.DB.prepare(`SELECT id,name,currency,default_tax_rate_bps AS defaultTaxRateBps,
   tax_inclusive AS taxInclusive,cash_rounding_minor AS cashRoundingMinor,receipt_header AS receiptHeader,
   receipt_footer AS receiptFooter,tax_id AS taxId,fiscal_year_start_month AS fiscalYearStartMonth,
-  created_at AS createdAt FROM organizations WHERE id=?`).bind(p.organizationId).first<Record<string,unknown>>();
+  receipt_template AS raw,created_at AS createdAt FROM organizations WHERE id=?`).bind(p.organizationId).first<Record<string,unknown> & {raw:string|null}>();
  if(!org)fail('NOT_FOUND','Organization not found.',404);
- return c.json(asData({...org,taxInclusive:Boolean(org!.taxInclusive)}));
+ const {raw,...profile}=org;
+ return c.json(asData({...profile,...receiptSettings(raw),taxInclusive:Boolean(profile.taxInclusive)}));
 });
 auth.patch('/organization',async c=>{
  const p=requirePermission(c,'members:manage');
@@ -240,11 +243,17 @@ auth.patch('/organization',async c=>{
   defaultTaxRateBps:z.number().int().min(0).max(10000).optional(),
   taxInclusive:z.boolean().optional(),
   cashRoundingMinor:z.number().int().min(0).max(10000).optional(),
+  receiptTemplate:receiptTemplateSchema.nullish(),
   receiptHeader:z.string().trim().max(240).nullish(),
   receiptFooter:z.string().trim().max(400).nullish(),
   taxId:z.string().trim().max(40).nullish(),
   fiscalYearStartMonth:z.number().int().min(1).max(12).optional()
  }));
+ if(body.receiptTemplate?.logoAssetId){
+  const asset=await c.env.DB.prepare('SELECT 1 FROM media_assets WHERE id=? AND organization_id=?')
+    .bind(body.receiptTemplate.logoAssetId,p.organizationId).first();
+  if(!asset)fail('NOT_FOUND','Media asset not found.',404);
+ }
  const cur=await c.env.DB.prepare(`SELECT id,name,currency,default_tax_rate_bps AS defaultTaxRateBps,
   tax_inclusive AS taxInclusive,cash_rounding_minor AS cashRoundingMinor,receipt_header AS receiptHeader,
   receipt_footer AS receiptFooter,tax_id AS taxId,fiscal_year_start_month AS fiscalYearStartMonth
@@ -265,20 +274,23 @@ auth.patch('/organization',async c=>{
  };
  await c.env.DB.batch([
   c.env.DB.prepare(`UPDATE organizations SET name=?,default_tax_rate_bps=?,tax_inclusive=?,
-   cash_rounding_minor=?,receipt_header=?,receipt_footer=?,tax_id=?,fiscal_year_start_month=? WHERE id=?`)
+   cash_rounding_minor=?,receipt_header=?,receipt_footer=?,tax_id=?,fiscal_year_start_month=?,
+   receipt_template=CASE WHEN ? THEN ? ELSE receipt_template END WHERE id=?`)
    .bind(next.name,next.defaultTaxRateBps,next.taxInclusive?1:0,next.cashRoundingMinor,
-    next.receiptHeader,next.receiptFooter,next.taxId,next.fiscalYearStartMonth,p.organizationId),
+    next.receiptHeader,next.receiptFooter,next.taxId,next.fiscalYearStartMonth,
+    body.receiptTemplate===undefined?0:1,body.receiptTemplate?JSON.stringify(body.receiptTemplate):null,p.organizationId),
   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
-   .bind(apiId(),p.organizationId,p.userId,'organization.updated',p.organizationId,JSON.stringify(body),now())
+   .bind(apiId(),p.organizationId,p.userId,'organization.updated',p.organizationId,JSON.stringify({...body,receiptTemplate:body.receiptTemplate?.preset??body.receiptTemplate}),now())
  ]);
- return c.json(asData({id:p.organizationId,currency:cur!.currency,...next}));
+ const saved=await c.env.DB.prepare('SELECT receipt_template AS raw FROM organizations WHERE id=?').bind(p.organizationId).first<{raw:string|null}>();
+ return c.json(asData({id:p.organizationId,currency:cur!.currency,...next,...receiptSettings(saved?.raw??null)}));
 });
 auth.get('/stores',async c=>{
  const p=principal(c);
  const scoped=p.role==='owner'||p.role==='manager'?null:await c.env.DB.prepare(
   'SELECT store_id AS storeId FROM membership_stores WHERE organization_id=? AND user_id=?'
  ).bind(p.organizationId,p.userId).all<{storeId:string}>();
- const rows=await c.env.DB.prepare('SELECT id,name,timezone,address,code,active,created_at AS createdAt FROM stores WHERE organization_id=? ORDER BY created_at').bind(p.organizationId).all<Record<string,unknown>>();
+ const rows=await c.env.DB.prepare('SELECT id,name,timezone,address,phone,email,website,code,active,created_at AS createdAt FROM stores WHERE organization_id=? ORDER BY created_at').bind(p.organizationId).all<Record<string,unknown>>();
  const allowed=scoped&&scoped.results.length>0?new Set(scoped.results.map(x=>x.storeId)):null;
  const items=rows.results.filter(s=>!allowed||allowed.has(String(s.id))).map(s=>({...s,active:Boolean(s.active)}));
  return c.json(asData(items));
@@ -287,6 +299,7 @@ auth.post('/stores',async c=>{
  const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({
   name:z.string().trim().min(2).max(120),
   timezone:z.string().trim().min(3).max(80).default('Asia/Kolkata'),
+  ...storeContactSchema.shape,
   address:z.string().trim().max(400).nullish(),
   code:z.string().trim().max(12).nullish()
  }));
@@ -294,30 +307,35 @@ auth.post('/stores',async c=>{
  const count=await c.env.DB.prepare('SELECT COUNT(*) AS used FROM stores WHERE organization_id=?').bind(p.organizationId).first<{used:number}>();
  if((count?.used??0)>=(quota?.limitStores??1))fail('PLAN_LIMIT','Store limit reached for this plan.',403);
  const id=apiId(),code=normalizeStoreCode(body.code,body.name);
- await c.env.DB.prepare('INSERT INTO stores(id,organization_id,name,timezone,address,code,active,created_at) VALUES(?,?,?,?,?,?,1,?)')
-  .bind(id,p.organizationId,body.name,body.timezone,body.address??null,code,now()).run();
- return c.json(asData({id,name:body.name,timezone:body.timezone,address:body.address??null,code,active:true}),201);
+ const contact={phone:body.phone||null,email:body.email||null,website:body.website||null};
+ await c.env.DB.prepare('INSERT INTO stores(id,organization_id,name,timezone,address,code,phone,email,website,active,created_at) VALUES(?,?,?,?,?,?,?,?,?,1,?)')
+  .bind(id,p.organizationId,body.name,body.timezone,body.address??null,code,contact.phone,contact.email,contact.website,now()).run();
+ return c.json(asData({id,name:body.name,timezone:body.timezone,address:body.address??null,...contact,code,active:true}),201);
 });
 auth.patch('/stores/:id',async c=>{
  const p=requirePermission(c,'members:manage'),body=parseBody(await jsonBody(c),z.object({
   name:z.string().trim().min(2).max(120).optional(),
   timezone:z.string().trim().min(3).max(80).optional(),
+  ...storeContactSchema.shape,
   address:z.string().trim().max(400).nullish(),
   code:z.string().trim().max(12).nullish(),
   active:z.boolean().optional()
  }));
- const cur=await c.env.DB.prepare('SELECT id,name,timezone,address,code,active FROM stores WHERE id=? AND organization_id=?')
-  .bind(c.req.param('id'),p.organizationId).first<{id:string;name:string;timezone:string;address:string|null;code:string|null;active:number}>();
+ const cur=await c.env.DB.prepare('SELECT id,name,timezone,address,phone,email,website,code,active FROM stores WHERE id=? AND organization_id=?')
+  .bind(c.req.param('id'),p.organizationId).first<{id:string;name:string;timezone:string;address:string|null;phone:string|null;email:string|null;website:string|null;code:string|null;active:number}>();
  if(!cur)return fail('NOT_FOUND','Store not found.',404);
  const next={
   name:body.name??cur.name,
   timezone:body.timezone??cur.timezone,
+  phone:body.phone===undefined?cur.phone:body.phone||null,
+  email:body.email===undefined?cur.email:body.email||null,
+  website:body.website===undefined?cur.website:body.website||null,
   address:body.address===undefined?cur.address:(body.address||null),
   code:body.code===undefined?cur.code:normalizeStoreCode(body.code,body.name??cur.name),
   active:body.active===undefined?Boolean(cur.active):body.active
  };
- await c.env.DB.prepare('UPDATE stores SET name=?,timezone=?,address=?,code=?,active=? WHERE id=? AND organization_id=?')
-  .bind(next.name,next.timezone,next.address,next.code,next.active?1:0,cur.id,p.organizationId).run();
+ await c.env.DB.prepare('UPDATE stores SET name=?,timezone=?,address=?,phone=?,email=?,website=?,code=?,active=? WHERE id=? AND organization_id=?')
+  .bind(next.name,next.timezone,next.address,next.phone,next.email,next.website,next.code,next.active?1:0,cur.id,p.organizationId).run();
  return c.json(asData({id:cur.id,...next}));
 });
 auth.get('/registers',async c=>{

@@ -266,6 +266,63 @@ assert.equal(splitReceipt.data.data.organization.receiptHeader,'FIXTURE HEADER')
 assert.equal(splitReceipt.data.data.store.address,'42 Market St');
 assert.equal(splitReceipt.data.data.order.payments.length,2);
 
+// Receipt templates and public snapshots. Exercise local R2 when present.
+{
+ const route='/orders/'+splitSale.data.data.id;
+ const upload=await fetch(host+'/api/v1/media',{method:'POST',headers:{Cookie:owner.cookie,'X-CSRF-Token':owner.csrf,'Content-Type':'image/png'},
+  body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});
+ const media=await upload.json();
+ if(upload.status!==201)assert.equal(media.error.code,'STORAGE_UNAVAILABLE');
+ const logoAssetId=media.data?.id??null;
+ const template={version:1,preset:'beautiful',accent:'#AB2140',logoAssetId,defaultPaper:'thermal',
+  show:{logo:true,storeContact:true,taxId:true,customer:true,sku:false,productImage:true,productDescription:true,
+   taxBreakdown:false,payments:true,qr:false,warranty:true,signature:false},
+  texts:{header:'Shop',footer:'Come again',warrantyNotes:'',terms:''},signature:{customer:false,authorised:false,label:''}};
+ await req('PATCH','/organization',{receiptTemplate:template},pinCashier,403);
+ await req('PATCH','/organization',{receiptTemplate:{...template,logoAssetId:logoAssetId??crypto.randomUUID()}},other,404);
+ for(const bad of [{accent:'red'},{version:2},{texts:{...template.texts,terms:'a'.repeat(801)}}]){
+  await req('PATCH','/organization',{receiptTemplate:{...template,...bad}},owner,422);
+ }
+ const saved=await req('PATCH','/organization',{receiptTemplate:{...template,ignored:1},logoUrl:'https://example.invalid'},owner);
+ assert.deepEqual(saved.data.data.receiptTemplate,template);
+ assert.equal(saved.data.data.logoUrl,logoAssetId?'/api/v1/media/'+logoAssetId:null);
+ await req('PATCH','/organization',{receiptFooter:'Thank you'},owner);
+ for(const path of ['/auth/me','/organization'])assert.deepEqual((await req('GET',path,undefined,owner)).data.data.receiptTemplate,template);
+ const storePath='/stores/'+owner.storeId;
+ await req('PATCH',storePath,{website:'javascript:alert(1)'},owner,422);
+ await req('PATCH',storePath,{phone:'1'},other,404);
+ await req('PATCH',storePath,{phone:'123',email:'shop@example.org',website:'shop.example.org'},owner);
+ await req('PATCH',storePath,{email:null},owner);
+ const productPath='/products/'+applied.data.data.created[0].productId;
+ await req('PATCH',productPath,{description:'  '+'x'.repeat(150),imageAssetId:logoAssetId},owner);
+ const receipt=(await req('GET',route+'/receipt',undefined,pinCashier)).data.data;
+ assert.equal(receipt.store.phone,'123');assert.equal(receipt.store.email,null);
+ assert.equal(receipt.order.items[0].shortDescription,'x'.repeat(140));
+ assert.equal(receipt.order.items[0].imageUrl,saved.data.data.logoUrl);
+ assert.deepEqual(receipt.organization.receiptTemplate,template);
+ assert.equal(receipt.order.totalMinor,splitSale.data.data.totalMinor);
+ assert.ok(!JSON.stringify(receipt).includes('costMinor'));
+ await req('GET',route+'/receipt',undefined,other,404);
+ const createShare=async kind=>(await req('POST',route+'/receipt-shares',{id:crypto.randomUUID(),kind},pinCashier)).data.data.token;
+ const redeem=async token=>(await req('POST','/receipt-shares/redeem',{token})).data.data;
+ const standard=await createShare('standard'),gift=await createShare('gift');
+ await req('PATCH','/organization',{receiptTemplate:null},owner);
+ await req('PATCH',productPath,{description:'Changed'},owner);
+ const snapshot=await redeem(standard);
+ assert.equal(snapshot.receiptTemplate.preset,'beautiful');
+ assert.equal(snapshot.lines[0].shortDescription,'x'.repeat(140));
+ assert.equal(snapshot.storeContact.phone,'123');
+ if(logoAssetId){
+  assert.match(snapshot.logoUrl,/^data:image\/png;base64,/);
+  assert.equal(snapshot.lines[0].imageUrl,snapshot.logoUrl);
+  assert.ok(!JSON.stringify(snapshot).includes(logoAssetId));
+ }
+ assert.doesNotMatch(JSON.stringify(snapshot),/UTR-SPLIT|costMinor|customerName|customerId|\/api\/v1\/media/);
+ assert.doesNotMatch(JSON.stringify(await redeem(gift)),/Minor|imageUrl|logo|shortDescription|storeContact|receiptTemplate|currency/);
+ await req('POST',route+'/receipt-shares/revoke',{},owner);
+ await req('POST','/receipt-shares/redeem',{token:standard},undefined,404);
+}
+
 // Reusing the single-use override token must fail with 409 OVERRIDE_ALREADY_USED.
 const reuseKey=crypto.randomUUID();
 await req('POST','/checkout',{
