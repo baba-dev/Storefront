@@ -67,3 +67,21 @@ export function seedInventory(): InventoryItem[] {
   return out;
 }
 export const demoId = id;
+
+/** Receipt-only extras for the Beautiful preset (kept out of the catalog so register tiles are unchanged). */
+const art = (bg: string, fg: string, glyph: string) =>
+  'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" rx="16" fill="${bg}"/><text x="48" y="62" font-size="44" text-anchor="middle" fill="${fg}" font-family="sans-serif">${glyph}</text></svg>`);
+export const demoReceiptExtras: Record<string, { imageUrl: string; shortDescription: string }> = {
+  [id(101)]: { imageUrl: art('#F3E3D3', '#8A4B22', 'E'), shortDescription: 'True wireless, 24h battery' },
+  [id(102)]: { imageUrl: art('#E1ECE6', '#2F6B52', 'S'), shortDescription: 'Voice assistant, 360° sound' },
+  [id(103)]: { imageUrl: art('#E6E9F3', '#3B4A8A', 'C'), shortDescription: 'Braided USB-C, 1 m' },
+  [id(104)]: { imageUrl: art('#F3E1E6', '#8A3B52', 'P'), shortDescription: 'Shock-absorbing phone case' },
+  [id(105)]: { imageUrl: art('#F1EBDD', '#7A6A3B', 'T'), shortDescription: 'Heavy canvas, zip pocket' },
+  [id(106)]: { imageUrl: art('#E1EEF1', '#2F6B7A', 'B'), shortDescription: 'Insulated steel, 750 ml' },
+  [id(107)]: { imageUrl: art('#F3E8D3', '#8A6A22', 'M'), shortDescription: 'Hand-glazed ceramic mug' },
+  [id(108)]: { imageUrl: art('#F1E1D3', '#8A4B22', 'K'), shortDescription: 'Cedar scented, 40h burn' },
+  [id(109)]: { imageUrl: art('#F3F0D3', '#8A8222', 'L'), shortDescription: 'Dimmable warm-white LED' },
+  [id(110)]: { imageUrl: art('#E6E3F3', '#4B3B8A', 'N'), shortDescription: 'A5 dotted, 120 pages' },
+  [id(111)]: { imageUrl: art('#E1F1E6', '#2F7A4B', 'W'), shortDescription: '10,000 mAh fast charge' },
+  [id(112)]: { imageUrl: art('#F3E1F1', '#8A3B82', 'G'), shortDescription: 'Standard gift wrapping' },
+};

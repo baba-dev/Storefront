@@ -15,7 +15,7 @@ import type {
   RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, SerialItem, InventoryBatch, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
-import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
+import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoReceiptExtras, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
 
 type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
@@ -141,7 +141,17 @@ function move(
 
 function toReceipt(order: Order): Receipt {
   const store = db.stores.find((s) => s.id === order.storeId);
-  return { order, store: { name: store?.name ?? 'Store', address: store?.address }, organization: { name: db.org.name, receiptHeader: db.org.receiptHeader, receiptFooter: db.org.receiptFooter, taxId: db.org.taxId }, printedAt: new Date().toISOString() };
+  const lines = order.lines.map((l) => {
+    const productId = allVariants().find(({ v }) => v.id === l.variantId)?.p.id;
+    const extra = productId ? demoReceiptExtras[productId] : undefined;
+    return extra ? { ...l, imageUrl: extra.imageUrl, shortDescription: extra.shortDescription } : l;
+  });
+  return {
+    order: { ...order, lines },
+    store: { name: store?.name ?? 'Store', address: store?.address, phone: store?.phone, email: store?.email, website: store?.website },
+    organization: { name: db.org.name, receiptHeader: db.org.receiptHeader, receiptFooter: db.org.receiptFooter, taxId: db.org.taxId, receiptTemplate: db.org.receiptTemplate },
+    printedAt: new Date().toISOString(),
+  };
 }
 const addAudit = (action: string, targetId: string | null = null, detail?: unknown) => {
   db.auditLog ??= [];
