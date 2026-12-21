@@ -1,3 +1,4 @@
+import { LoyaltySettings } from "./Wallet";
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { KeyRound, Monitor, Moon, Plus, Printer, Sun } from 'lucide-react';
@@ -400,6 +401,7 @@ export function Settings() {
       <Tabs label="Settings sections" value={tab} onChange={setTab} items={[
         { id: 'business', label: 'Business', panel: <Business /> },
         { id: 'tax', label: 'Tax & rounding', panel: <Tax /> },
+        ...(mode === 'live' ? [{ id: 'loyalty', label: 'Loyalty', panel: <LoyaltySettings /> }] : []),
         { id: 'receipt', label: 'Receipts', panel: <ReceiptSettings /> },
         { id: 'stores', label: 'Stores & registers', panel: <Stores /> },
         { id: 'team', label: 'Team', panel: <Team /> },

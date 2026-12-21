@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Banknote, CheckCircle2, CreditCard, Plus, QrCode, RefreshCw, ShieldCheck, Split, Trash2 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Banner, Button, Checkbox, Dialog, Field, IconButton, Input, NumericKeypad, Select, StatusBadge, useToast } from '@storefront/ui';
-import { roundCashMinor } from '@storefront/domain';
+import { useWallet } from '../merchant/Wallet';
+import { calculateCustomerRewards, roundCashMinor } from '@storefront/domain';
 import type { CheckoutBody, CheckoutTenderLine, Receipt, TenderMethod } from '../../api';
 import { effectiveLineDiscounts, estimateTotals, cartItemCount, type CartState } from '../../state/cart';
 import { retryPendingSale, submitCheckout, type SaleSummary } from '../../state/sales-queue';
@@ -103,26 +104,39 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const quoteBody:CheckoutQuoteRequest={registerSessionId:sessionId,idempotencyKey:key,lines:cart.lines.map((l,i)=>({variantId:l.variantId,quantity:l.quantity,...(discounts[i]?{discountMinor:discounts[i]}:{}),...(l.serialItemIds?.length?{serialItemIds:l.serialItemIds}:{})})),...(cart.customer?{customerId:cart.customer.id}:{})};
-  const quoteQ=useQuery({
-    queryKey:['checkout-quote',accountId,organizationId,quoteBody],queryFn:({signal})=>fetchCheckoutQuote(quoteBody,signal),
-    enabled:open&&phase==='entry'&&mode==='live'&&online&&!offlineSession&&cart.lines.length>0,
-    retry:false,staleTime:Infinity,gcTime:0,refetchOnWindowFocus:false,refetchOnReconnect:false
-  });
-  const quote=quoteQ.data;
-  const [expiredToken,setExpiredToken]=useState<string|null>(null);
+  const [creditText,setCreditText]=useState('');
+  const [pointsText,setPointsText]=useState('');
+  const wallet=useWallet(cart.customer?.id,open&&online&&phase==='entry');
+  const balance=wallet.data?.pages[0];
+  const creditMinor=creditText?(/^[\d.]+$/.test(creditText)?parseMajor(creditText,currency):null)??-1:0;
+  const redeemPoints=pointsText?(/^\d+$/.test(pointsText)?Number(pointsText):-1):0;
+  const spending=!!creditText||!!pointsText;
+  const preview=useMemo(()=>{
+    if(!balance||!spending)return null;
+    try{
+      return calculateCustomerRewards({
+        lines:cart.lines.map((l,i)=>({...l,discountMinor:discounts[i]??0})),currency,rules:balance.rules,
+        pointsBalance:balance.points,creditBalanceMinor:balance.creditMinor,
+        redeemPoints,applyCreditMinor:creditMinor,provisional:false,
+      });
+    }catch{return null;}
+  },[balance,spending,cart.lines,discounts,currency,redeemPoints,creditMinor]);
+  const walletValid=!spending || !!(preview&&online&&!offlineSession&&!wallet.isError&&!wallet.isFetching&&
+    (!pointsText||redeemPoints>0&&preview.redeemedPoints===redeemPoints)&&(!creditText||creditMinor>0));
+  const dueEstimate=preview?.totals??estimate;
+  const rawTotal=preview?.payableBeforeCashRoundingMinor??estimate.totalMinor;
+  const creditApplied=preview?.storeCreditAppliedMinor??0;
+  const covered=!!preview && rawTotal===0;
+  const creditRoundsDown=creditApplied>0&&!covered&&!splitMode&&method==='cash'&&cashRoundingStep>1&&roundCashMinor(rawTotal,cashRoundingStep)===0;
+  const maxPoints=balance?Math.min(balance.points,Math.floor((estimate.subtotalMinor-estimate.discountMinor)/balance.rules.redeemValueMinorPerPoint)):0;
+  const maxCredit=Math.min(balance?.creditMinor??0,dueEstimate.totalMinor);
   useEffect(()=>{
-    if(!quote)return;
-    const timer=window.setTimeout(()=>setExpiredToken(quote.quoteToken),Math.max(0,quote.expiresAt*1000-Date.now()));
-    return ()=>window.clearTimeout(timer);
-  },[quote]);
-  const quoteExpired=!!quote&&(expiredToken===quote.quoteToken||quote.expiresAt*1000<=Date.now());
-  const quoteMatches=!!quote&&quote.currency===currency&&quote.cashRoundingMinor===cashRoundingStep&&
-    quote.totalMinor===estimate.totalMinor&&quote.taxMinor===estimate.taxMinor&&quote.subtotalMinor===estimate.subtotalMinor&&quote.discountMinor===estimate.discountMinor&&
-    quote.lines.length===cart.lines.length&&quote.lines.every((l,i)=>l.variantId===cart.lines[i]?.variantId&&l.quantity===cart.lines[i]?.quantity&&l.unitPriceMinor===cart.lines[i]?.unitPriceMinor&&l.discountMinor===(discounts[i]??0)&&l.taxMode===(cart.lines[i]?.taxMode??'exclusive'));
-  const verifiedQuote=mode!=='live'||(!offlineSession&&quoteMatches&&!quoteExpired&&!quoteQ.isFetching&&!quoteQ.isError);
-  const rawTotal = estimate.totalMinor;
-
+    if(open){setPointsText('');setCreditText('');}
+  },[open,cart.customer?.id]);
+  useEffect(()=>{
+    setTenderMinor(cashRoundingStep>1?roundCashMinor(rawTotal,cashRoundingStep):rawTotal);
+    setConfirmed(false);setDigits('');setReference('');
+  },[rawTotal,creditText,pointsText,cashRoundingStep]);
   const splitEval = useMemo(() => {
     if (!splitMode) return null;
     const parsed = splits.map((s) => ({
@@ -159,16 +173,53 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
   const singleRoundingMinor = !splitMode && method === 'cash' && cashRoundingStep > 1
     ? roundCashMinor(rawTotal, cashRoundingStep) - rawTotal
     : 0;
-  const payableTotal = splitMode ? (splitEval?.finalTotal ?? rawTotal) : (rawTotal + singleRoundingMinor);
+  const payableTotal = covered?0:splitMode ? (splitEval?.finalTotal ?? rawTotal) : (rawTotal + singleRoundingMinor);
   const singleChange = method === 'cash' ? Math.max(0, tenderMinor - payableTotal) : 0;
 
-  const canCharge = cart.lines.length > 0 && (online||!cart.lines.some(l=>l.trackingMode==='serial'||l.batchTracking||l.measurementMode==='weighted')) && (!online||verifiedQuote) && (!needsOverride || Boolean(overrideToken)) && (
+  const tendersList: CheckoutTenderLine[] = covered ? (creditApplied?[]:[{method:'cash',amountMinor:0}]) : splitMode && splitEval
+      ? splitEval.parsed.map((s) => ({
+          method: s.method,
+          amountMinor: s.minor??0,
+          ...(s.method !== 'cash' ? { attestedByCashier: confirmed } : {}),
+          ...(s.reference.trim() ? { reference: s.reference.trim() } : {}),
+        }))
+      : [{
+          method,
+          amountMinor: method === 'cash' ? tenderMinor : rawTotal,
+          ...(method !== 'cash' ? { attestedByCashier: confirmed } : {}),
+          ...(method !== 'cash' && reference.trim() ? { reference: reference.trim() } : {}),
+        }];
+
+  if(creditApplied)tendersList.unshift({method:'store_credit',amountMinor:creditApplied});
+  const quoteBody:CheckoutQuoteRequest={
+    ...(redeemPoints?{loyaltyRedeemPoints:redeemPoints}:{}),
+    ...(spending?{tenders:tendersList.map(({method,amountMinor})=>({method,amountMinor}))}:{}),
+    registerSessionId:sessionId,idempotencyKey:key,lines:cart.lines.map((l,i)=>({variantId:l.variantId,quantity:l.quantity,...(discounts[i]?{discountMinor:discounts[i]}:{}),...(l.serialItemIds?.length?{serialItemIds:l.serialItemIds}:{})})),...(cart.customer?{customerId:cart.customer.id}:{})};
+  const quoteQ=useQuery({
+    queryKey:['checkout-quote',accountId,organizationId,quoteBody,spending?balance?.revision:null],queryFn:({signal})=>fetchCheckoutQuote(quoteBody,signal),
+    enabled:walletValid&&open&&phase==='entry'&&mode==='live'&&online&&!offlineSession&&cart.lines.length>0,
+    retry:false,staleTime:Infinity,gcTime:0,refetchOnWindowFocus:false,refetchOnReconnect:false
+  });
+  const quote=quoteQ.data;
+  const [expiredToken,setExpiredToken]=useState<string|null>(null);
+  useEffect(()=>{
+    if(!quote)return;
+    const timer=window.setTimeout(()=>setExpiredToken(quote.quoteToken),Math.max(0,quote.expiresAt*1000-Date.now()));
+    return ()=>window.clearTimeout(timer);
+  },[quote]);
+  const quoteExpired=!!quote&&(expiredToken===quote.quoteToken||quote.expiresAt*1000<=Date.now());
+  const quoteMatches=!!quote&&quote.currency===currency&&quote.cashRoundingMinor===cashRoundingStep&&
+    (!preview||(quote.earnedPoints===preview.earnedPoints&&quote.redeemedPoints===preview.redeemedPoints&&quote.storeCreditAppliedMinor===creditApplied))&&
+    quote.totalMinor===dueEstimate.totalMinor&&quote.taxMinor===dueEstimate.taxMinor&&quote.subtotalMinor===dueEstimate.subtotalMinor&&quote.discountMinor===dueEstimate.discountMinor&&
+    quote.lines.length===cart.lines.length&&quote.lines.every((l,i)=>l.variantId===cart.lines[i]?.variantId&&l.quantity===cart.lines[i]?.quantity&&l.unitPriceMinor===cart.lines[i]?.unitPriceMinor&&l.discountMinor===(preview?.lines[i]?.discountMinor??discounts[i]??0)&&l.taxMode===(cart.lines[i]?.taxMode??'exclusive'));
+  const verifiedQuote=mode!=='live'||(!offlineSession&&quoteMatches&&!quoteExpired&&!quoteQ.isFetching&&!quoteQ.isError);
+  const canCharge = !creditRoundsDown && walletValid && tendersList.length<=5 && cart.lines.length > 0 && (online||!cart.lines.some(l=>l.trackingMode==='serial'||l.batchTracking||l.measurementMode==='weighted')) && (!online||verifiedQuote) && (!needsOverride || Boolean(overrideToken)) && (covered || (
     !online
       ? (!splitMode && provisionalEnabledFor(mode) && method === 'cash' && provisionalAck && tenderMinor >= payableTotal)
       : splitMode
         ? Boolean(splitEval?.valid)
         : (method === 'cash' ? tenderMinor >= payableTotal : confirmed)
-  );
+  ));
   const busy = phase === 'submitting';
 
   const finish = () => { onFinished(); onClose(); };
@@ -196,25 +247,12 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
     if (!canCharge || (mode==='live'&&online&&(!quote||quote.expiresAt*1000<=Date.now()))) return;
     setPhase('submitting');
     setError(null);
-    const tendersList: CheckoutTenderLine[] = splitMode && splitEval
-      ? splitEval.parsed.map((s) => ({
-          method: s.method,
-          amountMinor: s.minor!,
-          ...(s.method !== 'cash' ? { attestedByCashier: confirmed } : {}),
-          ...(s.reference.trim() ? { reference: s.reference.trim() } : {}),
-        }))
-      : [{
-          method,
-          amountMinor: method === 'cash' ? tenderMinor : rawTotal,
-          ...(method !== 'cash' ? { attestedByCashier: confirmed } : {}),
-          ...(method !== 'cash' && reference.trim() ? { reference: reference.trim() } : {}),
-        }];
-
     const primary = tendersList[0]!;
     const body: CheckoutBody = {
       registerSessionId: sessionId,
       idempotencyKey: key,
-      expectedPayableMinor: payableTotal,
+      expectedPayableMinor: payableTotal+creditApplied,
+      ...(redeemPoints?{loyaltyRedeemPoints:redeemPoints}:{}),
       ...(mode==='live'&&online&&quote?{quoteToken:quote.quoteToken}:{}),
       lines: cart.lines.map((l, i) => ({ variantId: l.variantId, quantity: l.quantity, ...(discounts[i] ? { discountMinor: discounts[i] } : {}),...(l.serialItemIds?.length?{serialItemIds:l.serialItemIds}:{}) })),
       tender: primary,
@@ -223,7 +261,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
       ...(overrideToken ? { overrideToken } : {}),
     };
     const summary: SaleSummary = {
-      estimatedTotalMinor: payableTotal,
+      estimatedTotalMinor: payableTotal+creditApplied,
       currency,
       itemCount: cartItemCount(cart.lines),
       lines: cart.lines.map((l) => ({ name: l.name, quantity: l.quantity })),
@@ -239,6 +277,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
       setReceipt(res.receipt);
       setPhase('receipt');
       onConfirmed?.(res.receipt);
+      void qc.invalidateQueries({ queryKey: ['wallet'] });
       void qc.invalidateQueries({ queryKey: ['inventory'] });
       void qc.invalidateQueries({ queryKey: ['orders'] });
       void qc.invalidateQueries({ queryKey: ['report'] });
@@ -287,6 +326,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
       setReceipt(res.receipt);
       setPhase('receipt');
       onConfirmed?.(res.receipt);
+      void qc.invalidateQueries({ queryKey: ['wallet'] });
       void qc.invalidateQueries({ queryKey: ['inventory'] });
       void qc.invalidateQueries({ queryKey: ['orders'] });
     } else if (res.outcome === 'busy') {
@@ -306,7 +346,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
   };
 
   const title = phase === 'receipt' ? 'Payment recorded' : phase === 'unconfirmed' ? 'Payment not confirmed' : phase === 'provisional' ? 'Saved on this device only' : phase === 'conflict' ? 'Manager review required' : 'Take payment';
-  const mismatch = receipt && receipt.order.totalMinor !== payableTotal;
+  const mismatch = receipt && receipt.order.totalMinor !== payableTotal+creditApplied;
 
   return (
     <>
@@ -320,7 +360,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
           <>
             <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
             <Button size="lg" loading={busy} disabled={!canCharge} onClick={charge} data-testid="charge">
-              {busy ? 'Waiting for server…' : `Charge ${fmt(payableTotal)}`}
+              {busy ? 'Waiting for server…' : covered ? 'Complete sale' : `Charge ${fmt(payableTotal)}`}
             </Button>
           </>
         ) : phase === 'receipt' ? <Button size="lg" onClick={finish} data-autofocus>New sale</Button>
@@ -340,7 +380,31 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
               </span>
               <strong data-testid="amount-due">{fmt(payableTotal)}</strong>
             </div>
-            {mode==='live'&&online?<>{verifiedQuote?<Banner tone="success" title="Server quote verified">Price, tax and cart checked. Inventory is not reserved until checkout.</Banner>:<Banner tone="warn" title={quoteQ.isError?'Unable to verify payment quote':quoteExpired?'Payment quote expired':quote&&!quoteMatches?'Cart prices or tax changed':'Verifying payment quote'} actions={quoteQ.isError||quoteExpired?<Button size="sm" variant="secondary" disabled={busy} onClick={()=>{setConfirmed(false);void quoteQ.refetch();}}>Refresh before taking payment</Button>:undefined}>{quoteQ.isError?describeError(quoteQ.error).message:quote&&!quoteMatches?'Return to the cart and reload or re-add changed items before accepting payment.':quoteExpired?'Do not take payment using the old amount. If money was already received, reconcile it before refreshing.':'Do not accept payment until the server quote is verified.'}</Banner>}</>:null}
+            {mode==='live'&&cart.customer&&online&&!offlineSession&&(
+              wallet.isError?<Banner tone="warn" title="Customer balance unavailable" actions={<Button onClick={()=>void wallet.refetch()}>Retry</Button>}/>:
+              balance && (balance.creditMinor>0||balance.rules.enabled||spending)?
+              <fieldset className="wallet-pay" disabled={busy}>
+                <legend>{cart.customer.name}</legend>
+                {(balance.rules.enabled||pointsText)&&<div className="wallet-row">
+                  <span>{balance.points.toLocaleString()} pts · {fmt(balance.rules.redeemValueMinorPerPoint)} each</span>
+                  {maxPoints>=balance.rules.minRedeemPoints||pointsText?<div className="wallet-use">
+                    <Input aria-label="Points to redeem" inputMode="numeric" placeholder="Points" value={pointsText} onChange={e=>{setPointsText(e.target.value);setCreditText('');}}/>
+                    <Button size="sm" variant="secondary" onClick={()=>{setPointsText(pointsText?'':String(maxPoints));setCreditText('');}}>{pointsText?'Clear':'Use max'}</Button>
+                  </div>:<small>Minimum {balance.rules.minRedeemPoints} pts</small>}
+                </div>}
+                {(balance.creditMinor>0||creditText)&&<div className="wallet-row">
+                  <span>{fmt(balance.creditMinor)} store credit</span>
+                  <div className="wallet-use">
+                    <Input aria-label="Store credit amount" inputMode="decimal" placeholder={currency} value={creditText} onChange={e=>setCreditText(e.target.value)}/>
+                    <Button size="sm" variant="secondary" disabled={!maxCredit&&!creditText} onClick={()=>setCreditText(creditText?'':(maxCredit/unit).toFixed(decimals))}>{creditText?'Clear':'Use credit'}</Button>
+                  </div>
+                </div>}
+                {creditRoundsDown&&<small role="alert">The cash remainder rounds to zero. Change the credit amount or choose another payment method.</small>}
+                {tendersList.length>5&&<small role="alert">Remove a payment line to use credit. A sale supports five payments in total.</small>}
+                {preview&&walletValid&&<small aria-live="polite">{fmt(preview.redemptionDiscountMinor)} points discount · {fmt(creditApplied)} credit applied · {preview.earnedPoints} pts earned</small>}
+                {!walletValid&&!wallet.isFetching&&<small role="alert">{pointsText&&(redeemPoints<balance.rules.minRedeemPoints||redeemPoints>maxPoints)?'Enter whole points within the available balance and redemption limits.':'Check the amount against the available credit and sale total.'}</small>}
+              </fieldset>:null)}
+            {mode==='live'&&online&&walletValid?<>{verifiedQuote?<Banner tone="success" title="Server quote verified">Price, tax and cart checked. Inventory is not reserved until checkout.</Banner>:<Banner tone="warn" title={quoteQ.isError?'Unable to verify payment quote':quoteExpired?'Payment quote expired':quote&&!quoteMatches?'Cart prices or tax changed':'Verifying payment quote'} actions={quoteQ.isError||quoteExpired?<Button size="sm" variant="secondary" disabled={busy} onClick={()=>{setConfirmed(false);if(spending)void wallet.refetch();void quoteQ.refetch();}}>Refresh before taking payment</Button>:undefined}>{quoteQ.isError?describeError(quoteQ.error).message:quote&&!quoteMatches?'Return to the cart and reload or re-add changed items before accepting payment.':quoteExpired?'Do not take payment using the old amount. If money was already received, reconcile it before refreshing.':'Do not accept payment until the server quote is verified.'}</Banner>}</>:null}
             {needsOverride ? (
               <Banner
                 tone={overrideToken ? 'success' : 'warn'}
@@ -350,13 +414,14 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
                 {overrideToken ? 'Single-use manager approval attached to this checkout.' : 'Cashiers require a manager PIN or credentials before charging a discounted cart.'}
               </Banner>
             ) : null}
+            {!online&&spending&&<Banner tone="warn" title="Reconnect to use customer balances">Cancel payment to remove the redemption and start again.</Banner>}
             {!online ? (
               <Banner tone="warn" title="Offline · transactions are not confirmed">
                 {provisionalEnabledFor(mode)
                   ? 'Cash may be accepted provisionally after you acknowledge the risk. Stock is not reserved, and the last known shift may have closed. Split, card and UPI payments cannot be accepted offline.'
                   : 'Offline checkout is disabled for this merchant. Reconnect before accepting payment. No final receipt or stock reservation is possible while disconnected.'}
               </Banner>
-            ) : (
+            ) : covered?null:(
               <div className="row-between">
                 <span className="muted">{splitMode ? 'Split across multiple tender methods' : 'Single payment method'}</span>
                 <Button
@@ -371,7 +436,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
               </div>
             )}
 
-            {splitMode && online ? (
+            {covered ? null : splitMode && online ? (
               <div className="stack" style={{ gap: 10 }}>
                 {splits.map((s, idx) => (
                   <div key={s.id} className="sf-panel row" style={{ padding: 12, gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
@@ -392,7 +457,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
                     {splits.length > 2 ? <IconButton label="Remove tender" onClick={() => setSplits((cur) => cur.filter((x) => x.id !== s.id))}><Trash2 size={16} /></IconButton> : null}
                   </div>
                 ))}
-                {splits.length < 5 ? (
+                {splits.length < (creditApplied?4:5) ? (
                   <div>
                     <Button size="sm" variant="secondary" icon={<Plus size={15} aria-hidden />} onClick={() => setSplits((cur) => [...cur, { id: newId(), method: 'external_card', amountText: '', reference: '' }])}>
                       Add payment line
@@ -453,7 +518,7 @@ export function PayDialog({ open, onClose, cart, scope, sessionId, onFinished, o
                 <><div style={{ marginTop: 6 }}>Change due</div><strong data-testid="change-due">{fmt(receipt.order.payments.find((p) => (p.changeMinor ?? 0) > 0)!.changeMinor!)}</strong></>
               ) : <strong>{fmt(receipt.order.totalMinor)}</strong>}
             </div>
-            {mismatch ? <Banner tone="warn" title="Totals updated by the server.">The estimate was {fmt(payableTotal)} but the final total is {fmt(receipt.order.totalMinor)} (prices or tax changed). The receipt below is correct.</Banner> : null}
+            {mismatch ? <Banner tone="warn" title="Totals updated by the server.">The estimate was {fmt(payableTotal+creditApplied)} but the final total is {fmt(receipt.order.totalMinor)} (prices or tax changed). The receipt below is correct.</Banner> : null}
             <ReceiptActions receipt={receipt} />
           </div>
         ) : null}

@@ -97,7 +97,7 @@ export type CatalogBulkPreviewRow = {
   priceMinor:Money;newPriceMinor:Money;costMinor:Money;newCostMinor:Money;categoryId:Id|null;newCategoryId:Id|null;
   status:'active'|'archived';newStatus:'active'|'archived';
 };
-export type TenderMethod = 'cash' | 'external_card' | 'manual_upi';
+export type TenderMethod = 'cash' | 'external_card' | 'manual_upi' | 'store_credit';
 export type RegisterSessionSummary = {
   orderCount: number; totalMinor: Money; byTender: { method: TenderMethod; amountMinor: Money }[];
   cashSalesMinor?: Money; cashInMinor?: Money; cashOutMinor?: Money; cashRefundMinor?: Money;
@@ -127,7 +127,11 @@ export type Payment = {
   reference?: string | null; confirmedBy?: 'cashier' | 'gateway'; attestedByUserId?: Id | null;
 };
 export type OrderStatus = 'completed' | 'partially_returned' | 'returned' | 'pending_payment' | 'voided';
-export type Order = {
+export type WalletSnapshot = {
+  storeCreditAppliedMinor?:number; storeCreditBalanceMinor?:number;
+  loyaltyEarnedPoints?:number; loyaltyRedeemedPoints?:number; loyaltyBalance?:number;
+};
+export type Order = WalletSnapshot & {
   id: Id; number: string; orderNumber?: string | null; storeId: Id; registerSessionId?: Id; createdAt: string; status: OrderStatus; currency: string;
   subtotalMinor: Money; discountMinor: Money; taxMinor: Money; roundingMinor?: Money; totalMinor: Money;
   customerId?: Id | null; customerName?: string | null; customerTaxId?: string | null;
@@ -147,6 +151,7 @@ export type CheckoutTenderLine = {
   method: TenderMethod; amountMinor: Money; attestedByCashier?: boolean; reference?: string;
 };
 export type CheckoutBody = {
+  loyaltyRedeemPoints?:number; provisional?:boolean;
   registerSessionId: Id; idempotencyKey: Id;
   lines: { variantId: Id; quantity: number; discountMinor?: number; serialItemIds?: Id[] }[];
   tender: CheckoutTenderLine;

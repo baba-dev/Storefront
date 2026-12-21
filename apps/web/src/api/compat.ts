@@ -93,6 +93,8 @@ export function normalizeCustomer(raw: Customer & { createdAt?: number | string 
   return { ...raw, createdAt: iso(raw.createdAt) };
 }
 type ServerOrder = (SaleOrderSummary | SaleOrderDetail) & {
+  loyaltyEarnedPoints?:number; loyaltyRedeemedPoints?:number; loyaltyBalance?:number;
+  storeCreditAppliedMinor?:number; storeCreditBalanceMinor?:number;
   cashierId?: string; cashierEmail?: string | null; customerId?: string | null; customerName?: string | null; customerTaxId?: string | null;
   orderNumber?: string | null; roundingMinor?: number; paymentMethods?: SaleTenderMethod[];
   items?: Array<{ id: string; variantId: string | null; name: string; sku: string | null; imageUrl?: string | null; shortDescription?: string | null; quantity: number; unitPriceMinor: number; discountMinor: number; taxMinor: number; totalMinor: number; taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: number; returnedQuantity?: number; bundleComponents?:Order['lines'][number]['bundleComponents']; quantityScale?:number;priceBasisQuantity?:number;unit?:string; batches?:Array<{id:string;batchNumber:string;quantity:number;returnedQuantity:number;expiryAt?:number|null}>; serials?:Array<{id:string;identifier:string;kind:'serial'|'imei';status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyExpiresAt?:number|null}> }>;
@@ -118,6 +120,8 @@ export function normalizeOrder(raw: Order | ServerOrder): Order {
     roundingMinor: o.roundingMinor ?? 0,
     totalMinor: o.totalMinor,
     cashier: o.cashierEmail ?? o.cashierId,
+    ...(o.loyaltyBalance!=null?{loyaltyBalance:o.loyaltyBalance,loyaltyRedeemedPoints:o.loyaltyRedeemedPoints,
+      loyaltyEarnedPoints:o.loyaltyEarnedPoints,storeCreditBalanceMinor:o.storeCreditBalanceMinor,storeCreditAppliedMinor:o.storeCreditAppliedMinor}:{}),
     customerId: o.customerId ?? null,
     customerName: o.customerName ?? null,
     customerTaxId: o.customerTaxId ?? null,

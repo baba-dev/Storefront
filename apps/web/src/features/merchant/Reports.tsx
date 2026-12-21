@@ -1,3 +1,4 @@
+import { CreditReport } from "./Wallet";
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download, Receipt, ShoppingBag, TrendingUp, Undo2 } from 'lucide-react';
@@ -86,6 +87,7 @@ export function Reports() {
           {summary.data && summary.data.byTender.every((t) => t.amountMinor === 0) ? <p className="muted">No payments in this period.</p> : null}
         </Panel>
       </div>
+      <CreditReport />
       <Panel title="Top products" flush>
         <QueryBoundary query={products} rows={4}>{(rows) => (
           <DataGrid<ProductReportRow> caption="Top products" rows={rows} rowKey={(r) => r.variantId} initialSort={{ key: 'r', dir: 'desc' }} emptyTitle="No product sales" columns={[

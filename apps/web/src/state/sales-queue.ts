@@ -42,7 +42,7 @@ export async function submitCheckout(args:{
 }):Promise<SubmitResult>{
  const {api,scope,body,summary,online,provisionalEnabled}=args;
  const offline=describeError(new StorefrontApiError('NETWORK_UNAVAILABLE','Offline',0));
- const isSingleCash=body.tender.method==='cash'&&(!body.tenders||(body.tenders.length===1&&body.tenders[0]?.method==='cash'));
+ const isSingleCash=!body.loyaltyRedeemPoints&&body.tender.method==='cash'&&(!body.tenders||(body.tenders.length===1&&body.tenders[0]?.method==='cash'));
  if(!online&&(!provisionalEnabled||!isSingleCash))
   return {kind:'rejected',error:offline};
  if(!online&&isSingleCash&&summary.method!=='cash')
@@ -50,7 +50,7 @@ export async function submitCheckout(args:{
  let record:PendingSaleRecord;
  try{
   // WRITE AHEAD: never initiate checkout unless the immutable request is on disk.
-  record=await putPendingSale(scope,{idempotencyKey:body.idempotencyKey,body,summary,
+  record=await putPendingSale(scope,{idempotencyKey:body.idempotencyKey,body:online?body:{...body,provisional:true},summary,
    status:online?'unconfirmed':'provisional'});
  }catch{
   return {kind:'rejected',error:storageError()};

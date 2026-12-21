@@ -1,3 +1,4 @@
+import { CustomerBalance } from "./Wallet";
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -36,6 +37,7 @@ function CustomerSheet({ customer, onClose }: { customer: Customer | 'new'; onCl
       footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Close</Button><Button loading={busy} disabled={!f.name.trim()} onClick={save}>Save</Button></>}>
       <div className="stack">
         {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
+        {existing && <CustomerBalance key={existing.id} id={existing.id} />}
         <Field label="Name" required error={error?.fieldErrors.name}><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} data-autofocus /></Field>
         <Field label="Email"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
         <Field label="Phone"><Input type="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
