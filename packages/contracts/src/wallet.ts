@@ -13,4 +13,4 @@ export type WalletAdjustment=z.infer<typeof walletAdjustmentSchema>;
 export type WalletBalance={revision:number;creditMinor:number;points:number};
 export type WalletEntry=WalletBalance & {id:string;kind:'adjust'|'sale'|'return';creditDelta:number;pointsDelta:number;reason:string;createdAt:number;shortfallPoints:number};
 export type CustomerWallet=WalletBalance & {rules:WalletRules;currency:string;entries:WalletEntry[];next:number|null};
-export type CreditLiability={currency:string;outstandingMinor:number;customers:number;points:number;shortfalls:number;issuedMinor:number;spentMinor:number};
+export type CreditLiability={currency:string;outstandingMinor:number;customers:number;points:number;shortfalls:number;exceptions:{orderId:string;refundId:string;orderNumber:string;points:number}[];issuedMinor:number;spentMinor:number};

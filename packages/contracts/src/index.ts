@@ -55,7 +55,7 @@ export const checkoutQuoteRequestSchema=z.object({
   lines:z.array(checkoutLineSchema).min(1).max(200),
 });
 export type CheckoutQuoteRequest=z.infer<typeof checkoutQuoteRequestSchema>;
-export type CheckoutQuote={quoteToken:string;expiresAt:number;currency:string;cashRoundingMinor:number;subtotalMinor:number;discountMinor:number;taxMinor:number;totalMinor:number;lines:{variantId:string;quantity:number;unitPriceMinor:number;discountMinor:number;taxMinor:number;taxMode:'inclusive'|'exclusive';totalMinor:number}[]};
+export type CheckoutQuote={earnedPoints?:number;redeemedPoints?:number;storeCreditAppliedMinor?:number;quoteToken:string;expiresAt:number;currency:string;cashRoundingMinor:number;subtotalMinor:number;discountMinor:number;taxMinor:number;totalMinor:number;lines:{variantId:string;quantity:number;unitPriceMinor:number;discountMinor:number;taxMinor:number;taxMode:'inclusive'|'exclusive';totalMinor:number}[]};
 
 export type ProductInput = z.infer<typeof productInputSchema>;
 export type TenderLineInput = z.infer<typeof tenderLineSchema>;

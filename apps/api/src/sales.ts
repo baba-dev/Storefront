@@ -825,7 +825,11 @@ async function loadOrder(c: ApiContext, orderId: string) {
     .bind(p.organizationId,orderId).all<{orderItemId:string;variantId:string;quantityPerBundle:number;totalQuantity:number;unitCostMinor:number;cogsTotalMinor:number;sku:string|null;productName:string;variantName:string}>();
   const bundleByItem=new Map<string,typeof bundleParts.results>();
   for(const component of bundleParts.results)bundleByItem.set(component.orderItemId,[...(bundleByItem.get(component.orderItemId)??[]),component]);
-  return { ...order, items:(items.results as Record<string,unknown>[]).map(item=>({...item,serials:byItem.get(String(item.id))??[],batches:byBatch.get(String(item.id))??[],bundleComponents:bundleByItem.get(String(item.id))??[]})),payments:payments.results };
+  const wallet=order.customerId?await c.env.DB.prepare(`SELECT -credit_delta AS storeCreditAppliedMinor,credit_after AS storeCreditBalanceMinor,
+    points_after AS loyaltyBalance,json_extract(detail_json,'$.earnedPoints') AS loyaltyEarnedPoints,
+    json_extract(detail_json,'$.redeemedPoints') AS loyaltyRedeemedPoints FROM wallet_events
+    WHERE organization_id=? AND order_id=? AND kind='sale'`).bind(p.organizationId,order.id).first():null;
+  return { ...order,...wallet, items:(items.results as Record<string,unknown>[]).map(item=>({...item,serials:byItem.get(String(item.id))??[],batches:byBatch.get(String(item.id))??[],bundleComponents:bundleByItem.get(String(item.id))??[]})),payments:payments.results };
 }
 
 function stripOrderCosts(order: Awaited<ReturnType<typeof loadOrder>>, role: string) {
@@ -855,16 +859,12 @@ sales.get('/orders/:id/receipt', async c => {
   const {raw,...details}=profile;
   const organization={...details,...receiptSettings(raw)};
   const products=await receiptProducts(c,p.organizationId,order.id);
-  const wallet=order.customerId?await c.env.DB.prepare(`SELECT -credit_delta AS storeCreditAppliedMinor,credit_after AS storeCreditBalanceMinor,
-    points_after AS loyaltyBalance,json_extract(detail_json,'$.earnedPoints') AS loyaltyEarnedPoints,
-    json_extract(detail_json,'$.redeemedPoints') AS loyaltyRedeemedPoints FROM wallet_events
-    WHERE organization_id=? AND order_id=? AND kind='sale'`).bind(p.organizationId,order.id).first():null;
   const receipt=stripOrderCosts(order,'cashier'); // Receipts never carry internal costs, even for managers.
   const items=receipt.items.map(item=>{
     const product=products.get(String((item as Record<string,unknown>).id));
     return {...item,imageUrl:product?.assetId?'/api/v1/media/'+product.assetId:null,shortDescription:product?.shortDescription??null};
   });
-  return c.json(asData({ organization, store, order:{...receipt,...wallet,items} }));
+  return c.json(asData({ organization, store, order:{...receipt,items} }));
 });
 
 const returnItemsSchema=z.array(z.object({orderItemId:id,quantity:z.number().int().positive().max(100000),restock:z.boolean().default(false),serialItemIds:z.array(id).max(100).optional(),batchReturns:z.array(z.object({id,quantity:z.number().int().positive().max(100000)})).max(100).optional()})).min(1).max(100);
@@ -1131,7 +1131,7 @@ sales.post('/orders/:id/return-reviews',async c=>{
 const exchangeSchema=z.object({
  idempotencyKey:id,items:returnItemsSchema,reason:z.string().trim().min(3).max(250),
  expectedRefundMinor:minor,expectedPayouts:z.array(payoutSchema).max(4),
- replacement:checkoutRequestSchema,settlementConfirmed:z.literal(true),externalSettlementAttested:z.boolean().optional()
+ refundToCredit:z.literal(true).optional(),replacement:checkoutRequestSchema,settlementConfirmed:z.literal(true),externalSettlementAttested:z.boolean().optional()
 });
 sales.post('/orders/:id/exchanges',async c=>{
  const p=requirePermission(c,'sales:refund');requirePermission(c,'sales:create');
@@ -1146,8 +1146,11 @@ sales.post('/orders/:id/exchanges',async c=>{
  if(body.items.length+body.replacement.lines.length>50)fail('EXCHANGE_TOO_LARGE','An exchange can contain at most 50 total return and replacement lines.',422);
  const replacement=await prepareCheckout(c,body.replacement);
  if(replacement.kind==='replay')fail('EXCHANGE_REFERENCE_USED','Replacement reference has already been used outside this exchange.',409);
+ if(body.refundToCredit && (body.expectedPayouts.length!==1 || body.expectedPayouts[0]?.method!=='store_credit'
+  || body.expectedPayouts[0]?.amountMinor!==body.expectedRefundMinor))
+  fail('REFUND_QUOTE_CHANGED','Verify the store credit refund before settling.',409);
  const returned=await prepareReturn(c,orderId,{
-  idempotencyKey:body.idempotencyKey,registerSessionId:body.replacement.registerSessionId,reason:body.reason,method:'original',
+  idempotencyKey:body.idempotencyKey,registerSessionId:body.replacement.registerSessionId,reason:body.reason,method:body.refundToCredit?'store_credit':'original',
   items:body.items,expectedRefundMinor:body.expectedRefundMinor,expectedPayouts:body.expectedPayouts,attestedByCashier:body.externalSettlementAttested
  },replacement.walletAfter);
  if(returned.kind==='replay')fail('EXCHANGE_REFERENCE_USED','Return reference has already been used outside this exchange.',409);

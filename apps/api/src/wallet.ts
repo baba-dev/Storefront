@@ -110,5 +110,10 @@ wallet.get('/reports/credit-liability',async c=>{
   (SELECT coalesce(sum(credit_delta),0) FROM wallet_events WHERE organization_id=?1 AND credit_delta>0) AS issuedMinor,
   (SELECT coalesce(sum(-credit_delta),0) FROM wallet_events WHERE organization_id=?1 AND kind='sale') AS spentMinor
   FROM wallet_current WHERE organization_id=?1`).bind(p.organizationId).first();
- return c.json(asData(row));
+ const exceptions=await c.env.DB.prepare(`SELECT e.order_id AS orderId,e.refund_id AS refundId,o.order_number AS orderNumber,
+   json_extract(e.detail_json,'$.shortfallPoints') AS points
+   FROM wallet_events e JOIN orders o ON o.id=e.order_id AND o.organization_id=e.organization_id
+   WHERE e.organization_id=? AND e.kind='return' AND json_extract(e.detail_json,'$.shortfallPoints')>0
+   ORDER BY e.created_at DESC,e.id DESC LIMIT 10`).bind(p.organizationId).all();
+ return c.json(asData({...row,exceptions:exceptions.results}));
 });
