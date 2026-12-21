@@ -1,6 +1,8 @@
 import type { ApiContext } from './types';
 import { apiId,fail,now } from './types';
 import { randomToken,sha256,pepper } from './security';
+import { connect } from 'cloudflare:sockets';
+import { smtpSend,SmtpError } from './smtp';
 type TokenKind='verify'|'reset';
 export async function emailToken(c:ApiContext,userId:string,kind:TokenKind):Promise<string>{
  const token=randomToken(),tokenHash=await sha256(pepper(c)+':email:'+token);
@@ -19,9 +21,29 @@ export async function consumeToken(c:ApiContext,email:string,kind:TokenKind,toke
  if(!result.meta.changes)fail('INVALID_TOKEN','This link has already been used.',409);
  return row!.userId;
 }
+const smtpConfigured=(e:ApiContext['env'])=>Boolean(e.SMTP_HOST&&e.SMTP_USER&&e.SMTP_PASSWORD);
+/** True when a provider (SMTP relay or Resend), a sender and a secure public base URL are all set. */
+export function mailConfigured(e:ApiContext['env']):boolean{
+ return Boolean(e.EMAIL_FROM&&e.APP_BASE_URL?.startsWith('https://')&&(smtpConfigured(e)||e.RESEND_API_KEY));
+}
 export async function sendEmail(c:ApiContext,to:string,subject:string,link:string):Promise<void>{
- if(!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM||!c.env.APP_BASE_URL)
+ if(!mailConfigured(c.env)||!c.env.APP_BASE_URL)
   fail('MAIL_NOT_CONFIGURED','Transactional email provider has not been configured.',503);
+ const text='Storefront account security\n\nOpen the following link to continue:\n'+link+'\n\nIf you did not request this email, ignore it.\n';
+ if(smtpConfigured(c.env)){
+  // Implicit-TLS submission (default mx.bababuilds.com:465). Workers cannot use port 25; no provider fallback after a failure.
+  const port=Number(c.env.SMTP_PORT??'465');
+  if(!Number.isInteger(port)||port===25)fail('MAIL_NOT_CONFIGURED','SMTP_PORT must be an implicit-TLS submission port such as 465.',503);
+  try{
+   await smtpSend({host:c.env.SMTP_HOST!,port,user:c.env.SMTP_USER!,password:c.env.SMTP_PASSWORD!,from:c.env.EMAIL_FROM!},{to,subject,text},
+    (host,p)=>connect({hostname:host,port:p},{secureTransport:'on',allowHalfOpen:false}) as never);
+  }catch(err){
+   // Log only the stage and numeric reply code: never server text, recipients or credentials.
+   if(err instanceof SmtpError)console.warn('smtp_failed stage='+err.stage+(err.reply?' code='+err.reply:''));
+   return fail('MAIL_UNAVAILABLE','Unable to send a verification email. Retry later.',503);
+  }
+  return;
+ }
  // Plain text to avoid HTML injection; no URLs or credentials logged.
  let response:Response;
  try{
@@ -30,8 +52,7 @@ export async function sendEmail(c:ApiContext,to:string,subject:string,link:strin
    headers:{Authorization:'Bearer '+c.env.RESEND_API_KEY,'Content-Type':'application/json'},
    body:JSON.stringify({
     from:c.env.EMAIL_FROM,to:[to],subject,
-    text:'Storefront account security\n\nOpen the following link to continue:\n'+link+
-      '\n\nIf you did not request this email, ignore it.\n',
+    text,
    }),
    signal:AbortSignal.timeout(10000),
   });
