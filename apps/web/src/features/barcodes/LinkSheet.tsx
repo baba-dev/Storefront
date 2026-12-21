@@ -68,16 +68,17 @@ export function LinkSheet({ code, onClose, onLinked, onCreate }: { code: string;
             else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
             else if (e.key === 'Enter') { e.preventDefault(); void link(results[active]); }
           }} />
-        <ul role="listbox" aria-label="Matching products" className="stack" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+        <ul aria-label="Matching products" className="stack" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {results.map((it, i) => (
-            <li key={it.variant.id} role="option" aria-selected={i === active}>
-              <button type="button" className="sf-btn sf-btn-ghost" style={{ width: '100%', justifyContent: 'space-between', minHeight: 44, textAlign: 'left', background: i === active ? 'var(--surface-soft)' : undefined }}
+            <li key={it.variant.id}>
+              <button type="button" aria-current={i === active ? 'true' : undefined} className="sf-btn sf-btn-ghost" style={{ width: '100%', justifyContent: 'space-between', minHeight: 44, textAlign: 'left', background: i === active ? 'var(--surface-soft)' : undefined }}
                 disabled={blocked || busy} onMouseEnter={() => setActive(i)} onClick={() => void link(it)}>
                 <span>{it.product.name} — {it.variant.name}<small className="muted mono"> {it.variant.sku}</small></span>
                 <small className="muted mono">{it.variant.barcode || 'no code yet'}</small>
               </button>
             </li>
           ))}
+          {products.isLoading ? <li className="muted">Loading products…</li> : null}
           {results.length === 0 && !products.isLoading ? <li className="muted" role="presentation">No matching products.</li> : null}
         </ul>
       </div>

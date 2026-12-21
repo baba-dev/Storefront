@@ -137,8 +137,8 @@ export function Labels() {
                   {codes.length > 1 ? <Field label="Barcode to print"><Select value={v.barcode ?? ''} onChange={(e) => setSelectedCodes((old) => ({ ...old, [v.id]: e.target.value }))}>{codes.map((c) => <option key={c} value={c}>{c}</option>)}</Select></Field> : null}
                   {!stored.barcode && canWrite ? <Button size="sm" variant="secondary" loading={busy === v.id} disabled={!!busy} aria-label={`Generate store code for ${p.name}${v.name !== 'Default' ? ' ' + v.name : ''}`} onClick={() => void generate(item)}>Generate store code</Button> : null}
                 </div>
-                <Field label={`Copies for ${p.name}${v.name !== 'Default' ? ' ' + v.name : ''}`}>
-                  <Input type="number" inputMode="numeric" min={0} max={LABEL_LIMIT} value={String(copies[v.id] ?? 0)} onChange={(e) => { const n = Number(e.target.value); setCopy(v.id, Number.isFinite(n) ? n : 0); }} />
+                <Field label="Copies">
+                  <Input aria-label={`Copies for ${p.name}${v.name !== 'Default' ? ' ' + v.name : ''}`} type="number" inputMode="numeric" min={0} max={LABEL_LIMIT} value={String(copies[v.id] ?? 0)} onChange={(e) => { const n = Number(e.target.value); setCopy(v.id, Number.isFinite(n) ? n : 0); }} />
                 </Field>
               </li>;
             })}
@@ -157,7 +157,7 @@ export function Labels() {
         <div className="row"><Checkbox label="Show price" checked={price} onChange={(e) => setPrice(e.target.checked)} /><Checkbox label="Show SKU" checked={sku} onChange={(e) => setSku(e.target.checked)} /></div>
         <Banner tone="info" title="Print at actual size (100%)">Store codes are shop-local identifiers, not manufacturer GTINs. Scan a sample with your scanner before printing a batch. Refresh other registers after changing barcode associations.</Banner>
         {reason && total > 0 ? <Banner tone="warn" title="Print job needs review">{reason}</Banner> : null}
-        <div className="sf-l2-preview" aria-label="Label preview">{queue.slice(0, 4).map((item, i) => <Label key={i} item={item} preset={preset} format={format} price={price} sku={sku} fmt={fmt} />)}</div>
+        <div className="sf-l2-preview" role="group" aria-label="Label preview">{queue.slice(0, 4).map((item, i) => <Label key={i} item={item} preset={preset} format={format} price={price} sku={sku} fmt={fmt} />)}</div>
         <div className="row">
           <Button icon={<Printer size={16} />} disabled={!printable} onClick={print}>{total > 0 ? `Print ${total} label${total === 1 ? '' : 's'}` : 'Print labels'}</Button>
           <Button variant="secondary" icon={<Download size={16} />} disabled={!printable} onClick={download}>Download first SVG</Button>

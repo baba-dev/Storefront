@@ -262,7 +262,9 @@
 @media screen and (max-width: 800px) {
   .topbar-left { flex: 1 1 0; min-width: 0; }
   .topbar-right { flex: none; }
-  .topbar .store-btn { max-width: 100%; min-width: 0; }
+  .topbar-left .sf-menu-wrap { min-width: 0; }
+  .topbar .store-btn { max-width: 100%; min-width: 0; overflow: hidden; }
+  .topbar .store-btn span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* Labels page */

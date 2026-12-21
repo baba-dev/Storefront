@@ -1,8 +1,16 @@
 import { useCallback } from 'react';
 import { useAnnounce, useToast } from '@storefront/ui';
 import { useLinkPrompt } from '../../lib/scan/link-store';
+import { registerOverlayOpen } from '../register/interaction';
 import { useConnectivity } from '../../state/connectivity';
 import { useSession } from '../../state/session';
+
+/** The link sheet is still in the page for a moment while it closes, and any open dialog makes scan handlers ignore input, so wait for it (about a second at most). */
+function afterOverlayClears(run: () => void) {
+  let tries = 0;
+  const tick = () => { if (!registerOverlayOpen() || ++tries > 20) run(); else window.setTimeout(tick, 50); };
+  window.setTimeout(tick, 0);
+}
 
 /**
  * Reports a code that is not in the catalog WITHOUT interrupting what the user is doing: a toast, with a
@@ -16,7 +24,7 @@ export function useUnknownCode(replay: (code: string) => void) {
   const canLink = can('catalog:write') && online;
   return useCallback((code: string, message: string) => {
     if (canLink) {
-      toast.show(message, 'danger', { action: { label: 'Link…', onClick: () => useLinkPrompt.getState().open({ code, onLinked: () => replay(code) }) } });
+      toast.show(message, 'danger', { action: { label: 'Link…', onClick: () => useLinkPrompt.getState().open({ code, onLinked: () => afterOverlayClears(() => replay(code)) }) } });
       announce(`${message} Use Link to attach it to a product.`, true);
       return;
     }

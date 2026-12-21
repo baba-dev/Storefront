@@ -101,7 +101,7 @@ export function VariantBarcodeField({ variantId, value, onChange, aliases, readO
         {writable && variantId && info?.kind === 'legacy-store' ? <Button type="button" size="sm" variant="secondary" loading={busy} onClick={() => void upgrade()}>Upgrade to store code</Button> : null}
         {variantId && trimmed ? <Link className="sf-btn sf-btn-ghost sf-btn-sm" to="/labels" state={{ variantIds: [variantId] }}><Printer size={16} aria-hidden /> Print label</Link> : null}
       </div>
-      {canEncode ? <div className="sf-l2-preview" aria-label="Label preview"><BarcodeSvg value={trimmed} symbology="auto" height={40} /></div> : null}
+      {canEncode ? <div className="sf-l2-preview" role="group" aria-label="Label preview"><BarcodeSvg value={trimmed} symbology="auto" height={40} /></div> : null}
       {variantId ? (
         <div className="stack" style={{ gap: 8 }}>
           {aliases.length ? <ul className="row" style={{ listStyle: 'none', margin: 0, padding: 0 }} aria-label="Alternate codes">

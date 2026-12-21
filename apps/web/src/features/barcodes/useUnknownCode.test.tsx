@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnnouncerProvider, ToastProvider } from '@storefront/ui';
@@ -22,7 +22,15 @@ describe('useUnknownCode', () => {
     expect(toasts().getByRole('alert')).toHaveTextContent('No product found');
     await u.click(screen.getByRole('button', { name: 'Link…' }));
     const req = useLinkPrompt.getState().current; expect(req?.code).toBe('4006381333931');
-    act(() => req!.onLinked?.({ variantId: 'v1', role: 'main' })); expect(replay).toHaveBeenCalledWith('4006381333931');
+    act(() => req!.onLinked?.({ variantId: 'v1', role: 'main' })); await waitFor(() => expect(replay).toHaveBeenCalledWith('4006381333931'));
+  });
+  it('waits for the closing link sheet to leave the page before replaying the scan (an open dialog would swallow it)', async () => {
+    perms = new Set(['catalog:write']); setup(); const u = userEvent.setup();
+    await u.click(screen.getByText('miss')); await u.click(screen.getByRole('button', { name: 'Link…' }));
+    const sheet = document.createElement('div'); sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true'); document.body.append(sheet);
+    act(() => useLinkPrompt.getState().current!.onLinked?.({ variantId: 'v1', role: 'main' }));
+    await new Promise((r) => setTimeout(r, 120)); expect(replay).not.toHaveBeenCalled();
+    sheet.remove(); await waitFor(() => expect(replay).toHaveBeenCalledWith('4006381333931'));
   });
   it('a cashier is told to ask a manager and gets no action', async () => {
     perms = new Set(['catalog:read']); setup(); await userEvent.setup().click(screen.getByText('miss'));
