@@ -12,6 +12,23 @@ const dispatch = (raw: string, source: 'wedge' | 'camera' | 'manual') => act(() 
 const key = (k: string, target: EventTarget = window) => act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
 afterEach(() => vi.restoreAllMocks());
 
+describe('ScanProvider camera', () => {
+  const media = (v: unknown) => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: v });
+  const secure = (v: boolean) => Object.defineProperty(window, 'isSecureContext', { configurable: true, value: v });
+  it('reports camera support only with getUserMedia on a secure origin', () => {
+    media({ getUserMedia: vi.fn() }); secure(true); wrap(null); expect(api.cameraSupported).toBe(true);
+    secure(false); wrap(null); expect(api.cameraSupported).toBe(false);
+    secure(true); media(undefined); wrap(null); expect(api.cameraSupported).toBe(false);
+  });
+  it('openCamera(continuous) shows a non-modal panel that Escape-free page handlers can live beside', () => {
+    media({ getUserMedia: vi.fn(() => new Promise(() => undefined)) }); secure(true);
+    wrap(null); act(() => api.openCamera('continuous'));
+    expect(screen.getByRole('dialog', { name: /camera scanner/i })).toHaveAttribute('aria-modal', 'false');
+    act(() => screen.getByRole('button', { name: 'Close camera' }).click());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
 describe('ScanProvider', () => {
   it('normalises noise before reaching the top handler', () => {
     const onScan = vi.fn(); wrap(<Page onScan={onScan} />);

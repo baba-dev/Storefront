@@ -1,3 +1,4 @@
+import { ScanButton } from '../../components/scan/ScanButton';
 import { ScanProvider } from '../../lib/scan/ScanProvider';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
@@ -203,6 +204,7 @@ export function AppShell() {
               <Dropdown align="left" triggerClassName="sf-btn sf-btn-ghost store-btn" triggerLabel={`Store: ${store?.name ?? 'none'}. Change store`} trigger={<><span>{store?.name ?? 'No store'}</span><ChevronDown size={16} aria-hidden /></>} entries={storeEntries} />
             </div>
             <div className="topbar-right">
+              <ScanButton />
               <ConnectivityIndicator />
               <IconButton label={effectiveDark ? 'Switch to light mode' : 'Switch to dark mode'} className="theme-quick-toggle" onClick={() => setTheme(effectiveDark ? 'light' : 'dark')}>{effectiveDark ? <Sun size={20} /> : <Moon size={20} />}</IconButton>
               <IconButton label="Search screens (Ctrl+K)" onClick={() => setPaletteOpen(true)} className="hide-sm"><Search size={20} /></IconButton>

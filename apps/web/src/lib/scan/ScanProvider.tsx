@@ -1,10 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useInRouterContext, useLocation } from 'react-router';
 import { useAnnounce, useToast } from '@storefront/ui';
 import { isRegisterEditable, registerOverlayOpen } from '../../features/register/interaction';
 import { createDuplicateGuard } from './duplicate-guard';
 import { createHandlerStack, type ScanEvent, type ScanHandler, type ScanSource } from './handler-stack';
 import { normaliseScan } from './normalise';
 import { attachWedge } from './wedge';
+import { warmCameraEngine } from './camera/default-engine';
+import { CameraScanner } from '../../components/scan/CameraScanner';
 
 export type { ScanEvent, ScanSource } from './handler-stack';
 
@@ -14,6 +17,16 @@ type ScanApi = {
   cameraSupported: boolean;
 };
 type Internal = ScanApi & { register(h: ScanHandler): () => void };
+type CameraRequest = { mode: 'single' | 'continuous'; onCode?: (code: string) => void };
+const cameraAvailable = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof window !== 'undefined' && window.isSecureContext;
+
+/** Closes the camera when the page changes: a live stream must never outlive the screen that asked for it. */
+function CloseOnNavigate({ onNavigate }: { onNavigate: () => void }) {
+  const { pathname } = useLocation();
+  const first = useRef(true);
+  useEffect(() => { if (first.current) { first.current = false; return; } onNavigate(); }, [pathname, onNavigate]);
+  return null;
+}
 const Ctx = createContext<Internal | null>(null);
 
 export function ScanProvider({ children, defaultHandler }: { children: ReactNode; defaultHandler?: (e: ScanEvent) => void }) {
@@ -36,11 +49,25 @@ export function ScanProvider({ children, defaultHandler }: { children: ReactNode
 
   useEffect(() => attachWedge({ onCode: (c) => dispatch(c, 'wedge'), isBlocked: (e) => isRegisterEditable(e.target) }), [dispatch]);
 
-  const value = useMemo<Internal>(() => ({
-    dispatch, register: stack.register, cameraSupported: false,
-    openCamera: () => undefined, // replaced by the camera host in the camera task
-  }), [dispatch, stack]);
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  const [camera, setCamera] = useState<CameraRequest | null>(null);
+  const closeCamera = useCallback(() => setCamera(null), []);
+  const openCamera = useCallback((mode: 'single' | 'continuous', onCode?: (code: string) => void) => setCamera({ mode, onCode }), []);
+  const inRouter = useInRouterContext();
+  const supported = cameraAvailable();
+  useEffect(() => {
+    if (!supported) return;
+    const idle = (window as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
+    if (idle) idle(warmCameraEngine); else window.setTimeout(warmCameraEngine, 3000);
+  }, [supported]);
+
+  const value = useMemo<Internal>(() => ({ dispatch, register: stack.register, cameraSupported: supported, openCamera }), [dispatch, stack, supported, openCamera]);
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      {inRouter ? <CloseOnNavigate onNavigate={closeCamera} /> : null}
+      <CameraScanner open={camera !== null} mode={camera?.mode ?? 'single'} onClose={closeCamera} onCode={(code) => (camera?.onCode ?? ((c: string) => dispatch(c, 'camera')))(code)} />
+    </Ctx.Provider>
+  );
 }
 
 function useCtx(): Internal {
