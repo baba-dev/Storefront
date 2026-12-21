@@ -180,7 +180,7 @@ jobs:
           node tests/d1-ops.mjs check "$RUNNER_TEMP/post-migration.json"
           pnpm --filter @storefront/api exec wrangler d1 execute storefront-staging \
             --remote --config wrangler.staging.jsonc --json \
-            --command "$(cat tests/staging-post-migration.sql)" > "$RUNNER_TEMP/post-integrity.json"
+            --command "$(grep -v '^[[:space:]]*--' tests/staging-post-migration.sql)" > "$RUNNER_TEMP/post-integrity.json"
           node tests/staging-post-migration.mjs "$RUNNER_TEMP/post-integrity.json"
           echo 'D1 migration and integrity checks completed; rerun Deploy staging from the same main SHA.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload NON-SENSITIVE L1 preflight evidence only
