@@ -15,7 +15,7 @@ import type {
   RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, SerialItem, InventoryBatch, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
-import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
+import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoReceiptExtras, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
 
 type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
@@ -141,7 +141,17 @@ function move(
 
 function toReceipt(order: Order): Receipt {
   const store = db.stores.find((s) => s.id === order.storeId);
-  return { order, store: { name: store?.name ?? 'Store', address: store?.address }, organization: { name: db.org.name, receiptHeader: db.org.receiptHeader, receiptFooter: db.org.receiptFooter, taxId: db.org.taxId }, printedAt: new Date().toISOString() };
+  const lines = order.lines.map((l) => {
+    const productId = allVariants().find(({ v }) => v.id === l.variantId)?.p.id;
+    const extra = productId ? demoReceiptExtras[productId] : undefined;
+    return extra ? { ...l, imageUrl: extra.imageUrl, shortDescription: extra.shortDescription } : l;
+  });
+  return {
+    order: { ...order, lines },
+    store: { name: store?.name ?? 'Store', address: store?.address, phone: store?.phone, email: store?.email, website: store?.website },
+    organization: { name: db.org.name, receiptHeader: db.org.receiptHeader, receiptFooter: db.org.receiptFooter, taxId: db.org.taxId, receiptTemplate: db.org.receiptTemplate, logoUrl: db.org.logoUrl },
+    printedAt: new Date().toISOString(),
+  };
 }
 const addAudit = (action: string, targetId: string | null = null, detail?: unknown) => {
   db.auditLog ??= [];
@@ -878,6 +888,14 @@ export const demoApi: Api = {
     const reader = new FileReader();
     reader.onerror = () => reject(new StorefrontApiError('READ_FAILED', 'Could not read that file.', 422));
     reader.onload = () => { run(() => { const p = db.products.find((x) => x.id === productId) ?? fail(404, 'NOT_FOUND', 'Product not found'); p.imageUrl = String(reader.result); return p; }, 'catalog:write').then(resolve, reject); };
+    reader.readAsDataURL(file);
+  }),
+  uploadLogo: (file) => new Promise<{ id: string; url: string }>((resolve, reject) => {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return reject(new StorefrontApiError('INVALID_MEDIA_TYPE', 'Use a PNG, JPEG or WebP image.', 422));
+    if (file.size > 300 * 1024) return reject(new StorefrontApiError('FILE_TOO_LARGE', 'Demo logos are limited to 300 KB (the live limit is 2 MB).', 422));
+    const reader = new FileReader();
+    reader.onerror = () => reject(new StorefrontApiError('READ_FAILED', 'Could not read that file.', 422));
+    reader.onload = () => resolve({ id: 'demo-logo', url: String(reader.result) });
     reader.readAsDataURL(file);
   }),
   removeProductImage: (productId) => run(() => { const p = db.products.find((x) => x.id === productId) ?? fail(404, 'NOT_FOUND', 'Product not found'); p.imageUrl = null; return p; }, 'catalog:write'),

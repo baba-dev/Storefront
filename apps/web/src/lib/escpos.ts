@@ -1,5 +1,7 @@
 import type { Receipt } from '../api';
-import { tenderLabel } from './receipt-text';
+import { templateFor, tenderLabel } from './receipt-text';
+import { buildReceiptModel } from './receipt/model';
+import type { ReceiptTemplate } from './receipt/template';
 
 const ESC = 0x1b;
 const GS = 0x1d;
@@ -9,6 +11,7 @@ export type EscPosOptions = {
   widthCols?: 32 | 48;
   openDrawer?: boolean;
   demo?: boolean;
+  template?: ReceiptTemplate;
 };
 
 /** Normalize Unicode currency symbols and dashes to printable CP437/ASCII for thermal printers. */
@@ -98,54 +101,62 @@ export function buildReceiptEscPos(
   opts: EscPosOptions = {}
 ): Uint8Array {
   const cols = opts.widthCols ?? 48;
-  const o = receipt.order;
+  const m = buildReceiptModel(receipt, templateFor(receipt, opts.template), { demo: opts.demo, labelOf: (l) => ({ name: l.name, sku: l.sku }) });
   const b = new EscPosBuilder();
 
   b.align('center');
-  if (opts.demo) {
+  if (m.flags.demo) {
     b.bold(true).line('*** DEMO - NOT A REAL SALE ***').bold(false);
   }
-  b.bold(true).size(true, false).line(receipt.organization.receiptHeader ?? receipt.organization.name).size(false, false).bold(false);
-  b.line(receipt.store.name);
-  if (receipt.store.address) b.line(receipt.store.address);
-  if (receipt.organization.taxId) b.line(`Tax ID: ${receipt.organization.taxId}`);
+  b.bold(true).size(true, false).line(m.header.title).size(false, false).bold(false);
+  b.line(m.header.storeName);
+  if (m.header.address) b.line(m.header.address);
+  for (const c of m.header.contact) b.line(c);
+  if (m.header.taxId) b.line(`Tax ID: ${m.header.taxId}`);
   b.align('left').rule(cols);
 
-  b.line(twoCol('Receipt', o.number, cols));
-  b.line(twoCol('Date', new Date(o.createdAt).toLocaleString(), cols));
-  if (o.customerName) b.line(twoCol('Customer', o.customerName, cols));
-  if (o.customerTaxId) b.line(twoCol('Cust Tax ID', o.customerTaxId, cols));
+  b.line(twoCol('Receipt', m.meta.number, cols));
+  b.line(twoCol('Date', new Date(m.meta.createdAt).toLocaleString(), cols));
+  if (m.meta.customerName) b.line(twoCol('Customer', m.meta.customerName, cols));
+  if (m.meta.customerTaxId) b.line(twoCol('Cust Tax ID', m.meta.customerTaxId, cols));
   b.rule(cols);
 
-  for (const l of o.lines) {
+  for (const l of m.lines) {
     const label = l.sku ? `${l.name} (${l.sku})` : l.name;
     b.line(asciiSafe(label).slice(0, cols));
-    const left = `${l.quantity} x ${fmt(l.unitPriceMinor)}${l.discountMinor ? ` (-${fmt(l.discountMinor)})` : ''}`;
+    if (l.description) b.line(asciiSafe(`  ${l.description}`).slice(0, cols));
+    if (l.warranty) b.line(asciiSafe(`  ${l.warranty}`).slice(0, cols));
+    const left = `${l.qtyLabel} x ${fmt(l.unitPriceMinor)}${l.discountMinor ? ` (-${fmt(l.discountMinor)})` : ''}`;
     b.line(twoCol(left, fmt(l.totalMinor), cols));
   }
 
   b.rule(cols);
-  b.line(twoCol('Subtotal', fmt(o.subtotalMinor), cols));
-  if (o.discountMinor) b.line(twoCol('Discount', `-${fmt(o.discountMinor)}`, cols));
-  b.line(twoCol('Tax', fmt(o.taxMinor), cols));
-  if (o.roundingMinor) {
-    const sign = o.roundingMinor > 0 ? '+' : '-';
-    b.line(twoCol('Rounding', `${sign}${fmt(Math.abs(o.roundingMinor))}`, cols));
+  for (const t of m.totals) {
+    if (t.kind === 'total') b.bold(true).size(true, false).line(twoCol('TOTAL', fmt(t.valueMinor), cols)).size(false, false).bold(false);
+    else if (t.kind === 'discount') b.line(twoCol(t.label, `-${fmt(t.valueMinor)}`, cols));
+    else if (t.kind === 'rounding') b.line(twoCol(t.label, `${t.valueMinor > 0 ? '+' : '-'}${fmt(Math.abs(t.valueMinor))}`, cols));
+    else b.line(twoCol(t.label, fmt(t.valueMinor), cols));
   }
-  b.bold(true).size(true, false).line(twoCol('TOTAL', fmt(o.totalMinor), cols)).size(false, false).bold(false);
   b.rule(cols);
+  for (const x of m.taxBreakdown ?? []) b.line(twoCol(`Tax ${x.ratePct}% on ${fmt(x.taxableMinor)}`, fmt(x.taxMinor), cols));
 
-  for (const p of o.payments) {
-    const prefix = p.amountMinor < 0 ? 'Refund ' : '';
-    b.line(twoCol(`${prefix}${tenderLabel[p.method]}`, fmt(p.amountMinor), cols));
+  for (const p of m.payments) {
+    b.line(twoCol(`${p.refund ? 'Refund ' : ''}${tenderLabel[p.method]}`, fmt(p.amountMinor), cols));
     if (p.reference) b.line(`  Ref: ${asciiSafe(p.reference)}`);
     if (p.changeMinor) b.line(twoCol('  Change', fmt(p.changeMinor), cols));
   }
 
-  if (receipt.organization.receiptFooter) {
-    b.rule(cols).align('center').line(receipt.organization.receiptFooter);
+  const f = m.footer;
+  if (f.text) b.rule(cols).align('center').line(f.text);
+  if (f.warrantyNotes) b.align('left').rule(cols).line(f.warrantyNotes);
+  if (f.terms) b.align('left').rule(cols).line(f.terms);
+  if (f.signature) {
+    b.align('left').feed(2);
+    if (f.signature.customer) b.line('Customer signature').line('.'.repeat(Math.min(cols, 32))).feed(1);
+    if (f.signature.authorised) b.line(f.signature.label || 'Authorised signatory').line('.'.repeat(Math.min(cols, 32)));
   }
   b.feed(4).cut();
   if (opts.openDrawer) b.drawerKick();
   return b.build();
 }
+

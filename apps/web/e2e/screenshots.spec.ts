@@ -33,3 +33,19 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+test('receipt template previews', async ({ page }) => {
+  await enterDemo(page);
+  await page.setViewportSize({ width: 1300, height: 1500 });
+  await page.goto('/settings');
+  await page.getByRole('tab', { name: 'Receipts' }).click();
+  await page.getByLabel('Warranty information').fill('1-year manufacturer warranty. Keep this receipt.');
+  await page.getByLabel('Terms').fill('Goods once sold can be exchanged within 7 days with the receipt.');
+  for (const [name, file] of [['Simple', 'simple'], ['Beautiful', 'beautiful'], ['Detailed Invoice', 'detailed']] as const) {
+    await page.getByRole('radio', { name }).check();
+    for (const paper of ['thermal', 'a4'] as const) {
+      await page.getByLabel('Preview paper').selectOption(paper);
+      await page.locator('.sf-panel', { hasText: 'Preview paper' }).getByTestId('receipt').screenshot({ path: `${OUT}/receipt-${file}-${paper}.png`, animations: 'disabled' });
+    }
+  }
+});

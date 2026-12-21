@@ -2,7 +2,10 @@ import { useState } from 'react';
 import { Copy, Printer, Share2 } from 'lucide-react';
 import { Button, Select, useToast } from '@storefront/ui';
 import type { Receipt as ReceiptData } from '../../api';
-import { giftReceiptText, receiptText, tenderLabel } from '../../lib/receipt-text';
+import { giftReceiptText, receiptText, templateFor } from '../../lib/receipt-text';
+import { ReceiptDocument } from '../../lib/receipt/html';
+import { buildReceiptModel } from '../../lib/receipt/model';
+import type { ReceiptTemplate } from '../../lib/receipt/template';
 import { useMoney } from '../../components/useMoney';
 import { useSession } from '../../state/session';
 import { useLineLabels } from '../../lib/useLineLabels';
@@ -12,51 +15,15 @@ import { ReceiptShareControls } from './SharedReceipt';
 
 export type Paper = 'thermal' | 'a4';
 const PAPER_KEY = 'storefront-paper';
-const readPaper = (): Paper => { try { return localStorage.getItem(PAPER_KEY) === 'a4' ? 'a4' : 'thermal'; } catch { return 'thermal'; } };
+const readPaper = (fallback: Paper = 'thermal'): Paper => { try { const v = localStorage.getItem(PAPER_KEY); return v === 'a4' || v === 'thermal' ? v : fallback; } catch { return fallback; } };
 
 /** Receipt rendered ONLY from server-provided data (or clearly flagged as provisional). */
-export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy, gift }: { receipt: ReceiptData; paper: Paper; demo?: boolean; provisionalLabel?: string; printCopy?: boolean; gift?: boolean }) {
+export function ReceiptView({ receipt, paper, demo, provisionalLabel, printCopy, gift, template, shareUrl }: { receipt: ReceiptData; paper: Paper; demo?: boolean; provisionalLabel?: string; printCopy?: boolean; gift?: boolean; template?: ReceiptTemplate; shareUrl?: string }) {
   const { fmt } = useMoney();
-  const o = receipt.order;
-  const labelOf = useLineLabels(o.lines);
+  const labelOf = useLineLabels(receipt.order.lines);
   if(gift&&!provisionalLabel)return <div className="receipt" data-paper={paper} data-testid={printCopy?undefined:'receipt'}>{giftReceiptText(receipt,{demo}).split('\n').map((line,i)=><div key={i} style={{overflowWrap:'anywhere',marginBottom:4}}>{line}</div>)}</div>;
-  return (
-    <div className="receipt" data-paper={paper} data-testid={printCopy ? undefined : 'receipt'}>
-      {demo ? <div className="r-flag">DEMO — NOT A REAL SALE</div> : null}
-      {provisionalLabel ? <div className="r-flag">{provisionalLabel}</div> : null}
-      <h3>{receipt.organization.receiptHeader ?? receipt.organization.name}</h3>
-      <div className="r-center">{receipt.store.name}</div>
-      {receipt.store.address ? <div className="r-center">{receipt.store.address}</div> : null}
-      {receipt.organization.taxId ? <div className="r-center">Tax ID: {receipt.organization.taxId}</div> : null}
-      <hr />
-      <div className="r-row"><span>Receipt</span><strong>{o.number}</strong></div>
-      <div className="r-row"><span>Date</span><span>{new Date(o.createdAt).toLocaleString()}</span></div>
-      {o.customerName ? <div className="r-row"><span>Customer</span><span>{o.customerName}{o.customerTaxId ? ` (${o.customerTaxId})` : ''}</span></div> : null}
-      <hr />
-      {o.lines.map((l) => (
-        <div key={l.id} style={{ marginBottom: 4 }}>
-          <div>{labelOf(l).name}{labelOf(l).sku ? ` (${labelOf(l).sku})` : ''}</div>
-          <div className="r-row"><span>{l.quantityScale&&l.quantityScale>1?`${l.quantity/l.quantityScale} ${l.unit??''}`:l.quantity} × {fmt(l.unitPriceMinor)}{l.quantityScale&&l.quantityScale>1?`/${l.unit??'unit'}`:''}{l.discountMinor ? ` (−${fmt(l.discountMinor)})` : ''}</span><span>{fmt(l.totalMinor)}</span></div>
-        </div>
-      ))}
-      <hr />
-      <div className="r-row"><span>Subtotal</span><span>{fmt(o.subtotalMinor)}</span></div>
-      {o.discountMinor ? <div className="r-row"><span>Discount</span><span>−{fmt(o.discountMinor)}</span></div> : null}
-      <div className="r-row"><span>Tax</span><span>{fmt(o.taxMinor)}</span></div>
-      {o.roundingMinor ? <div className="r-row"><span>Rounding</span><span>{o.roundingMinor > 0 ? '+' : '−'}{fmt(Math.abs(o.roundingMinor))}</span></div> : null}
-      <div className="r-row" style={{ fontSize: '1.2em', fontWeight: 800 }}><span>TOTAL</span><span>{fmt(o.totalMinor)}</span></div>
-      <hr />
-      {o.payments.map((p) => (
-        <div key={p.id}>
-          <div className="r-row"><span>{p.amountMinor < 0 ? 'Refund · ' : ''}{tenderLabel[p.method]}</span><span>{fmt(p.amountMinor)}</span></div>
-          {p.reference ? <div className="muted" style={{ fontSize: '.85em' }}>Ref: {p.reference}</div> : null}
-          {p.changeMinor ? <div className="r-row"><span>Change</span><span>{fmt(p.changeMinor)}</span></div> : null}
-          {p.confirmedBy === 'cashier' && p.method !== 'cash' ? <div className="muted" style={{ fontSize: '.85em' }}>Confirmed manually by cashier</div> : null}
-        </div>
-      ))}
-      {receipt.organization.receiptFooter ? <><hr /><div className="r-center">{receipt.organization.receiptFooter}</div></> : null}
-    </div>
-  );
+  const model = buildReceiptModel(receipt, templateFor(receipt, template), { demo, provisionalLabel, gift, shareUrl, labelOf });
+  return <ReceiptDocument model={model} paper={paper} fmt={fmt} printCopy={printCopy} />;
 }
 
 /** Actions + hidden print sheet. Supports browser print and ESC/POS WebSerial/WebUSB thermal printing. */
@@ -65,9 +32,10 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
   const { mode } = useSession();
   const { printerTransport, printerCols } = usePrefs();
   const toast = useToast();
-  const [paper, setPaper] = useState<Paper>(readPaper);
+  const [paper, setPaper] = useState<Paper>(() => readPaper(templateFor(receipt).defaultPaper));
   const [printing, setPrinting] = useState(false);
   const [gift,setGift]=useState(false);
+  const [shareUrl,setShareUrl]=useState<string|null>(null);
   const demo = mode === 'demo';
   const canShare = !provisionalLabel && ['completed','partially_returned','returned'].includes(receipt.order.status);
   const giftMode=canShare&&gift;
@@ -93,7 +61,7 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
 
   return (
     <div className="stack sf-no-print">
-      <ReceiptView receipt={receipt} paper="thermal" demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} />
+      <ReceiptView receipt={receipt} paper="thermal" demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} shareUrl={shareUrl??undefined} />
       <div className="row" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
         {canShare?<Select aria-label="Receipt type" value={giftMode?'gift':'standard'} onChange={e=>setGift(e.target.value==='gift')} style={{width:'auto'}}><option value="standard">Standard receipt</option><option value="gift">Gift receipt (no prices)</option></Select>:null}
         <label className="sr-only sf-sr-only" htmlFor="paper">Paper size</label>
@@ -117,8 +85,8 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
             } catch { /* user cancelled share */ }
           }}>{typeof navigator.share === 'function' ? 'Share' : 'Copy text'}</Button>
       </div>
-      {canShare&&!demo?<ReceiptShareControls key={receipt.order.id+String(giftMode)} orderId={receipt.order.id} gift={giftMode} orderNumber={receipt.order.number} merchant={receipt.organization?.name}/>:null}
-      <div className="receipt-sheet" data-paper={paper} aria-hidden="true"><ReceiptView receipt={receipt} paper={paper} demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} printCopy /></div>
+      {canShare&&!demo?<ReceiptShareControls key={receipt.order.id+String(giftMode)} orderId={receipt.order.id} gift={giftMode} orderNumber={receipt.order.number} merchant={receipt.organization?.name} onLink={setShareUrl}/>:null}
+      <div className="receipt-sheet" data-paper={paper} aria-hidden="true"><ReceiptView receipt={receipt} paper={paper} demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} shareUrl={shareUrl??undefined} printCopy /></div>
     </div>
   );
 }

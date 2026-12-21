@@ -14,7 +14,8 @@ import { formatDateTime } from '../../lib/format';
 import { minorDigits, parseMajor } from '../../lib/money';
 import { purgeOfflineAccount } from '../../lib/offline-db';
 import { disconnectHardwarePrinter, kickCashDrawerHardware, pairedPrinterLabel, pairSerialPrinter, pairUsbPrinter, printEscPosReceipt, printerCapabilities } from '../../lib/printer';
-import { ReceiptView } from '../register/Receipt';
+import { ReceiptDesignerView } from './ReceiptDesigner';
+import { resizeLogo } from '../../lib/receipt/logo';
 
 const ROLE_LABEL: Record<StorefrontRole, string> = { owner: 'Owner', manager: 'Manager', cashier: 'Cashier', inventory: 'Inventory clerk' };
 
@@ -87,28 +88,26 @@ function Tax() {
 }
 
 function ReceiptSettings() {
-  const { me, mode } = useSession();
+  const { me, mode, api, refresh } = useSession();
+  const toast = useToast();
   const org = me!.organization!;
-  const { save, busy, error } = useOrgSave();
-  const [header, setHeader] = useState(org.receiptHeader ?? '');
-  const [footer, setFooter] = useState(org.receiptFooter ?? '');
-  const sample: Receipt = {
-    order: { id: 'sample', number: 'SAMPLE-0001', storeId: '', createdAt: new Date().toISOString(), status: 'completed', currency: org.currency, subtotalMinor: 100000, discountMinor: 0, taxMinor: 18000, totalMinor: 118000, lines: [{ id: '1', variantId: '1', name: 'Sample item', sku: 'S-1', quantity: 1, unitPriceMinor: 100000, discountMinor: 0, taxMinor: 18000, totalMinor: 118000 }], payments: [{ id: 'p', method: 'cash', amountMinor: 120000, changeMinor: 2000 }] },
-    store: { name: me?.stores[0]?.name ?? 'Your store', address: me?.stores[0] && 'address' in me.stores[0] ? me.stores[0].address : undefined },
-    organization: { name: org.name, receiptHeader: header || undefined, receiptFooter: footer || undefined }, printedAt: new Date().toISOString(),
-  };
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   return (
-    <div className="grid-2">
-      <Panel title="Receipt template" description="Shown on every printed or shared receipt.">
-        <div className="stack">
-          {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
-          <Field label="Header" hint="Defaults to your business name."><Input value={header} onChange={(e) => setHeader(e.target.value)} /></Field>
-          <Field label="Footer"><Textarea value={footer} onChange={(e) => setFooter(e.target.value)} placeholder="Thank you for shopping with us" /></Field>
-          <div><Button loading={busy} onClick={() => void save({ receiptHeader: header.trim(), receiptFooter: footer.trim() })}>Save template</Button></div>
-        </div>
-      </Panel>
-      <Panel title="Preview" description="Sample data"><ReceiptView receipt={sample} paper="thermal" demo={mode === 'demo'} /></Panel>
-    </div>
+    <ReceiptDesignerView
+      organization={org} stores={me!.stores} demo={mode === 'demo'} busy={busy} error={error}
+      onUploadLogo={async (file) => api.uploadLogo(await resizeLogo(file))}
+      onSave={async ({ template, logoUrl }) => {
+        setBusy(true); setError(null);
+        try { await api.updateOrganization({ receiptTemplate: template, logoUrl }); await refresh(); toast.show('Receipt template saved'); }
+        catch (e) { setError(describeError(e).message); }
+        finally { setBusy(false); }
+      }}
+      onSaveStore={async (id, patch) => {
+        try { await api.updateStore(id, patch); await refresh(); toast.show('Store details saved'); }
+        catch (e) { setError(describeError(e).message); }
+      }}
+    />
   );
 }
 

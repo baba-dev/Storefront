@@ -45,6 +45,8 @@ Operator controls: POST /auth/pin-switch, POST /team/me/pin, GET /team/operators
 
 WooCommerce: POST /integrations/woocommerce/connect {url,consumerKey,consumerSecret,fulfillmentStoreId?}; GET /integrations/woocommerce/status; POST /integrations/woocommerce/sync {page}; POST /integrations/woocommerce/sync-orders {page}; POST /integrations/woocommerce/push-stock {limit}; GET /integrations/woocommerce/events and /orders; signed POST /webhooks/woocommerce/:connectionId. Initial imports only simple products; incoming webhook queued to inbox, not automatically applied.
 
+Receipt templates (PROPOSED — requested by PR-B, not yet implemented server-side; see docs/handoffs/pr-b-receipt-template-contract.md): `organizations.receipt_template` JSON on PATCH /organization and GET /organization / /auth/me (`receiptTemplate`, plus server-derived `logoUrl`); `stores.phone|email|website` on POST/PATCH /stores; GET /orders/:id/receipt adds `organization.receiptTemplate`, `organization.logoUrl`, `store.phone|email|website` and per-line `imageUrl`, `shortDescription`.
+
 ## Important limitations and UX behavior
 - Login/registration production email requires sender/provider setup; show mail configuration errors.
 - 409 STOCK_CONFLICT, SESSION_CLOSED, DUPLICATE_IDEMPOTENCY_CONFLICT are actionable client error states; keep the original idempotency key on retry after network failure.

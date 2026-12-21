@@ -14,12 +14,16 @@ export type Organization = {
   defaultTaxRateBps?: number;
   taxInclusive?: boolean;
   receiptHeader?: string | null; receiptFooter?: string | null;
+  /** Receipt designer config (JSON; see lib/receipt/template.ts). Proposed contract field. */
+  receiptTemplate?: unknown;
+  /** Server-resolved URL of the receipt logo (from receiptTemplate.logoAssetId). Proposed contract field. */
+  logoUrl?: string | null;
   cashRoundingMinor?: number;
   taxId?: string | null;
   fiscalYearStartMonth?: number;
   plan?: string;
 };
-export type Store = { id: Id; name: string; address?: string | null; code?: string | null; timezone?: string; active: boolean };
+export type Store = { id: Id; name: string; address?: string | null; phone?: string | null; email?: string | null; website?: string | null; code?: string | null; timezone?: string; active: boolean };
 export type Register = { id: Id; storeId: Id; name: string; active: boolean };
 export type Me = {
   user: User;
@@ -111,6 +115,8 @@ export type OrderLine = {
   id: Id; variantId: Id; name: string; sku: string; quantity: number;
   unitPriceMinor: Money; discountMinor: Money; taxMinor: Money; totalMinor: Money;
   taxMode?: 'exclusive' | 'inclusive'; taxableMinor?: Money; returnedQuantity?: number;
+  /** Proposed contract fields for the Beautiful receipt preset. */
+  imageUrl?: string | null; shortDescription?: string | null;
   quantityScale?:number;priceBasisQuantity?:number;unit?:string;
   batches?: {id:Id;batchNumber:string;quantity:number;returnedQuantity:number;expiryAt?:string|null}[];
   serials?: Array<{id:Id;identifier:string;kind:'serial'|'imei';status:'in_stock'|'sold'|'returned'|'repair'|'retired';warrantyExpiresAt?:string|null}>;
@@ -129,8 +135,8 @@ export type Order = {
 };
 export type Receipt = {
   order: Order;
-  store: { name: string; address?: string | null };
-  organization: { name: string; receiptHeader?: string | null; receiptFooter?: string | null; taxId?: string | null };
+  store: { name: string; address?: string | null; phone?: string | null; email?: string | null; website?: string | null };
+  organization: { name: string; receiptHeader?: string | null; receiptFooter?: string | null; taxId?: string | null; receiptTemplate?: unknown; logoUrl?: string | null };
   printedAt: string;
 };
 export type Customer = {
@@ -354,6 +360,8 @@ export interface Api {
   receiveTransfer(id: Id): Promise<Transfer>;
   listTransfers(): Promise<Transfer[]>;
   uploadProductImage(productId: Id, file: File): Promise<Product>;
+  /** Upload a receipt logo to organization media. Returns the asset id and a URL usable in <img>. */
+  uploadLogo(file: File): Promise<{ id: Id; url: string }>;
   removeProductImage(productId: Id): Promise<Product>;
   listSuppliers(): Promise<Supplier[]>;
   createSupplier(body: { name: string; email?: string | null; phone?: string | null }): Promise<Supplier>;
