@@ -264,3 +264,12 @@
   .topbar-right { flex: none; }
   .topbar .store-btn { max-width: 100%; min-width: 0; }
 }
+
+/* Labels page */
+.sf-labels { display: grid; gap: var(--s5); grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 1000px) { .sf-labels { grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); } .sf-labels-side { position: sticky; top: var(--s4); } }
+.sf-labels-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.sf-labels-row { display: flex; gap: var(--s3); justify-content: space-between; align-items: flex-start; padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
+.sf-labels-name { min-width: 0; flex: 1; display: grid; gap: var(--s1); justify-items: start; }
+.sf-labels-row input[type="number"] { width: 84px; min-height: 44px; }
+.sf-labels-link { max-width: 640px; }

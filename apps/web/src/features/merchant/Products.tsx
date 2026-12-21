@@ -10,7 +10,6 @@ import { ProductArtwork } from '../../components/ProductArtwork';
 import { PageHead } from '../../components/PageHead';
 import { QueryBoundary } from '../../components/QueryBoundary';
 import { CatalogImportBody, useCatalogImport } from './CatalogImport';
-import { BarcodeLabelStudio } from './BarcodeLabelStudio';
 import { safeReturnTo } from '../barcodes/link';
 import { useLinkPrompt } from '../../lib/scan/link-store';
 import { describeError, type FriendlyError } from '../../lib/errors';
@@ -244,7 +243,6 @@ export function Products() {
   const [cat, setCat] = useState('');
   const [editing, setEditing] = useState<Product | null | 'new'>(null);
   const [importing, setImporting] = useState(false);
-  const [labelsOpen, setLabelsOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkCat, setBulkCat] = useState('');
   const [bulkEditor, setBulkEditor] = useState(false);
@@ -282,7 +280,7 @@ export function Products() {
     <div className="page">
       <PageHead title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={
         <div className="row">
-          <Button variant="secondary" icon={<Printer size={18} aria-hidden />} disabled={rows.length === 0} onClick={() => setLabelsOpen(true)}>Print labels</Button>
+          <Button variant="secondary" icon={<Printer size={18} aria-hidden />} disabled={rows.length === 0} onClick={() => navigate('/labels', { state: { variantIds: selected.size ? (products.data ?? []).filter((p) => selected.has(p.id)).flatMap((p) => p.variants.map((v) => v.id)).slice(0, 50) : [] } })}>Print labels</Button>
           {can('catalog:price') ? <><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => setImporting(true)}>Import Excel / CSV</Button><Button icon={<Plus size={18} aria-hidden />} onClick={() => setEditing('new')}>New product</Button></> : null}
         </div>
       } />
@@ -323,7 +321,6 @@ export function Products() {
       <Dialog open={newCat !== null} onClose={() => setNewCat(null)} title="New category" footer={<><Button variant="secondary" onClick={() => setNewCat(null)}>Cancel</Button><Button disabled={!newCat?.trim()} onClick={async () => { try { await api.createCategory(newCat!.trim()); await qc.invalidateQueries({ queryKey: ['categories'] }); setNewCat(null); } catch (e) { toast.show(describeError(e).message, 'danger'); } }}>Create</Button></>}>
         <Field label="Category name"><Input value={newCat ?? ''} onChange={(e) => setNewCat(e.target.value)} data-autofocus /></Field>
       </Dialog>
-      {labelsOpen ? <BarcodeLabelStudio products={selected.size ? (products.data ?? []).filter(p => selected.has(p.id)) : rows} onClose={() => setLabelsOpen(false)} /> : null}
       {bulkEditor ? <BulkCatalogEditor products={(products.data ?? []).filter(p=>selected.has(p.id))} categories={categories.data ?? []} onClose={()=>setBulkEditor(false)} onDone={async()=>{await Promise.all([qc.invalidateQueries({queryKey:['products']}),qc.invalidateQueries({queryKey:['catalog']})]);setSelected(new Set());}}/> : null}
     </div>
   );
