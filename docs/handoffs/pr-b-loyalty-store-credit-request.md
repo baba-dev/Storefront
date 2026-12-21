@@ -78,3 +78,23 @@ Customer profile balances; "Redeem points" and "Pay with store credit" in `PayDi
 ## Remaining questions for PR-A
 - Confirm the clamp-at-zero rule in decision 3 and how the shortfall is surfaced to managers (suggest a flag on the audit entry).
 - Confirm org-wide balances do not need per-store breakdowns in `GET /reports/credit-liability` (suggest an optional `storeId` grouping by where credit was issued).
+
+## PR-A response and calculation contract (21 December 2026)
+
+The clamp at zero is acceptable for v1. Restore the points paid on the returned units first, then reverse the earned points against the available balance. Save any difference as an explicit positive `shortfallPoints` on the reversal and audit detail, including a zero-amount reversal if nothing is available. Flag the shortfall for manager review with the order and refund IDs. Do not carry it as debt or silently debit a future purchase. A replay returns the original result. Never recalculate a prior reversal from a newer balance.
+
+The liability total is organization-wide. A store filter may show activity at that store (credits issued, adjustments and redemptions separately). It cannot represent the outstanding liability of the issuing store without allocation across stores. For example, a 100-unit credit issued at A and 60 spent at B leaves 40 outstanding across the business. Report 100 issued at A and 60 redeemed at B.
+
+### Implemented calculations
+
+- `calculateCustomerRewards` takes trusted server prices, an identified customer's balances, rule snapshot, credit amount and requested points. Allocate whole-point value across lines in proportion to the remaining gross price after existing discounts. Use largest remainder with variant ID as the tie breaker. Recompute each line's tax, then apply credit as a noncash tender. Cap redemption at whole points that fit. Reject a request below the minimum after capping.
+- Earn once on the order using the currency scale. Exclude tax and credit and do not subtract the loyalty discount twice. Cash rounding applies later, only to the cash remainder. No provisional earn or spend. On authoritative cash replay, evaluate earning exactly once.
+- Persist the allocated points and loyalty discount per order item. Use `calculateRewardReturn` with those snapshots and cumulative quantities so partial returns sum to the original point counts. Group each order item once per request. Compute all returned lines together before applying the zero floor.
+
+### Worker integration still required
+
+These functions perform no authorization or persistence. They are not a merchant feature flag. Keep live controls unavailable until all seven integration cases above pass.
+
+1. Add scoped immutable ledgers, order-line allocations, rule snapshots, unique replay constraints, audit entries and conditional balance guards. Ensure concurrent returns cannot consume the same balance. A signed quote must bind the exact redemption, credit, tender mix, rule revision and customer. Validate the request hash before replaying a receipt.
+2. Migration 0040 constrains refund payouts to the three current methods. A new credit destination requires a reviewed migration of the payout constraints and completion guards or a separate credit allocation table accounted for by those guards. A Worker enum change alone would fail. Preserve historical caps, drawer exclusions, reversal limits, immutability and exchange atomicity.
+3. Gate settings, manual adjustments, activity reporting and receipt fields by permissions. Verify no public receipt includes balances. The existing Worker routes do not yet accept points or store credit.
