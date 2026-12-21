@@ -28,3 +28,18 @@ export function countScan(lines: readonly Pick<InventoryCountLine, 'variantId' |
   const base = Number(previous ?? 0);
   return { kind: 'added', variantId, previous, values: { ...values, [variantId]: String((Number.isFinite(base) ? Math.floor(base) : 0) + 1) } };
 }
+
+/** Scanning may change receive quantities only while the order is open and no receive is running or of unknown outcome (a retry must resend the exact same quantities). */
+export function canScanReceive(s: { status: string; writable: boolean; unknown: boolean; busy: boolean }): boolean {
+  return s.writable && !s.unknown && !s.busy && s.status !== 'received' && s.status !== 'cancelled';
+}
+
+/** Undo one scan: take one unit off, never restore an old snapshot (other scans since then stay counted). */
+export function undoCountScan(values: Record<string, string>, variantId: string, previous: string | undefined): Record<string, string> {
+  const current = Number(values[variantId]);
+  if (!Number.isFinite(current)) return values;
+  const next = Math.max(0, Math.floor(current) - 1);
+  const out = { ...values };
+  if (next === 0 && previous === undefined) delete out[variantId]; else out[variantId] = String(next);
+  return out;
+}

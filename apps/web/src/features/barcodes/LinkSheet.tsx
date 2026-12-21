@@ -1,17 +1,19 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Banner, Button, Dialog, SearchInput, useAnnounce, useToast } from '@storefront/ui';
 import { CodeChip } from '../../components/scan/CodeChip';
 import { classifyCode } from '../../lib/scan/classify';
 import { fuzzySearch } from '../../lib/fuzzy';
+import { looksLikeBurst } from '../../lib/scan/wedge';
 import type { LinkResult } from '../../lib/scan/link-store';
 import { useConnectivity } from '../../state/connectivity';
 import { useSession } from '../../state/session';
 import { LinkError, findCodeOwner, linkCode, weightedPluSet } from './link';
 
 /** "This code is not in your catalog": pick the product it belongs to, or create a new one. */
-export function LinkSheet({ code, onClose, onLinked, onCreate }: { code: string; onClose(): void; onLinked(r: LinkResult): void; onCreate(): void }) {
+export function LinkSheet({ code, onClose, onLinked, onCreate, onReplace }: { code: string; onClose(): void; onLinked(r: LinkResult): void; onCreate(): void; onReplace?(code: string): void }) {
+  const stamps = useRef<number[]>([]);
   const { api, can } = useSession();
   const online = useConnectivity((s) => s.browserOnline && s.serviceReachable);
   const qc = useQueryClient();
@@ -40,7 +42,7 @@ export function LinkSheet({ code, onClose, onLinked, onCreate }: { code: string;
     if (!item || busy || blocked) return;
     setBusy(true); setError(null);
     try {
-      const res = await linkCode(api, code, item.variant, plus);
+      const res = await linkCode(api, code, { ...item.variant, productId: item.product.id }, plus);
       await Promise.all([qc.invalidateQueries({ queryKey: ['products'] }), qc.invalidateQueries({ queryKey: ['catalog'] })]);
       const msg = `Linked to ${item.product.name} as ${res.role === 'main' ? 'main' : 'alternate'} code`;
       toast.show(msg); announce(msg);
@@ -64,6 +66,11 @@ export function LinkSheet({ code, onClose, onLinked, onCreate }: { code: string;
         <SearchInput icon={<Search size={18} aria-hidden />} aria-label="Find a product" placeholder="Find a product by name, SKU or barcode" value={q} disabled={blocked || busy} autoFocus data-autofocus
           onChange={(e) => { setQ(e.target.value); setActive(0); }}
           onKeyDown={(e) => {
+            if (e.key.length === 1) { const now = performance.now(); stamps.current = [...stamps.current.filter((t) => now - t < 400), now]; }
+            // A scanner types into the focused box: that burst is the NEXT code to link, not a search.
+            if (e.key === 'Enter' && onReplace && looksLikeBurst(stamps.current)) {
+              e.preventDefault(); const scanned = q.trim() || e.currentTarget.value.trim(); stamps.current = []; setQ(''); onReplace(scanned); return;
+            }
             if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, results.length - 1)); }
             else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
             else if (e.key === 'Enter') { e.preventDefault(); void link(results[active]); }

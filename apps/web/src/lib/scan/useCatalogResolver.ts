@@ -42,8 +42,13 @@ export function useCatalogResolver(): (code: string) => Promise<ResolveResult<Ca
       lookup: async (c, s) => {
         const variant = await api.findVariantByCode(c, s);
         if (!variant) return null;
-        const product = products.find((p) => p.variants.some((x) => x.id === variant.id));
-        return product ? { product, variant } : { product: { id: variant.productId, name: variant.name, variants: [variant] } as unknown as Product, variant };
+        let product = products.find((p) => p.variants.some((x) => x.id === variant.id));
+        if (!product) { // the cached catalog is out of date (another device added it): reload, never make a product up
+          const fresh = await qc.fetchQuery({ queryKey: ['products', 'all'], queryFn: () => api.listAllProducts(), staleTime: 0 });
+          product = fresh.find((p) => p.variants.some((x) => x.id === variant.id));
+        }
+        if (!product) throw new Error('product not found');
+        return { product, variant };
       },
     });
   }, [api, qc, storeId]);

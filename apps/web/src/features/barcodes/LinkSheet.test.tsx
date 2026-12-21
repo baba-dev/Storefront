@@ -17,11 +17,11 @@ vi.mock('../../state/session', () => ({ useSession: () => ({ api, can: (p: strin
 
 const setup = (props: Partial<React.ComponentProps<typeof LinkSheet>> = {}) => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const onLinked = vi.fn(), onClose = vi.fn(), onCreate = vi.fn();
+  const onLinked = vi.fn(), onClose = vi.fn(), onCreate = vi.fn(), onReplace = vi.fn();
   render(<QueryClientProvider client={qc}><AnnouncerProvider><ToastProvider><ScanProvider>
-    <LinkSheet code="4006381333931" onClose={onClose} onLinked={onLinked} onCreate={onCreate} {...props} />
+    <LinkSheet code="4006381333931" onClose={onClose} onLinked={onLinked} onCreate={onCreate} onReplace={onReplace} {...props} />
   </ScanProvider></ToastProvider></AnnouncerProvider></QueryClientProvider>);
-  return { onLinked, onClose, onCreate };
+  return { onLinked, onClose, onCreate, onReplace };
 };
 beforeEach(() => { perms = new Set(['catalog:read', 'catalog:write']); useConnectivity.setState({ browserOnline: true, serviceReachable: true }); api.updateVariant.mockClear(); api.addVariantBarcodeAlias.mockClear(); });
 
@@ -39,6 +39,12 @@ describe('LinkSheet', () => {
     await u.type(await screen.findByRole('searchbox', { name: /find a product/i }), 'mug{Enter}');
     await waitFor(() => expect(api.updateVariant).toHaveBeenCalledWith('v1', { barcode: '4006381333931' }));
     await waitFor(() => expect(onLinked).toHaveBeenCalledWith({ variantId: 'v1', role: 'main' }));
+  });
+  it('a scanner burst typed into the search box is the NEXT code, not a search: it replaces the code and links nothing', async () => {
+    const { onReplace } = setup(); const u = userEvent.setup({ delay: 0 });
+    await u.type(await screen.findByRole('searchbox', { name: /find a product/i }), '9780306406157{Enter}');
+    expect(onReplace).toHaveBeenCalledWith('9780306406157');
+    expect(api.updateVariant).not.toHaveBeenCalled(); expect(api.addVariantBarcodeAlias).not.toHaveBeenCalled();
   });
   it('a product that already has a code gets an alternate', async () => {
     const { onLinked } = setup(); const u = userEvent.setup();

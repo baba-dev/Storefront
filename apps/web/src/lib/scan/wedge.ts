@@ -33,3 +33,10 @@ export function attachWedge({ onCode, isBlocked, minLength = 4, maxGapMs = 80 }:
     reset();
   };
 }
+
+/** True when the keystroke times (ms) look like a scanner burst: enough keys, each within `maxGapMs` of the last. */
+export function looksLikeBurst(stamps: readonly number[], minLength = 4, maxGapMs = 80): boolean {
+  if (stamps.length < minLength) return false;
+  for (let i = 1; i < stamps.length; i++) if (stamps[i]! - stamps[i - 1]! > maxGapMs) return false;
+  return true;
+}

@@ -12,7 +12,7 @@ import { formatDateTime, newId } from '../../lib/format';
 import { parseMajor } from '../../lib/money';
 import { useScanHandler } from '../../lib/scan/ScanProvider';
 import { useResolveScan } from '../../lib/scan/useCatalogResolver';
-import { receiveScan } from './scan-actions';
+import { canScanReceive, receiveScan } from './scan-actions';
 import { isOutcomeUnknown } from '../../state/sales-queue';
 
 const tone: Record<PurchaseOrderStatus, Tone> = { ordered: 'info', partial: 'warn', received: 'success', cancelled: 'neutral' };
@@ -144,7 +144,7 @@ function PurchaseOrderDialog({ id, onClose }: { id: string; onClose: () => void 
     setRecv(r.recv); announce(`${hit.product.name}: receiving ${r.recv[r.itemId]}.`);
   } });
   // The receiving dialog owns scanning while it is open (modal), so the page behind never reacts.
-  useScanHandler({ modal: true, enabled: writable && !!po.data && po.data.status !== 'received' && po.data.status !== 'cancelled', onScan: (e) => void scanReceive(e.code) });
+  useScanHandler({ modal: true, enabled: !!po.data && canScanReceive({ status: po.data.status, writable, unknown, busy }), onScan: (e) => void scanReceive(e.code) });
 
   const submit = async (detail: PurchaseOrderDetail) => {
     const items = detail.items.map((l) => ({ itemId: l.id, quantity: Math.floor(Number(recv[l.id] ?? 0)) })).filter((x) => x.quantity > 0);

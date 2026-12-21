@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnnouncerProvider, ToastProvider } from '@storefront/ui';
 import type { Product } from '../../api';
 import { ScanProvider } from '../../lib/scan/ScanProvider';
-import { VariantBarcodeField, barcodeBlock, formScanOutcome } from './VariantBarcodeField';
+import { VariantBarcodeField, aliasesFor, barcodeBlock, formScanOutcome } from './VariantBarcodeField';
 
 const v = (id: string, barcode: string | null, extra: object = {}) => ({ id, name: 'Default', sku: 'SKU-' + id, barcode, barcodeAliases: [], priceMinor: 100, ...extra });
 const products = [
@@ -53,6 +53,21 @@ describe('barcodeBlock', () => {
   });
   it('blocks text a barcode cannot hold', () => {
     expect(barcodeBlock('bad\u00e9', products)).toEqual(expect.any(String));
+  });
+});
+
+describe('barcodeBlock with the saved code', () => {
+  it('never blocks the code a variant already has saved (a weighed item may be given a matching PLU later)', () => {
+    expect(barcodeBlock('2012345000018', products, 'v9', '2012345000018')).toBeNull();
+    expect(barcodeBlock('2012345000018', products, 'v9', 'OTHER')).toMatch(/weighing-scale label/i);
+  });
+});
+
+describe('aliasesFor', () => {
+  it('reads the live list so the form refreshes after add, remove or upgrade', () => {
+    expect(aliasesFor(products, 'v2', [])).toEqual(['TEA-ALT-1']);
+    expect(aliasesFor(products, 'nope', ['stale'])).toEqual(['stale']);
+    expect(aliasesFor([], undefined, [])).toEqual([]);
   });
 });
 

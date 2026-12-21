@@ -9,7 +9,7 @@ import { describeError } from '../../lib/errors';
 import { formatDateTime } from '../../lib/format';
 import { useScanHandler } from '../../lib/scan/ScanProvider';
 import { useResolveScan } from '../../lib/scan/useCatalogResolver';
-import { countScan } from './scan-actions';
+import { countScan, undoCountScan } from './scan-actions';
 
 type CountItem = { variantId: string; name: string; sku: string; onHand: number };
 
@@ -34,7 +34,7 @@ export function InventoryCounts({storeId,items}:{storeId:string;items:CountItem[
     if(r.kind==='weighed'){toast.show(hit.product.name+' is sold by weight. Type the measured quantity.','danger');announce('Type the measured quantity.',true);return;}
     setValues(r.values);
     const now=r.values[r.variantId]!;announce(hit.product.name+' counted '+now+'.');
-    toast.show(hit.product.name+' counted: '+now,undefined,{action:{label:'Undo',onClick:()=>setValues(old=>{const n={...old};if(r.previous===undefined)delete n[r.variantId];else n[r.variantId]=r.previous;return n;})}});
+    toast.show(hit.product.name+' counted: '+now,undefined,{action:{label:'Undo',onClick:()=>setValues(old=>undoCountScan(old,r.variantId,r.previous))}});
   }});
   useScanHandler({enabled:!!selected&&detail.data?.status==='draft'&&!rejecting,onScan:(e)=>void scanLine(e.code)});
   useEffect(()=>{setValues(Object.fromEntries((detail.data?.lines??[]).filter(l=>l.countedQuantity!==null).map(l=>[l.variantId,String(Number(l.countedQuantity)/(l.quantityScale??1))])));},[detail.data]);

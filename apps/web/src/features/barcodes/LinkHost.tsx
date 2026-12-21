@@ -18,7 +18,7 @@ export function LinkHost() {
     if (pendingReplay && location.pathname === pendingReplay.path) { const { code } = pendingReplay; setReplay(null); window.setTimeout(() => dispatch(code, 'manual'), 250); }
   }, [pendingReplay, location.pathname, dispatch, setReplay]);
   if (!current || !can('catalog:write')) return null;
-  return <LinkSheet key={current.code} code={current.code} onClose={close}
+  return <LinkSheet key={current.code} code={current.code} onClose={close} onReplace={replaceCode}
     onLinked={(r) => { const cb = current.onLinked; close(); cb?.(r); }}
     onCreate={() => { const back = location.pathname + location.search; const code = current.code; close(); navigate(`/products?new=1&barcode=${encodeURIComponent(code)}&return=${encodeURIComponent(back)}`); }} />;
 }

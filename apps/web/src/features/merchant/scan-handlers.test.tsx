@@ -10,7 +10,7 @@ import { useLinkPrompt } from '../../lib/scan/link-store';
 import { ScanProvider } from '../../lib/scan/ScanProvider';
 import { useResolveScan } from '../../lib/scan/useCatalogResolver';
 import { useConnectivity } from '../../state/connectivity';
-import { countScan, receiveScan } from './scan-actions';
+import { canScanReceive, countScan, receiveScan, undoCountScan } from './scan-actions';
 
 const v = (id: string, barcode: string | null, extra: object = {}) => ({ id, productId: 'p' + id, name: 'Default', sku: 'SKU-' + id, barcode, barcodeAliases: [], priceMinor: 100, ...extra });
 const products = [
@@ -39,6 +39,26 @@ describe('receiveScan', () => {
   });
 });
 
+describe('canScanReceive', () => {
+  it('only while the order is open for receiving and no receive is in flight or unconfirmed', () => {
+    const ok = { status: 'ordered' as const, writable: true, unknown: false, busy: false };
+    expect(canScanReceive(ok)).toBe(true);
+    expect(canScanReceive({ ...ok, status: 'received' })).toBe(false);
+    expect(canScanReceive({ ...ok, writable: false })).toBe(false);
+    expect(canScanReceive({ ...ok, unknown: true })).toBe(false); // retry must resend the exact same quantities
+    expect(canScanReceive({ ...ok, busy: true })).toBe(false);
+  });
+});
+
+describe('undoCountScan', () => {
+  it('removes one unit, not the whole history', () => {
+    expect(undoCountScan({ v1: '5' }, 'v1', undefined)).toEqual({ v1: '4' });
+    expect(undoCountScan({ v1: '1' }, 'v1', undefined)).toEqual({});
+    expect(undoCountScan({ v1: '1' }, 'v1', '0')).toEqual({ v1: '0' });
+    expect(undoCountScan({}, 'v1', undefined)).toEqual({});
+  });
+});
+
 describe('countScan', () => {
   const lines = [{ variantId: 'v1', quantityScale: 1 }, { variantId: 'v2', quantityScale: 1000 }] as never[];
   it('adds one to the counted value, starting from zero', () => {
@@ -57,7 +77,23 @@ const hit = vi.fn();
 function Probe({ code }: { code: string }) { const scan = useResolveScan({ onHit: hit }); return <button onClick={() => void scan(code)}>go {code}</button>; }
 const toasts = () => within(document.querySelector('.sf-toasts') as HTMLElement);
 const setup = (code: string) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AnnouncerProvider><ToastProvider><ScanProvider><Probe code={code} /></ScanProvider></ToastProvider></AnnouncerProvider></QueryClientProvider>);
-beforeEach(() => { perms = new Set(['catalog:read', 'catalog:write']); hit.mockReset(); api.findVariantByCode.mockClear(); useLinkPrompt.setState({ current: null }); useConnectivity.setState({ browserOnline: true, serviceReachable: true }); });
+beforeEach(() => { perms = new Set(['catalog:read', 'catalog:write']); hit.mockReset(); api.listAllProducts.mockReset().mockResolvedValue(products as never); api.findVariantByCode.mockReset().mockImplementation((async (code: string) => (code === 'SERVER-ONLY' ? products[0]!.variants[0]! : null)) as never); useLinkPrompt.setState({ current: null }); useConnectivity.setState({ browserOnline: true, serviceReachable: true }); });
+
+describe('useResolveScan with a stale catalog', () => {
+  it('refetches the catalog so the real product opens, never a made-up one', async () => {
+    const fresh = [...products, { id: 'p9', name: 'Brand new mug', active: true, variants: [v('v9', 'SERVER-ONLY', { productId: 'p9' })] }];
+    api.listAllProducts.mockResolvedValueOnce(products as never).mockResolvedValue(fresh as never);
+    api.findVariantByCode.mockResolvedValueOnce(fresh[2]!.variants[0] as never);
+    setup('SERVER-ONLY'); await userEvent.setup().click(screen.getByRole('button', { name: /go server-only/i }));
+    await waitFor(() => expect(hit).toHaveBeenCalledWith(expect.objectContaining({ product: expect.objectContaining({ name: 'Brand new mug' }) })));
+  });
+  it('if the product still cannot be found it says so instead of inventing one', async () => {
+    api.findVariantByCode.mockResolvedValueOnce({ ...v('vX', 'SERVER-ONLY', { productId: 'pX' }) } as never);
+    setup('SERVER-ONLY'); await userEvent.setup().click(screen.getByRole('button', { name: /go server-only/i }));
+    expect(await toasts().findByRole('alert')).toHaveTextContent(/unable to verify/i);
+    expect(hit).not.toHaveBeenCalled();
+  });
+});
 
 describe('useResolveScan', () => {
   it('a main or alternate code resolves from the loaded catalog without asking the server', async () => {

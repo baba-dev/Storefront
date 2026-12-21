@@ -16,14 +16,23 @@ import { findCodeOwner, weightedPluSet } from '../barcodes/link';
 const NORMALISE_MESSAGE = { 'too-long': 'Barcodes can be up to 80 characters.', 'non-ascii': 'Use letters, digits and common symbols only.', empty: '' } as const;
 
 /** Why this code cannot be saved on a variant (null when fine or empty). Pure so the product form can block saving with it. */
-export function barcodeBlock(code: string, products: readonly Product[], selfVariantId?: string): string | null {
+export function barcodeBlock(code: string, products: readonly Product[], selfVariantId?: string, savedCode?: string | null): string | null {
   if (!code.trim()) return null;
+  // A code the variant already has saved keeps working: a weighed item may later be given a matching PLU, and that must not block editing this product.
+  if (savedCode && code.trim() === savedCode.trim()) return null;
   const n = normaliseScan(code);
   if (!n.ok) return NORMALISE_MESSAGE[n.reason] || null;
   const info = classifyCode(n.code, { weightedPlus: weightedPluSet(products) });
   if (info.severity === 'error') return info.message;
   const owner = findCodeOwner(n.code, products, selfVariantId);
   return owner ? `Already used by ${owner.productName}` : null;
+}
+
+/** Alternate codes as the server has them now (the open form's snapshot goes stale after add, remove or upgrade). */
+export function aliasesFor(products: readonly Product[], variantId: string | undefined, fallback: string[]): string[] {
+  if (!variantId) return fallback;
+  for (const p of products) { const v = p.variants.find((x) => x.id === variantId); if (v) return v.barcodeAliases ?? []; }
+  return fallback;
 }
 
 /** What a scan does to the product form's barcode: fill it when empty, never replace a different code (saving would unlink the old one). */

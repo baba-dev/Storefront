@@ -9,7 +9,7 @@ export class LinkError extends Error {
   constructor(readonly code: LinkErrorCode, message: string) { super(message); this.name = 'LinkError'; }
 }
 
-type VariantRef = { id: string; barcode?: string | null; barcodeAliases?: string[] };
+type VariantRef = { id: string; productId?: string; barcode?: string | null; barcodeAliases?: string[] };
 
 /** Who already owns this code (main, alternate or SKU) among the loaded products, optionally ignoring one variant. */
 export function findCodeOwner(code: string, products: readonly Product[], selfVariantId?: string): { productName: string; variantId: string } | null {
@@ -30,11 +30,16 @@ export function weightedPluSet(products: readonly Product[]): Set<string> {
 }
 
 /** First code becomes the main barcode, later ones alternates. Idempotent; never changes any other field. */
-export async function linkCode(api: Pick<Api, 'updateVariant' | 'addVariantBarcodeAlias'>, code: string, variant: VariantRef, weightedPlus?: ReadonlySet<string>): Promise<{ role: 'main' | 'alternate' }> {
+export async function linkCode(api: Pick<Api, 'updateVariant' | 'addVariantBarcodeAlias'> & Partial<Pick<Api, 'getProduct'>>, code: string, given: VariantRef, weightedPlus?: ReadonlySet<string>): Promise<{ role: 'main' | 'alternate' }> {
   const info = classifyCode(code, { weightedPlus });
   if (info.kind === 'invalid') throw new LinkError('INVALID_CODE', info.message);
   if (!info.canLink) throw new LinkError('RESERVED_CODE', info.message);
   const key = scanCodeKey(code);
+  // The cached catalog can be minutes old: read the variant again so a main code set on another device is never replaced.
+  let variant: VariantRef = given;
+  if (given.productId && api.getProduct) {
+    try { variant = (await api.getProduct(given.productId)).variants.find((v) => v.id === given.id) ?? given; } catch (e) { throw toLinkError(e); }
+  }
   if (variant.barcode && scanCodeKey(variant.barcode) === key) return { role: 'main' };
   if ((variant.barcodeAliases ?? []).some((a) => scanCodeKey(a) === key)) return { role: 'alternate' };
   try {

@@ -14,7 +14,7 @@ import { safeReturnTo } from '../barcodes/link';
 import { useLinkPrompt } from '../../lib/scan/link-store';
 import { useScanHandler } from '../../lib/scan/ScanProvider';
 import { useResolveScan } from '../../lib/scan/useCatalogResolver';
-import { VariantBarcodeField, barcodeBlock, formScanOutcome } from './VariantBarcodeField';
+import { VariantBarcodeField, aliasesFor, barcodeBlock, formScanOutcome } from './VariantBarcodeField';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
 import { calculateMarginBps } from '@storefront/domain';
@@ -75,7 +75,7 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
   };
   const save = async () => {
     for (const [i, v] of variants.entries()) {
-      const block = barcodeBlock(v.barcode, allProducts.data ?? [], v.id);
+      const block = barcodeBlock(v.barcode, allProducts.data ?? [], v.id, product?.variants.find((x) => x.id === v.id)?.barcode);
       if (block) { setError({ kind: 'validation', title: 'Check the barcode', message: `Variant ${i + 1} barcode: ${block}`, retryable: false, code: 'barcode_invalid', fieldErrors: {}, details: null }); return; }
     }
     setBusy(true); setError(null);
@@ -163,7 +163,7 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
             <div className="sf-form-grid">
               <Field label="Variant name" required><Input value={v.name} disabled={readOnly} onChange={(e) => upd(i, { name: e.target.value })} /></Field>
               <Field label="SKU" required><Input value={v.sku} disabled={readOnly} onChange={(e) => upd(i, { sku: e.target.value })} /></Field>
-              <VariantBarcodeField variantId={v.id} value={v.barcode} onChange={(b) => upd(i, { barcode: b })} aliases={product?.variants.find((x) => x.id === v.id)?.barcodeAliases ?? []} readOnly={readOnly} canWrite={can('catalog:write')} products={allProducts.data ?? []} onAliasesChanged={() => { void qc.invalidateQueries({ queryKey: ['products'] }); void qc.invalidateQueries({ queryKey: ['catalog'] }); }} />
+              <VariantBarcodeField variantId={v.id} value={v.barcode} onChange={(b) => upd(i, { barcode: b })} aliases={aliasesFor(allProducts.data ?? [], v.id, product?.variants.find((x) => x.id === v.id)?.barcodeAliases ?? [])} readOnly={readOnly} canWrite={can('catalog:write')} products={allProducts.data ?? []} onAliasesChanged={() => { void qc.invalidateQueries({ queryKey: ['products'] }); void qc.invalidateQueries({ queryKey: ['catalog'] }); }} />
               <Field label="Unit"><Input value={v.unit} disabled={readOnly} placeholder="pcs, kg, ltr…" onChange={(e) => upd(i, { unit: e.target.value })} /></Field>
               <Field label="Tax code (HSN/SAC)"><Input value={v.taxCode} disabled={readOnly} placeholder="Optional" onChange={(e) => upd(i, { taxCode: e.target.value })} /></Field>
               <Field label={`Price (${currency})`} required error={v.price && parsed[i]!.price === null ? `Use up to ${digits} decimals, e.g. ${formatMoney(123456, currency, locale)}` : undefined}><Input inputMode="decimal" value={v.price} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { price: e.target.value })} /></Field>

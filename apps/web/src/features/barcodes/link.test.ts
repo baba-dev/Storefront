@@ -6,6 +6,14 @@ const mk = () => ({ updateVariant: vi.fn().mockResolvedValue({}), addVariantBarc
 const asApi = (a: ReturnType<typeof mk>) => a as never;
 const CODE = '4006381333931';
 
+describe('linkCode with a stale cache', () => {
+  it('re-reads the variant first: a main code set elsewhere makes this one an alternate, never replacing the main', async () => {
+    const api = { ...mk(), getProduct: vi.fn().mockResolvedValue({ id: 'p1', variants: [{ id: 'v1', barcode: 'SET-ELSEWHERE', barcodeAliases: [] }] }) };
+    expect(await linkCode(asApi(api as never), CODE, { id: 'v1', productId: 'p1', barcode: null })).toEqual({ role: 'alternate' });
+    expect(api.updateVariant).not.toHaveBeenCalled(); expect(api.addVariantBarcodeAlias).toHaveBeenCalledWith('v1', CODE, 'auto');
+  });
+});
+
 describe('linkCode', () => {
   it('first code becomes the main barcode', async () => {
     const api = mk();
