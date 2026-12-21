@@ -137,6 +137,8 @@ export function AppShell() {
   }, []);
   const effectiveDark = theme === 'system' ? systemDark : theme === 'dark';
   const [navOpen, setNavOpen] = useState(false);
+  // Register rail: expand only on deliberate pointer movement, never for a cursor merely parked over it.
+  const [railHot, setRailHot] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [signOutBlocked, setSignOutBlocked] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
@@ -179,7 +181,7 @@ export function AppShell() {
       <DemoBanner />
       <div className="app">
         {navOpen ? <button className="scrim" aria-label="Close menu" onClick={() => setNavOpen(false)} /> : null}
-        <aside className="sidebar sf-no-print" data-open={navOpen} aria-label="Primary">
+        <aside className="sidebar sf-no-print" data-open={navOpen} data-hot={railHot} aria-label="Primary" onPointerMove={(e) => { if (!railHot && (e.movementX || e.movementY)) setRailHot(true); }} onPointerLeave={() => setRailHot(false)}>
           <Link to="/" className="brand" aria-label="Storefront home"><span className="brand-mark"><Store size={20} aria-hidden /></span><strong>Storefront</strong></Link>
           <nav className="nav" aria-label="Main navigation">
             {allowed.map((g) => (
@@ -191,7 +193,7 @@ export function AppShell() {
               </div>
             ))}
           </nav>
-          <div className="sidebar-foot"><button type="button" className="nav-link" style={{ width: '100%', border: 0, background: 'transparent' }} onClick={() => setPaletteOpen(true)} ><Command size={20} aria-hidden /><span className="nav-label">Quick search <kbd className="k">Ctrl K</kbd></span></button></div>
+          <div className="sidebar-foot"><button type="button" className="nav-link" aria-label="Quick search Ctrl K" title="Quick search (Ctrl K)" style={{ width: '100%', border: 0, background: 'transparent' }} onClick={() => setPaletteOpen(true)} ><Command size={20} aria-hidden /><span className="nav-label">Quick search <kbd className="k">Ctrl K</kbd></span></button></div>
         </aside>
         <div className="app-main">
           <header className="topbar sf-no-print">
