@@ -76,6 +76,8 @@ export async function exerciseWallet(req,owner,cashier,other,customerId,register
  }));
  const race=await Promise.all(attempts.map(c=>pay(c,null)));
  assert.equal(race.filter(r=>r.data.data?.id).length,1,JSON.stringify(race));
+ assert.deepEqual(race.map(r=>r.status).sort(),[201,409]);
+ assert.match(race.find(r=>r.status===409).data.error.code,/^(INSUFFICIENT_STORE_CREDIT|WALLET_CHANGED|QUOTE_CHANGED)$/);
  assert.equal((await read()).creditMinor,700);
  const report=(await req('GET','/reports/credit-liability',undefined,owner)).data.data;
  assert.equal(report.outstandingMinor,700);

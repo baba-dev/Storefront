@@ -701,11 +701,17 @@ sales.post('/checkout',async c=>{
       'A manager already reconciled this offline payment. Do not replay it or take payment again.', 409);
     const msg = String(err);
     if (msg.includes('SESSION_CLOSED')) fail('SESSION_CLOSED', 'Register was closed before checkout completed.', 409);
-    if(msg.includes('CHECK constraint failed')&&msg.includes('kind')){
+    // 0046 guards every stock outflow, including unbatched items. Losing a
+    // last-unit race can trip that trigger before the negative-stock guard.
+    const staleQuote=msg.includes('CHECK constraint failed')&&msg.includes('kind');
+    if(staleQuote||msg.includes('BATCH_STOCK_MISMATCH')){
       const fresh=await checkoutCatalog(c,body,session.storeId);
-      if(body.lines.some(line=>{const v=fresh.variants.get(line.variantId);return v?.trackStock&&v.available<line.quantity;}))
-        fail('STOCK_CONFLICT','Insufficient inventory for this sale.',409);
-      fail('QUOTE_CHANGED','The catalog or inventory changed during checkout. No order was committed.',409);
+      const soldOut=body.lines.some(line=>{
+        const v=fresh.variants.get(line.variantId);
+        return v?.trackStock && v.available<line.quantity && (staleQuote||!fresh.batchTracking.get(line.variantId));
+      });
+      if(soldOut)fail('STOCK_CONFLICT','Insufficient inventory for this sale.',409);
+      if(staleQuote)fail('QUOTE_CHANGED','The catalog or inventory changed during checkout. No order was committed.',409);
     }
     sqlError(err);
   }
