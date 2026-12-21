@@ -100,8 +100,9 @@ test.describe('demo sandbox + register', () => {
     await expect(page.getByTestId('cart-count')).toHaveText('3 items');
     const before = await cartTotal(page).innerText();
     await page.getByRole('button', { name: 'Order discount' }).click();
-    await page.getByRole('group', { name: 'Order discount' }).getByLabel('Value').fill('10');
-    await page.getByRole('button', { name: 'Apply' }).click();
+    const dlg = page.getByRole('dialog', { name: 'Order discount' });
+    await dlg.getByLabel('Value').fill('10');
+    await dlg.getByRole('button', { name: 'Apply' }).click();
     await expect(cartTotal(page)).not.toHaveText(before);
     await expect(page.getByText('Discount').first()).toBeVisible();
   });
