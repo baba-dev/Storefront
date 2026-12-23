@@ -4,6 +4,7 @@ import {z} from 'zod';
 import type {AppEnv,ApiContext} from './types';
 import {asData,fail,jsonBody,now,parseBody,requirePermission} from './types';
 import {pepper,sha256,throttle} from './security';
+import {requireVerifiedEmail} from './email';
 export const receiptShares=new Hono<AppEnv>();
 export const publicReceipts=new Hono<AppEnv>();
 const uuid=z.string().uuid();
@@ -90,6 +91,7 @@ receiptShares.post('/orders/:id/receipt-shares/email',async c=>{
  await authorizedOrder(c,p,orderId);
  const row=await findShare(c,p.organizationId,orderId,body.shareId);
  if(!active(row))fail('NOT_FOUND','Receipt link is invalid, expired or revoked.',404);
+ await requireVerifiedEmail(c,p.userId);
  if(!c.env.RESEND_API_KEY||!c.env.EMAIL_FROM||!c.env.APP_BASE_URL?.startsWith('https://'))fail('MAIL_NOT_CONFIGURED','Receipt email is not configured.',503);
  const recipient=body.email,recipientHash=await sha256(pepper(c)+':receipt-email:'+recipient.toLowerCase());
  const url=new URL('/shared-receipt',c.env.APP_BASE_URL);url.hash=await tokenFor(c,row!.id,p.organizationId);
