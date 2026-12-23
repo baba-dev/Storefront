@@ -8,6 +8,8 @@ const MESSAGES: Record<Exclude<CameraState, 'starting' | 'scanning'>, string> = 
   denied: 'Camera access is blocked. Allow the camera for this site in your browser settings, or type the code or use a barcode scanner instead.',
   'no-camera': 'No camera was found on this device. Type the code or use a barcode scanner instead.',
   insecure: 'Camera scanning needs a secure (HTTPS) connection. Type the code or use a barcode scanner instead.',
+  stopped: 'The camera stopped working (it was unplugged, or access was withdrawn). Close this panel and open it again, or type the code instead.',
+  engine: 'The barcode reader could not be loaded. Camera scanning needs one online visit to download it; connect once and try again, or type the code instead.',
   error: 'The camera could not be started. Close other apps using it and try again, or type the code instead.',
 };
 

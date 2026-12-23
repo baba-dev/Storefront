@@ -25,6 +25,15 @@ describe('ScanInput', () => {
     const u = userEvent.setup(); await u.type(screen.getByLabelText('Barcode'), '4006381333931{Enter}');
     expect(onCommit).toHaveBeenCalledWith('4006381333931'); expect(document.body.dataset.submitted).toBeUndefined();
   });
+  it('explains why a code that cannot be used was not accepted, and clears the message when typing resumes', async () => {
+    secure(true); const onCommit = vi.fn(); wrap(<Harness onCommit={onCommit} />);
+    const u = userEvent.setup(); const input = screen.getByLabelText('Barcode');
+    await u.type(input, 'é-code{Enter}');
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(screen.getByText(/plain letters, digits and symbols/i)).toBeInTheDocument();
+    await u.type(input, 'x');
+    expect(screen.queryByText(/plain letters, digits and symbols/i)).toBeNull();
+  });
   it('shows the camera button only when supported and fills the field from a camera scan', async () => {
     secure(false); const { unmount } = wrap(<Harness />); expect(screen.queryByRole('button', { name: /with camera/i })).toBeNull(); unmount();
     secure(true, { getUserMedia: vi.fn(() => new Promise(() => undefined)) }); wrap(<Harness />);

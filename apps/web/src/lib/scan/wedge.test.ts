@@ -24,6 +24,16 @@ describe('attachWedge', () => {
     const input = document.createElement('input'); document.body.append(input);
     type('123456', input); key('Enter', {}, input); expect(onCode).not.toHaveBeenCalled(); input.remove();
   });
+  it('treats Tab as a terminator for scanners configured with a Tab suffix, and swallows it', () => {
+    const onCode = vi.fn(); off = attachWedge({ onCode, isBlocked: () => false });
+    type('8901234'); const ev = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }); window.dispatchEvent(ev);
+    expect(onCode).toHaveBeenCalledWith('8901234'); expect(ev.defaultPrevented).toBe(true);
+  });
+  it('leaves an ordinary Tab (no fast burst) alone', () => {
+    const onCode = vi.fn(); off = attachWedge({ onCode, isBlocked: () => false });
+    const ev = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }); window.dispatchEvent(ev);
+    expect(onCode).not.toHaveBeenCalled(); expect(ev.defaultPrevented).toBe(false);
+  });
   it('stops listening after cleanup', () => {
     const onCode = vi.fn(); attachWedge({ onCode, isBlocked: () => false })(); type('123456'); key('Enter'); expect(onCode).not.toHaveBeenCalled();
   });

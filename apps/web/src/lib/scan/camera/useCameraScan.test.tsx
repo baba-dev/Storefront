@@ -51,6 +51,23 @@ describe('useCameraScan', () => {
     await flush(100);
     expect(state).toBe(expected);
   });
+  it('leaves the scanning state when the camera track ends (unplugged or permission revoked)', async () => {
+    let onEnded: (() => void) | undefined;
+    setMedia(async () => {
+      const t = { stop: vi.fn(), addEventListener: (type: string, fn: () => void) => { if (type === 'ended') onEnded = fn; } };
+      return { getTracks: () => [t], getVideoTracks: () => [t] };
+    });
+    render(<Harness mode="continuous" make={engineOf(() => null)} />);
+    await flush(500);
+    expect(state).toBe('scanning');
+    await act(async () => { onEnded?.(); });
+    expect(state).toBe('stopped');
+  });
+  it('reports a scanner-engine load failure separately from a camera failure', async () => {
+    render(<Harness mode="single" make={async () => { throw new Error('offline'); }} />);
+    await flush(200);
+    expect(state).toBe('engine');
+  });
   it('does not even ask for a stream on an insecure origin', async () => {
     Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false });
     render(<Harness mode="single" make={engineOf(() => null)} />);

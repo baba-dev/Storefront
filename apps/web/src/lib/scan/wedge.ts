@@ -11,7 +11,7 @@ export function attachWedge({ onCode, isBlocked, minLength = 4, maxGapMs = 80 }:
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || isBlocked(e)) { reset(); return; }
     const now = performance.now();
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' || e.key === 'Tab') {
       const code = buffer;
       buffer = '';
       if (code.length >= minLength && now - last <= maxGapMs) { e.preventDefault(); e.stopPropagation(); onCode(code); }

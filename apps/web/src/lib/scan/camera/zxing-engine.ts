@@ -3,11 +3,18 @@ import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import { cropCentre, type ScanEngine } from './engine';
 
 /** Fallback engine (ZXing compiled to WebAssembly). Loaded on demand; the wasm file is bundled, never fetched from a CDN. */
-export async function createZxingEngine(): Promise<ScanEngine> {
-  await prepareZXingModule({
+let ready: Promise<unknown> | undefined;
+/** Fetches and compiles the wasm once (idempotent). Called ahead of time so the first camera open, even offline, is instant. */
+export function warmZxing(): Promise<unknown> {
+  ready ??= prepareZXingModule({
     overrides: { locateFile: (path: string, prefix: string) => (path.endsWith('.wasm') ? wasmUrl : prefix + path) },
     fireImmediately: true,
-  });
+  }).catch((e) => { ready = undefined; throw e; });
+  return ready;
+}
+
+export async function createZxingEngine(): Promise<ScanEngine> {
+  await warmZxing();
   const canvas = document.createElement('canvas');
   return {
     async detect(video) {

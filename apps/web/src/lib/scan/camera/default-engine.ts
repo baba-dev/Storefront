@@ -7,7 +7,7 @@ export async function makeDefaultEngine(): Promise<ScanEngine> {
   return (await import('./zxing-engine')).createZxingEngine();
 }
 
-/** Warms the fallback chunk (and its wasm, which the service worker then caches) so camera scanning also works offline. */
+/** Loads the fallback chunk and initialises its wasm (the service worker caches both on first fetch) so camera scanning also works offline. */
 export function warmCameraEngine(): void {
-  void createNativeEngine().then((n) => { if (!n) void import('./zxing-engine'); }).catch(() => undefined);
+  void createNativeEngine().then((n) => { if (!n) void import('./zxing-engine').then((m) => m.warmZxing()); }).catch(() => undefined);
 }

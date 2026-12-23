@@ -3,7 +3,7 @@ import { createReadConfirmer } from './confirm-reads';
 import { makeDefaultEngine } from './default-engine';
 import type { ScanEngine } from './engine';
 
-export type CameraState = 'starting' | 'scanning' | 'denied' | 'no-camera' | 'insecure' | 'error';
+export type CameraState = 'starting' | 'scanning' | 'denied' | 'no-camera' | 'insecure' | 'error' | 'stopped' | 'engine';
 const LOOP_MS = 100;
 const REARM_MS = 1500;
 
@@ -56,10 +56,11 @@ export function useCameraScan({ active, mode, onCode, makeEngine = makeDefaultEn
       if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return; }
       const track = stream.getVideoTracks()[0];
       trackRef.current = track ?? null;
+      track?.addEventListener?.('ended', () => { if (!cancelled) { stop(); setState('stopped'); } });
       setTorchSupported(Boolean((track?.getCapabilities?.() as { torch?: boolean } | undefined)?.torch));
       const video = videoRef.current;
       if (video) { video.srcObject = stream; video.muted = true; await Promise.resolve(video.play()).catch(() => undefined); }
-      try { engine = await makeRef.current(); } catch { if (!cancelled) { stop(); setState('error'); } return; }
+      try { engine = await makeRef.current(); } catch { if (!cancelled) { stop(); setState('engine'); } return; }
       if (cancelled) { engine.dispose(); return; }
       setState('scanning');
       const confirm = createReadConfirmer();
