@@ -4,7 +4,7 @@ import { StorefrontApiError } from '../../lib/api';
 import { describeError } from '../../lib/errors';
 import { classifyCode } from '../../lib/scan/classify';
 
-export type LinkErrorCode = 'INVALID_CODE' | 'RESERVED_CODE' | 'CODE_IN_USE' | 'ALIAS_LIMIT' | 'OFFLINE' | 'FAILED';
+export type LinkErrorCode = 'INVALID_CODE' | 'RESERVED_CODE' | 'CODE_IN_USE' | 'ALIAS_LIMIT' | 'RELOAD' | 'OFFLINE' | 'FAILED';
 export class LinkError extends Error {
   constructor(readonly code: LinkErrorCode, message: string) { super(message); this.name = 'LinkError'; }
 }
@@ -25,7 +25,7 @@ export function findCodeOwner(code: string, products: readonly Product[], selfVa
 /** PLUs (5 digits) of weighted variants: a valid EAN-13 shaped like their scale label can never be linked as a product code. */
 export function weightedPluSet(products: readonly Product[]): Set<string> {
   const out = new Set<string>();
-  for (const p of products) for (const v of p.variants) if (v.measurementMode === 'weighted' && v.scalePlu) out.add(v.scalePlu);
+  for (const p of products) if (p.active) for (const v of p.variants) if (v.measurementMode === 'weighted' && v.scalePlu) out.add(v.scalePlu);
   return out;
 }
 
@@ -55,6 +55,7 @@ function toLinkError(e: unknown): LinkError {
   if (e instanceof StorefrontApiError) {
     if (e.status === 0) return new LinkError('OFFLINE', 'You appear to be offline. Linking needs a connection.');
     if (e.code === 'SCAN_ALIAS_LIMIT') return new LinkError('ALIAS_LIMIT', 'This product already has the maximum of 20 alternate barcodes.');
+    if (e.code === 'RELOAD_REQUIRED') return new LinkError('RELOAD', 'The catalog changed elsewhere while you were linking. Refresh the page, check the product, and scan again.');
     if (e.status === 409) return new LinkError('CODE_IN_USE', 'Another product already uses this code.');
   }
   return new LinkError('FAILED', describeError(e).message);

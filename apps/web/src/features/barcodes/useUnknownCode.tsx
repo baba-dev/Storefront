@@ -24,7 +24,10 @@ export function useUnknownCode(replay: (code: string) => void) {
   const canLink = can('catalog:write') && online;
   return useCallback((code: string, message: string) => {
     if (canLink) {
-      toast.show(message, 'danger', { action: { label: 'Link…', onClick: () => useLinkPrompt.getState().open({ code, onLinked: () => afterOverlayClears(() => replay(code)) }) } });
+      const origin = window.location.pathname;
+      // Only replay where the scan came from: after navigating away the replay would hit a different screen's handler.
+      const onLinked = () => afterOverlayClears(() => { if (window.location.pathname === origin) replay(code); });
+      toast.show(message, 'danger', { action: { label: 'Link…', onClick: () => useLinkPrompt.getState().open({ code, onLinked }) } });
       announce(`${message} Use Link to attach it to a product.`, true);
       return;
     }

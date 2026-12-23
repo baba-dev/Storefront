@@ -10,8 +10,8 @@ async function linkFromToast(page: Page, query: string) {
   await page.getByRole('button', { name: 'Link…' }).click();
   const sheet = page.getByRole('dialog', { name: 'Code not in your catalog' });
   await expect(sheet).toBeVisible();
-  await sheet.getByRole('searchbox', { name: /find a product/i }).fill(query);
-  await expect(sheet.getByRole('list', { name: 'Matching products' }).getByRole('button').first()).toBeVisible();
+  await sheet.getByRole('combobox', { name: /find a product/i }).fill(query);
+  await expect(sheet.getByRole('listbox', { name: 'Matching products' }).getByRole('option').first()).toBeVisible();
   await page.keyboard.press('Enter');
 }
 async function axe(page: Page, label: string) {
@@ -77,8 +77,8 @@ test.describe('labels page (demo mode)', () => {
     await page.getByRole('tab', { name: 'Link mode' }).click();
     await scan(page, UNKNOWN);
     const sheet = page.getByRole('dialog', { name: 'Code not in your catalog' });
-    await sheet.getByRole('searchbox', { name: /find a product/i }).fill('earbuds');
-    await expect(sheet.getByRole('list', { name: 'Matching products' }).getByRole('button').first()).toBeVisible();
+    await sheet.getByRole('combobox', { name: /find a product/i }).fill('earbuds');
+    await expect(sheet.getByRole('listbox', { name: 'Matching products' }).getByRole('option').first()).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(page.getByText('1 linked this session')).toBeVisible();
   });

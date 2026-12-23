@@ -49,10 +49,30 @@ describe('linkCode', () => {
   });
 });
 
+describe('a 409 that is not a code conflict', () => {
+  it('RELOAD_REQUIRED means the catalog changed elsewhere, not that another product owns the code', async () => {
+    const api = mk();
+    api.updateVariant.mockRejectedValueOnce(new StorefrontApiError('RELOAD_REQUIRED', 'Variant updated. Refresh the catalog to see it.', 409));
+    const err = await linkCode(asApi(api), CODE, { id: 'v1', barcode: null }).catch((e) => e);
+    expect(err).toBeInstanceOf(LinkError); expect(err.code).toBe('RELOAD'); expect(err.message).toMatch(/changed elsewhere|refresh/i);
+    expect(err.message).not.toMatch(/another product/i);
+  });
+});
+
+describe('weightedPluSet', () => {
+  it('only counts weighted variants of active products', () => {
+    const products = [
+      { id: 'a', active: true, variants: [{ id: 'v1', measurementMode: 'weighted', scalePlu: '11111' }] },
+      { id: 'b', active: false, variants: [{ id: 'v2', measurementMode: 'weighted', scalePlu: '22222' }] },
+    ] as never;
+    expect([...weightedPluSet(products)]).toEqual(['11111']);
+  });
+});
+
 describe('helpers over the loaded catalog', () => {
   const products = [
     { id: 'p1', name: 'Mug', variants: [{ id: 'v1', name: 'Blue', sku: 'MUG-B', barcode: CODE, barcodeAliases: ['ALT-1'] }] },
-    { id: 'p2', name: 'Rice', variants: [{ id: 'v2', name: 'Loose', sku: 'RICE', barcode: null, barcodeAliases: [], measurementMode: 'weighted', scalePlu: '12345' }] },
+    { id: 'p2', name: 'Rice', active: true, variants: [{ id: 'v2', name: 'Loose', sku: 'RICE', barcode: null, barcodeAliases: [], measurementMode: 'weighted', scalePlu: '12345' }] },
   ] as never;
   it('findCodeOwner matches main, alternate and SKU by scan key and can ignore the variant itself', () => {
     expect(findCodeOwner(CODE, products)).toEqual({ productName: 'Mug', variantId: 'v1' });

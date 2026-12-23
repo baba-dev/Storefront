@@ -32,6 +32,14 @@ describe('useUnknownCode', () => {
     await new Promise((r) => setTimeout(r, 120)); expect(replay).not.toHaveBeenCalled();
     sheet.remove(); await waitFor(() => expect(replay).toHaveBeenCalledWith('4006381333931'));
   });
+  it('does not replay a scan on a different page than the one it came from (it would ring up or count on the wrong screen)', async () => {
+    perms = new Set(['catalog:write']); window.history.pushState({}, '', '/pos'); setup(); const u = userEvent.setup();
+    await u.click(screen.getByText('miss')); await u.click(screen.getByRole('button', { name: 'Link…' }));
+    window.history.pushState({}, '', '/products');
+    act(() => useLinkPrompt.getState().current!.onLinked?.({ variantId: 'v1', role: 'main' }));
+    await new Promise((r) => setTimeout(r, 150)); expect(replay).not.toHaveBeenCalled();
+    window.history.pushState({}, '', '/');
+  });
   it('a cashier is told to ask a manager and gets no action', async () => {
     perms = new Set(['catalog:read']); setup(); await userEvent.setup().click(screen.getByText('miss'));
     expect(toasts().getByRole('alert')).toHaveTextContent(/ask a manager to link it/i);
