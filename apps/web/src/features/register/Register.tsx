@@ -23,7 +23,8 @@ import { UnsyncedSales } from './Unsynced';
 import { ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
-import { useScanner } from './useScanner';
+import { useScanHandler } from '../../lib/scan/ScanProvider';
+import { useUnknownCode } from '../barcodes/useUnknownCode';
 import { CatalogLoadStatus, catalogLoadState, scanMissMessage } from './CatalogLoadStatus';
 import { playScanSound } from '../../lib/scan-sound';
 import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen, orderedFavorites } from './interaction';
@@ -166,6 +167,8 @@ function RegisterWorkspace() {
     if (scanned && qty > inCart && usePrefs.getState().scanSound) playScanSound();
   }, [cart, stockQ.data, toast, announce,key]);
 
+  const handleCodeRef = useRef<(c: string) => void>(() => undefined);
+  const reportUnknown = useUnknownCode(useCallback((c: string) => handleCodeRef.current(c), []));
   const handleCode = useCallback(async (raw: string, manualNameCandidate?: Sellable) => {
     const code = raw.trim();
     if (!code || !canAcceptRegisterInput(key,activeScope.current)) return;
@@ -185,8 +188,11 @@ function RegisterWorkspace() {
       finally{pendingLookup.current=false;}
     }
     if (manualNameCandidate) { addItem(manualNameCandidate); setSearch(''); return; }
-    const miss=scanMissMessage(code,catalogLoadState(catalogQ.data),online);toast.show(miss, 'danger'); announce(miss, true);
-  }, [scanIndex, addItem, online, api, me, toast, announce,key,catalogQ.data?.complete,catalogQ.data?.loadError]);
+    const loadState=catalogLoadState(catalogQ.data);const miss=scanMissMessage(code,loadState,online);
+    // Only a confirmed miss (server checked, or catalog fully loaded) may offer to link; a partial catalog must not.
+    if(online||loadState==='complete')reportUnknown(code,miss);else{toast.show(miss,'danger');announce(miss,true);}
+  }, [scanIndex, addItem, online, api, me, toast, announce,key,catalogQ.data?.complete,catalogQ.data?.loadError,reportUnknown]);
+  handleCodeRef.current=(c)=>void handleCode(c);
 
   /* ---- hold / resume ---- */
   const held = useLiveQuery(() => (scope ? listHeldCarts(scope) : Promise.resolve([] as CartDraftRecord[])), [key], [] as CartDraftRecord[]);
@@ -231,7 +237,7 @@ function RegisterWorkspace() {
   const nextSession=session?.id??null;
   if(activeScope.current!==nextScope||inputSession.current!==nextSession)inputGeneration.current++;
   activeScope.current=nextScope;inputSession.current=nextSession;
-  useScanner({ enabled: scannerMode && !!session && ready && !modalBusy, onScan: (c) => void handleCode(c) });
+  useScanHandler({ enabled: !!session && ready && !modalBusy, onScan: (e) => { if (e.source === 'wedge' && !scannerMode) return; void handleCode(e.code); } });
   const totals = ready?estimateTotals(cart):estimateTotals({lines:[],orderDiscount:null,customer:null});
   const count = cartItemCount(cart.lines);
   const stockBlocked = cart.lines.some(l => l.trackStock && !backorderIds.has(l.variantId) && !quantityAllowed(0,l.quantity,knownQuantityLimit(true,false,stockQ.data?.get(l.variantId))));

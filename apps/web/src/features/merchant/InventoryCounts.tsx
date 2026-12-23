@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ClipboardCheck, Plus, Search } from 'lucide-react';
-import { Banner, Button, Checkbox, DataGrid, Dialog, EmptyState, Field, Input, Panel, SearchInput, Select, StatusBadge, Textarea, useToast } from '@storefront/ui';
+import { Banner, Button, Checkbox, DataGrid, Dialog, EmptyState, Field, Input, Panel, SearchInput, Select, StatusBadge, Textarea, useAnnounce, useToast } from '@storefront/ui';
 import type { InventoryCount } from '../../api';
 import { useSession } from '../../state/session';
 import { QueryBoundary } from '../../components/QueryBoundary';
 import { describeError } from '../../lib/errors';
 import { formatDateTime } from '../../lib/format';
+import { useScanHandler } from '../../lib/scan/ScanProvider';
+import { useResolveScan } from '../../lib/scan/useCatalogResolver';
+import { countScan, undoCountScan } from './scan-actions';
 
 type CountItem = { variantId: string; name: string; sku: string; onHand: number };
 
@@ -23,6 +26,17 @@ export function InventoryCounts({storeId,items}:{storeId:string;items:CountItem[
   const [values,setValues]=useState<Record<string,string>>({}),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
   const [rejecting,setRejecting]=useState(false),[rejectNote,setRejectNote]=useState('');
   const canApprove=me?.role==='owner'||me?.role==='manager';
+  const announce=useAnnounce(),valuesRef=useRef(values);valuesRef.current=values;
+  const scanLine=useResolveScan({onHit:(hit)=>{
+    const d=detail.data;if(!d?.lines||d.status!=='draft')return;
+    const r=countScan(d.lines,valuesRef.current,hit.variant.id);
+    if(r.kind==='not-in-count'){toast.show(hit.product.name+' is not part of this count.','danger');announce(hit.product.name+' is not part of this count.',true);return;}
+    if(r.kind==='weighed'){toast.show(hit.product.name+' is sold by weight. Type the measured quantity.','danger');announce('Type the measured quantity.',true);return;}
+    setValues(r.values);
+    const now=r.values[r.variantId]!;announce(hit.product.name+' counted '+now+'.');
+    toast.show(hit.product.name+' counted: '+now,undefined,{action:{label:'Undo',onClick:()=>setValues(old=>undoCountScan(old,r.variantId,r.previous))}});
+  }});
+  useScanHandler({enabled:!!selected&&detail.data?.status==='draft'&&!rejecting,onScan:(e)=>void scanLine(e.code)});
   useEffect(()=>{setValues(Object.fromEntries((detail.data?.lines??[]).filter(l=>l.countedQuantity!==null).map(l=>[l.variantId,String(Number(l.countedQuantity)/(l.quantityScale??1))])));},[detail.data]);
   const visible=useMemo(()=>items.filter(i=>`${i.name} ${i.sku}`.toLowerCase().includes(search.trim().toLowerCase())),[items,search]);
   const refresh=async(id?:string)=>{await Promise.all([qc.invalidateQueries({queryKey:['inventory-counts',storeId]}),qc.invalidateQueries({queryKey:['inventory-count',id??selected]}),qc.invalidateQueries({queryKey:['inventory-full']})]);};

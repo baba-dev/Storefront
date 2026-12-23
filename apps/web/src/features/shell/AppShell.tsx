@@ -1,7 +1,11 @@
+import { LinkHost } from '../barcodes/LinkHost';
+import { ScanButton } from '../../components/scan/ScanButton';
+import { ScanProvider } from '../../lib/scan/ScanProvider';
+import { ScanDefaults } from '../barcodes/ScanDefaults';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
-  BarChart3, Boxes, Check, ChevronDown, Command, LayoutDashboard, LogOut, Menu, Monitor, Moon, Package, PlugZap, ScanBarcode, Search,
+  BarChart3, Boxes, Check, ChevronDown, Command, LayoutDashboard, LogOut, Menu, Monitor, Moon, Package, PlugZap, ScanBarcode, Search, Tags,
   Settings2, ShoppingBag, Store, Sun, Truck, Users, Wifi, WifiOff,
 } from 'lucide-react';
 import { Banner, Button, ConfirmDialog, Dialog, Dropdown, IconButton, SearchInput, useAnnounce, useToast, type MenuEntry } from '@storefront/ui';
@@ -25,6 +29,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
   ] },
   { title: 'Manage', items: [
     { key: 'products', to: '/products', label: 'Products', icon: Package },
+    { key: 'labels', to: '/labels', label: 'Labels', icon: Tags },
     { key: 'inventory', to: '/inventory', label: 'Inventory', icon: Boxes },
     { key: 'purchasing', to: '/purchasing', label: 'Purchasing', icon: Truck },
     { key: 'customers', to: '/customers', label: 'Customers', icon: Users },
@@ -176,7 +181,7 @@ export function AppShell() {
   ];
 
   return (
-    <>
+    <ScanProvider>
       <a href="#main" className="sf-skip-link">Skip to content</a>
       <DemoBanner />
       <div className="app">
@@ -203,6 +208,7 @@ export function AppShell() {
             </div>
             <div className="topbar-right">
               <span id="topbar-actions" className="topbar-actions" />
+              <ScanButton />
               <ConnectivityIndicator />
               <IconButton label={effectiveDark ? 'Switch to light mode' : 'Switch to dark mode'} className="theme-quick-toggle" onClick={() => setTheme(effectiveDark ? 'light' : 'dark')}>{effectiveDark ? <Sun size={20} /> : <Moon size={20} />}</IconButton>
               <IconButton label="Search screens (Ctrl+K)" onClick={() => setPaletteOpen(true)} className="hide-sm"><Search size={20} /></IconButton>
@@ -222,6 +228,8 @@ export function AppShell() {
       <ConfirmDialog open={signOutBlocked > 0} tone="danger" title="Recover payments before signing out"
         message={`${signOutBlocked} payment or refund request(s) require recovery before logout. Open the register recovery queue for sales or Sales & orders for refunds.`}
         confirmLabel="Return to point of sale" onCancel={() => setSignOutBlocked(0)} onConfirm={() => { setSignOutBlocked(0); navigate('/pos'); }} />
-    </>
+      <LinkHost />
+      <ScanDefaults />
+    </ScanProvider>
   );
 }

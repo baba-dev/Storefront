@@ -14,6 +14,7 @@ const Register = lazy(() => import('./features/register/Register').then((m) => (
 const Orders = lazy(() => import('./features/merchant/Orders').then((m) => ({ default: m.Orders })));
 const OrderDetail = lazy(() => import('./features/merchant/Orders').then((m) => ({ default: m.OrderDetail })));
 const Products = lazy(() => import('./features/merchant/Products').then((m) => ({ default: m.Products })));
+const Labels = lazy(() => import('./features/labels/Labels').then((m) => ({ default: m.Labels })));
 const Inventory = lazy(() => import('./features/merchant/Inventory').then((m) => ({ default: m.Inventory })));
 const Purchasing = lazy(() => import('./features/merchant/Purchasing').then((m) => ({ default: m.Purchasing })));
 const Customers = lazy(() => import('./features/merchant/Customers').then((m) => ({ default: m.Customers })));
@@ -68,6 +69,7 @@ export function App() {
         <Route path="orders" element={page('orders', <Orders />)} />
         <Route path="orders/:id" element={page('orders', <OrderDetail />)} />
         <Route path="products" element={page('products', <Products />)} />
+        <Route path="labels" element={page('labels', <Labels />)} />
         <Route path="inventory" element={page('inventory', <Inventory />)} />
         <Route path="purchasing" element={page('purchasing', <Purchasing />)} />
         <Route path="customers" element={page('customers', <Customers />)} />

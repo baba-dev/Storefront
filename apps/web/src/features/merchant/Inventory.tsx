@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRightLeft, ClipboardCheck, Download, Package, Plus, Receipt, Search, SlidersHorizontal, Trash2, TrendingUp } from 'lucide-react';
-import { Banner, Button, Combobox, DataGrid, Dialog, EmptyState, Field, Input, Panel, SearchInput, Select, Stat, StatusBadge, Tabs, useToast } from '@storefront/ui';
+import { Banner, Button, Combobox, DataGrid, Dialog, EmptyState, Field, Input, Panel, SearchInput, Select, Stat, StatusBadge, Tabs, useAnnounce, useToast } from '@storefront/ui';
 import type { InventoryItem, InventoryMovement, Transfer, ValuationRow } from '../../api';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
@@ -14,6 +14,9 @@ import { fuzzySearch } from '../../lib/fuzzy';
 import { StorefrontApiError } from '../../lib/api';
 import { minorDigits, parseMajor } from '../../lib/money';
 import { isOutcomeUnknown } from '../../state/sales-queue';
+import { useScanHandler } from '../../lib/scan/ScanProvider';
+import { useStockScanFallback } from './useStockScanFallback';
+import { useResolveScan } from '../../lib/scan/useCatalogResolver';
 import { InventoryCounts } from './InventoryCounts';
 import { InventoryReorder } from './InventoryReorder';
 import { InventorySerials } from './InventorySerials';
@@ -113,6 +116,15 @@ function StockTab({ storeId }: { storeId: string }) {
   const [adjust, setAdjust] = useState<Row | null>(null);
   const [lowOnly, setLowOnly] = useState(false);
   const list = useMemo(() => fuzzySearch(rows.map((r) => ({ ...r, id: r.variantId })), q, 500).filter((r) => !lowOnly || r.onHand <= r.threshold), [rows, q, lowOnly]);
+  const toast = useToast();
+  const announce = useAnnounce();
+  // A scan narrows the list to that item (and says so), so the row to adjust is the only one on screen.
+  const scan = useResolveScan({ onHit: (hit) => {
+    const row = rows.find((r) => r.variantId === hit.variant.id);
+    if (!row) { toast.show(`${hit.product.name} does not track stock.`, 'danger'); announce(`${hit.product.name} does not track stock.`, true); return; }
+    setLowOnly(false); setQ(row.sku); announce(`Showing ${row.name}.`);
+  } });
+  useScanHandler({ onScan: (e) => void scan(e.code) });
   return (
     <Panel flush>
       <div className="toolbar"><SearchInput className="grow" icon={<Search size={18} aria-hidden />} aria-label="Search stock" placeholder="Search name, SKU or barcode" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -385,6 +397,7 @@ function ValuationTab({ storeId }: { storeId: string }) {
 export function Inventory() {
   const { workspace, me, can } = useSession();
   const [tab, setTab] = useState('stock');
+  useStockScanFallback(tab, setTab);
   const [trackingTab,setTrackingTab]=useState('serials');
   const storeId = workspace.storeId;
   const showValuation = can('reports:read') || can('catalog:price');

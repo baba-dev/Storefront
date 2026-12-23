@@ -1,5 +1,7 @@
 /** Register-only input policy. A modal or popover owns keyboard input, never the scanner. */
 export const registerOverlayOpen = () => Boolean(document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"], .sf-popover'));
+/** A confirmation (or any second modal) is stacked over another dialog: the lower dialog's scan handler must stay quiet. */
+export const nestedDialogOpen = () => document.querySelectorAll('[role="dialog"][aria-modal="true"]').length > 1;
 export function isRegisterEditable(t: EventTarget | null): boolean {
  return t instanceof HTMLElement && (t.isContentEditable || Boolean(t.closest('input,textarea,select,[contenteditable="true"]')));
 }

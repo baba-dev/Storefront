@@ -215,3 +215,4 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
 @media print {
   .sf-no-print { display: none !important; }
 }
+.sf-toast .sf-toast-action { opacity: 1; font-weight: 600; text-decoration: underline; min-height: 44px; padding: 0 8px; }

@@ -268,10 +268,12 @@ export const liveApi: Api = {
   findVariantByCode: async (code,storeId) => {
     const serial=await one<ServerVariant|null>('/api/v1/inventory/serials/lookup'+qs({code,storeId}));
     if(serial)return normalizeVariant(serial);
-    const weighted=await one<ServerVariant|null>('/api/v1/inventory/scale-lookup'+qs({code}));
-    if(weighted)return normalizeVariant(weighted);
+    // Exact catalog code first; scale-label parsing only when no exact code exists (a store code can look like a scale label).
     const found = await many<ServerVariant>('/api/v1/variants' + qs({ barcode: code }));
-    return found.length === 1 ? normalizeVariant(found[0]!) : null;
+    if (found.length > 1) return null;
+    if (found.length === 1) return normalizeVariant(found[0]!);
+    const weighted=await one<ServerVariant|null>('/api/v1/inventory/scale-lookup'+qs({code}));
+    return weighted ? normalizeVariant(weighted) : null;
   },
   previewImport: async (input: string | ImportRequest): Promise<ImportPreview> => {
     const [org, stores] = await Promise.all([

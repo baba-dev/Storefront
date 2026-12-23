@@ -1,7 +1,10 @@
+import { variantIdsForSelection } from '../labels/labels-model';
+import { nestedDialogOpen } from '../register/interaction';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImagePlus, Plus, Printer, Search, Trash2, Upload } from 'lucide-react';
-import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, SearchInput, Select, StatusBadge, Switch, Textarea, useToast } from '@storefront/ui';
+import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, SearchInput, Select, StatusBadge, Switch, Textarea, useAnnounce, useToast } from '@storefront/ui';
 import type { Category, Product } from '../../api';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
@@ -9,7 +12,11 @@ import { ProductArtwork } from '../../components/ProductArtwork';
 import { PageHead } from '../../components/PageHead';
 import { QueryBoundary } from '../../components/QueryBoundary';
 import { CatalogImportBody, useCatalogImport } from './CatalogImport';
-import { BarcodeLabelStudio } from './BarcodeLabelStudio';
+import { safeReturnTo } from '../barcodes/link';
+import { useLinkPrompt } from '../../lib/scan/link-store';
+import { useScanHandler } from '../../lib/scan/ScanProvider';
+import { useResolveScan } from '../../lib/scan/useCatalogResolver';
+import { VariantBarcodeField, aliasesFor, barcodeBlock, formScanOutcome } from './VariantBarcodeField';
 import { describeError, type FriendlyError } from '../../lib/errors';
 import { fuzzySearch } from '../../lib/fuzzy';
 import { calculateMarginBps } from '@storefront/domain';
@@ -19,7 +26,7 @@ import { BulkCatalogEditor } from './BulkCatalogEditor';
 type VariantDraft = { id?: string; name: string; sku: string; barcode: string; unit: string; taxCode: string; price: string; cost: string; taxPct: string; taxMode: 'exclusive' | 'inclusive'; trackStock: boolean };
 const emptyVariant = (): VariantDraft => ({ name: 'Default', sku: '', barcode: '', unit: 'pcs', taxCode: '', price: '', cost: '', taxPct: '', taxMode: 'exclusive', trackStock: true });
 
-function ProductSheet({ product, categories, open, onClose }: { product: Product | null; categories: Category[]; open: boolean; onClose: () => void }) {
+function ProductSheet({ product, categories, open, onClose, initialBarcode, onSaved }: { product: Product | null; categories: Category[]; open: boolean; onClose: () => void; initialBarcode?: string; onSaved?: (created: boolean) => void }) {
   const { api, me, can } = useSession();
   const { currency, locale } = useMoney();
   const qc = useQueryClient();
@@ -30,10 +37,13 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
   const [brand, setBrand] = useState(product?.brand ?? '');
   const [description, setDescription] = useState(product?.description ?? '');
   const [active, setActive] = useState(product?.active ?? true);
-  const [variants, setVariants] = useState<VariantDraft[]>(product?.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode ?? '', unit: v.unit ?? 'pcs', taxCode: v.taxCode ?? '', price: (v.priceMinor / 10 ** digits).toFixed(digits), cost: v.costMinor ? (v.costMinor / 10 ** digits).toFixed(digits) : '', taxPct: v.taxRateBps !== undefined ? String(v.taxRateBps / 100) : '', taxMode: v.taxMode ?? 'exclusive', trackStock: v.trackStock })) ?? [emptyVariant()]);
+  const [variants, setVariants] = useState<VariantDraft[]>(product?.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode ?? '', unit: v.unit ?? 'pcs', taxCode: v.taxCode ?? '', price: (v.priceMinor / 10 ** digits).toFixed(digits), cost: v.costMinor ? (v.costMinor / 10 ** digits).toFixed(digits) : '', taxPct: v.taxRateBps !== undefined ? String(v.taxRateBps / 100) : '', taxMode: v.taxMode ?? 'exclusive', trackStock: v.trackStock })) ?? [{ ...emptyVariant(), barcode: initialBarcode ?? '' }]);
   const [error, setError] = useState<FriendlyError | null>(null);
   const [busy, setBusy] = useState(false);
   const readOnly = !can('catalog:write');
+  const allProducts = useQuery({ queryKey: ['products', 'all'], queryFn: () => api.listAllProducts() });
+  const [focusIdx, setFocusIdx] = useState(0);
+  const announce = useAnnounce();
   const canPrice = can('catalog:price');
   const parsed = variants.map((v) => ({
     price: parseMajor(v.price, currency, locale),
@@ -66,6 +76,10 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
     catch (e) { setPhotoError(describeError(e).message); } finally { setPhotoBusy(false); }
   };
   const save = async () => {
+    for (const [i, v] of variants.entries()) {
+      const block = barcodeBlock(v.barcode, allProducts.data ?? [], v.id, product?.variants.find((x) => x.id === v.id)?.barcode);
+      if (block) { setError({ kind: 'validation', title: 'Check the barcode', message: `Variant ${i + 1} barcode: ${block}`, retryable: false, code: 'barcode_invalid', fieldErrors: {}, details: null }); return; }
+    }
     setBusy(true); setError(null);
     let createdId: string | null = null;
     try {
@@ -96,10 +110,19 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
         catch (e) { toast.show(`Product created, but the photo could not be uploaded: ${describeError(e).message}`, 'danger'); }
       }
       await qc.invalidateQueries({ queryKey: ['products'] }); await qc.invalidateQueries({ queryKey: ['catalog'] });
-      toast.show(product ? 'Product updated' : 'Product created'); onClose();
+      toast.show(product ? 'Product updated' : 'Product created'); onSaved?.(!product); onClose();
     } catch (e) { setError(describeError(e)); } finally { setBusy(false); }
   };
   const upd = (i: number, patch: Partial<VariantDraft>) => setVariants((vs) => vs.map((v, j) => (j === i ? { ...v, ...patch } : v)));
+  // While the form is open a scan fills the barcode of the variant you were last working on.
+  useScanHandler({ modal: true, enabled: open && !readOnly, onScan: (e) => {
+    if (nestedDialogOpen()) return; // a confirmation is on top of the form
+    const i = Math.min(focusIdx, variants.length - 1);
+    const outcome = formScanOutcome(variants[i]?.barcode ?? '', e.code);
+    if (outcome === 'set') { upd(i, { barcode: e.code }); announce(`Barcode ${e.code} filled in for variant ${i + 1}.`); }
+    else if (outcome === 'same') announce('That barcode is already set.');
+    else { const m = `Variant ${i + 1} already has a barcode. Clear it first, or add this one as an alternate code.`; toast.show(m, 'danger'); announce(m, true); }
+  } });
 
   return (
     <Dialog sheet open={open} onClose={onClose} title={product ? 'Edit product' : 'New product'} dismissible={!busy}
@@ -138,12 +161,12 @@ function ProductSheet({ product, categories, open, onClose }: { product: Product
           const profit = netPrice !== null && cVal !== null ? netPrice - cVal : null;
           const marginBps = netPrice !== null && cVal !== null ? calculateMarginBps(netPrice, cVal) : 0;
           return (
-          <fieldset key={v.id ?? `new-${i}`} className="sf-panel" style={{ padding: 16, margin: 0 }}>
+          <fieldset key={v.id ?? `new-${i}`} className="sf-panel" style={{ padding: 16, margin: 0 }} onFocusCapture={() => setFocusIdx(i)}>
             <legend className="sf-label" style={{ padding: '0 6px' }}>Variant {i + 1}</legend>
             <div className="sf-form-grid">
               <Field label="Variant name" required><Input value={v.name} disabled={readOnly} onChange={(e) => upd(i, { name: e.target.value })} /></Field>
               <Field label="SKU" required><Input value={v.sku} disabled={readOnly} onChange={(e) => upd(i, { sku: e.target.value })} /></Field>
-              <Field label="Barcode"><Input value={v.barcode} inputMode="text" disabled={readOnly} onChange={(e) => upd(i, { barcode: e.target.value })} /></Field>
+              <VariantBarcodeField variantId={v.id} value={v.barcode} onChange={(b) => upd(i, { barcode: b })} aliases={aliasesFor(allProducts.data ?? [], v.id, product?.variants.find((x) => x.id === v.id)?.barcodeAliases ?? [])} readOnly={readOnly} canWrite={can('catalog:write')} products={allProducts.data ?? []} onAliasesChanged={() => { void qc.invalidateQueries({ queryKey: ['products'] }); void qc.invalidateQueries({ queryKey: ['catalog'] }); }} />
               <Field label="Unit"><Input value={v.unit} disabled={readOnly} placeholder="pcs, kg, ltr…" onChange={(e) => upd(i, { unit: e.target.value })} /></Field>
               <Field label="Tax code (HSN/SAC)"><Input value={v.taxCode} disabled={readOnly} placeholder="Optional" onChange={(e) => upd(i, { taxCode: e.target.value })} /></Field>
               <Field label={`Price (${currency})`} required error={v.price && parsed[i]!.price === null ? `Use up to ${digits} decimals, e.g. ${formatMoney(123456, currency, locale)}` : undefined}><Input inputMode="decimal" value={v.price} disabled={readOnly || !canPrice} onChange={(e) => upd(i, { price: e.target.value })} /></Field>
@@ -241,12 +264,28 @@ export function Products() {
   const [cat, setCat] = useState('');
   const [editing, setEditing] = useState<Product | null | 'new'>(null);
   const [importing, setImporting] = useState(false);
-  const [labelsOpen, setLabelsOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkCat, setBulkCat] = useState('');
   const [bulkEditor, setBulkEditor] = useState(false);
   const [newCat, setNewCat] = useState<string | null>(null);
   const canWrite = can('catalog:write');
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [seed, setSeed] = useState<{ barcode?: string; returnTo?: string } | null>(null);
+  useEffect(() => { // "Create new product with this code": /products?new=1&barcode=…&return=…
+    if (params.get('new') !== '1' || !canWrite) return;
+    setSeed({ barcode: params.get('barcode')?.slice(0, 80) || undefined, returnTo: safeReturnTo(params.get('return')) ?? undefined });
+    setEditing('new'); setParams({}, { replace: true });
+  }, [params, canWrite, setParams]);
+  useEffect(() => { // /products?focus=<variantId>: open the product that owns that variant (from a scan elsewhere)
+    const focus = params.get('focus');
+    if (!focus || !products.data) return;
+    const match = products.data.find((p) => p.variants.some((v) => v.id === focus));
+    if (match) setEditing(match); else toast.show('That product is no longer in the catalog. It may have been deleted or archived.', 'danger');
+    setParams({}, { replace: true });
+  }, [params, products.data, setParams, toast]);
+  const openScanned = useResolveScan({ onHit: (hit) => setEditing(hit.product) });
+  useScanHandler({ enabled: !editing && !bulkEditor, onScan: (e) => void openScanned(e.code) });
   const catName = useMemo(() => new Map((categories.data ?? []).map((c) => [c.id, c.name])), [categories.data]);
 
   const rows = useMemo(() => {
@@ -271,7 +310,7 @@ export function Products() {
     <div className="page">
       <PageHead title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={
         <div className="row">
-          <Button variant="secondary" icon={<Printer size={18} aria-hidden />} disabled={rows.length === 0} onClick={() => setLabelsOpen(true)}>Print labels</Button>
+          <Button variant="secondary" icon={<Printer size={18} aria-hidden />} disabled={rows.length === 0} onClick={() => { const { ids, truncated } = variantIdsForSelection(products.data ?? [], selected, 200); if (truncated) toast.show('Only the first 200 variants were sent to the labels page. Print the rest in a second batch.'); navigate('/labels', { state: { variantIds: ids } }); }}>Print labels</Button>
           {can('catalog:price') ? <><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => setImporting(true)}>Import Excel / CSV</Button><Button icon={<Plus size={18} aria-hidden />} onClick={() => setEditing('new')}>New product</Button></> : null}
         </div>
       } />
@@ -305,12 +344,13 @@ export function Products() {
             ]} />
         )}</QueryBoundary>
       </Panel>
-      {editing ? <ProductSheet key={editing === 'new' ? 'new' : editing.id} product={editing === 'new' ? null : editing} categories={categories.data ?? []} open onClose={() => setEditing(null)} /> : null}
+      {editing ? <ProductSheet key={editing === 'new' ? 'new' : editing.id} product={editing === 'new' ? null : editing} categories={categories.data ?? []} open initialBarcode={editing === 'new' ? seed?.barcode : undefined}
+        onClose={() => { setEditing(null); setSeed(null); }}
+        onSaved={(created) => { if (created && seed?.barcode && seed.returnTo) { useLinkPrompt.getState().setReplay({ code: seed.barcode, path: seed.returnTo.split('?')[0]! }); navigate(seed.returnTo); } }} /> : null}
       <ImportDialog categories={categories.data ?? []} open={importing} onClose={() => setImporting(false)} />
       <Dialog open={newCat !== null} onClose={() => setNewCat(null)} title="New category" footer={<><Button variant="secondary" onClick={() => setNewCat(null)}>Cancel</Button><Button disabled={!newCat?.trim()} onClick={async () => { try { await api.createCategory(newCat!.trim()); await qc.invalidateQueries({ queryKey: ['categories'] }); setNewCat(null); } catch (e) { toast.show(describeError(e).message, 'danger'); } }}>Create</Button></>}>
         <Field label="Category name"><Input value={newCat ?? ''} onChange={(e) => setNewCat(e.target.value)} data-autofocus /></Field>
       </Dialog>
-      {labelsOpen ? <BarcodeLabelStudio products={selected.size ? (products.data ?? []).filter(p => selected.has(p.id)) : rows} onClose={() => setLabelsOpen(false)} /> : null}
       {bulkEditor ? <BulkCatalogEditor products={(products.data ?? []).filter(p=>selected.has(p.id))} categories={categories.data ?? []} onClose={()=>setBulkEditor(false)} onDone={async()=>{await Promise.all([qc.invalidateQueries({queryKey:['products']}),qc.invalidateQueries({queryKey:['catalog']})]);setSelected(new Set());}}/> : null}
     </div>
   );

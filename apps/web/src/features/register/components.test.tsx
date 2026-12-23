@@ -1,49 +1,15 @@
-import { act, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StorefrontApiError } from '../../lib/api';
 import { ErrorPanel } from '../../components/QueryBoundary';
 import { giftReceiptText, receiptText } from '../../lib/receipt-text';
 import { useCart } from '../../state/cart';
 import { cashSuggestions } from './PayDialog';
-import { useScanner } from './useScanner';
 import { quantityAllowed, knownQuantityLimit } from './quantity';
 import { buildScanIndex, indexedExactMatches } from '../../lib/fuzzy';
 import {normalizeFavorites,toggleFavorite,canAcceptRegisterInput,moveFavorite,orderedFavorites} from './interaction';
 import type { Receipt } from '../../api';
-
-function ScannerHarness({ onScan }: { onScan: (c: string) => void }) {
-  useScanner({ enabled: true, onScan });
-  const [v, setV] = useState('');
-  return <><button>btn</button><input aria-label="field" value={v} onChange={(e) => setV(e.target.value)} /></>;
-}
-const key = (k: string) => act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
-
-describe('useScanner', () => {
-  it('emits a code typed quickly and finished with Enter', () => {
-    const onScan = vi.fn(); render(<ScannerHarness onScan={onScan} />);
-    for (const c of '8901234') key(c);
-    key('Enter');
-    expect(onScan).toHaveBeenCalledWith('8901234');
-  });
-  it('does not emit stale buffers or capture modal input',()=>{
-    const onScan=vi.fn();render(<ScannerHarness onScan={onScan}/>);
-    let now=10;const clock=vi.spyOn(performance,'now').mockImplementation(()=>now);
-    try{for(const c of '123456')key(c);now+=1000;key('Enter');expect(onScan).not.toHaveBeenCalled();
-      const modal=document.createElement('div');modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');document.body.append(modal);
-      try{for(const c of '123456')key(c);key('Enter');expect(onScan).not.toHaveBeenCalled();}finally{modal.remove();}
-    }finally{clock.mockRestore();}
-  });
-  it('ignores short buffers and keystrokes inside inputs', async () => {
-    const onScan = vi.fn(); render(<ScannerHarness onScan={onScan} />);
-    for (const c of '12') key(c);
-    key('Enter');
-    expect(onScan).not.toHaveBeenCalled();
-    await userEvent.setup().type(screen.getByLabelText('field'), '123456{Enter}');
-    expect(onScan).not.toHaveBeenCalled();
-  });
-});
 
 describe('cash suggestions', () => {
   it('offers round-up amounts above the total only', () => {
