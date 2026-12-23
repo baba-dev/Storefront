@@ -30,27 +30,25 @@ test.describe('live mode against the real client (API mocked at the network edge
   });
 
   test('full journey: sign in → onboarding → import → open shift → sell → receipt → order → close shift', async ({ page }) => {
-    const api = createMockApi({ orgOnly: true }); await api.install(page);
+    const api = createMockApi({ hasOrg: true, noProducts: true }); await api.install(page);
     await page.goto('/signin');
     await page.getByLabel('Email').fill('owner@example.test');
     await page.getByLabel('Password').fill('correct horse battery');
     await page.getByRole('button', { name: 'Sign in' }).click();
-    // new owner without an organization/store is sent to the wizard
-    await expect(page.getByRole('heading', { name: /Welcome, Olive/ })).toBeVisible();
-    await page.getByLabel('Business name').fill('Mock Shop');
+    // a brand-new owner (no products or orders) is sent into guided setup instead of the dashboard
+    await expect(page.getByRole('heading', { name: "Let's make it yours" })).toBeVisible();
     await page.getByRole('button', { name: 'Continue' }).click();
-    await expect(page.getByRole('heading', { name: 'Tax configuration' })).toBeVisible(); // tax is read-only in the wizard now
+    await expect(page.getByRole('heading', { name: 'Tax and rounding' })).toBeVisible();
     await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByLabel(/Store name/).fill('Main');
-    await page.getByRole('button', { name: 'Create store' }).click();
-    await page.getByLabel(/Register name/).fill('Till 1');
-    await page.getByRole('button', { name: 'Create register' }).click();
+    await page.getByRole('button', { name: /Import a spreadsheet/ }).click();
     await page.getByRole('button', { name: 'Use example' }).click();
     await page.getByRole('button', { name: 'Preview import' }).click();
     await expect(page.getByText('2 ready, 0 with problems.')).toBeVisible();
     await page.getByRole('button', { name: 'Import 2 products' }).click();
     await page.getByLabel(/Opening cash/).fill('100');
-    await page.getByRole('button', { name: /Open shift/ }).click();
+    await page.getByRole('button', { name: 'Open register' }).click();
+    await expect(page.getByRole('heading', { name: "You're ready to sell" })).toBeVisible();
+    await page.getByRole('button', { name: 'Ring your first sale' }).click();
 
     // Register shows paged products from the (mock) server
     await expect(page.getByRole('searchbox', { name: /Search products/ })).toBeVisible();

@@ -13,7 +13,7 @@ const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}
 
 export const GOOD_TOKEN = 'g'.repeat(40);
 export type MockOptions = { noStorage?: boolean; twoStores?: boolean; unverified?: boolean; plan?: { stores: number; registers: number; products: number };
-  user?: { id: string; email: string; password: string; name: string }; status501?: boolean; hasOrg?: boolean; /** Registered business with no store yet (what real sign-up produces before onboarding). */ orgOnly?: boolean;
+  user?: { id: string; email: string; password: string; name: string }; status501?: boolean; hasOrg?: boolean; /** With `hasOrg`: skip the seeded mug so the business is brand new (what a fresh sign-up produces). */ noProducts?: boolean; /** Registered business with no store yet (what real sign-up produces before onboarding). */ orgOnly?: boolean;
   /** Extra catalog products (named `Bulk item 0001…`, barcode `2000000000NNN`) seeded after the default mug. */ extraProducts?: number;
   /** When set, unfiltered paged `/pos/bootstrap` honors `limit`/`cursor` with this page size. */ bootstrapPageSize?: number;
   /** Delay applied to every bootstrap page after the first. */ bootstrapPageDelayMs?: number;
@@ -41,7 +41,7 @@ export function createMockApi(opts: MockOptions = {}) {
     checkoutCalls: 0, dropNextCheckoutResponse: false, seq: 100,
     bootstrapFailAfterPages: opts.bootstrapFailAfterPages as number | undefined,
   };
-  if (opts.hasOrg) addProduct('Mock mug', 'MUG-1', '4006381333931', 1000);
+  if (opts.hasOrg && !opts.noProducts) addProduct('Mock mug', 'MUG-1', '4006381333931', 1000);
   if (opts.hasOrg) for (let i = 1; i <= (opts.extraProducts ?? 0); i++) { const n = String(i).padStart(4, '0'); addProduct(`Bulk item ${n}`, `BULK-${n}`, `2000000000${String(i).padStart(3, '0')}`, 500); }
 
   function addProduct(name: string, sku: string, barcode: string, priceMinor: number) {
@@ -79,6 +79,18 @@ export function createMockApi(opts: MockOptions = {}) {
     if (path === '/organization' && method === 'PATCH') { s.org = { id: u(1), name: 'Mock Shop', currency: 'USD', locale: 'en-US', ...(s.org ?? {}), ...body }; return json(route, 200, { data: s.org }); }
     if (path === '/stores' && method === 'GET') return json(route, 200, { data: s.stores, page: { cursor: null } });
     if (path === '/stores' && method === 'POST') { const st = { id: u(10), active: true, ...body }; s.stores.push(st); return json(route, 201, { data: st }); }
+    const stPatch = path.match(/^\/stores\/([^/]+)$/);
+    if (stPatch && method === 'PATCH') { const st = s.stores.find((x) => x.id === stPatch[1]); if (!st) return err(route, 404, 'NOT_FOUND', 'Store not found.'); Object.assign(st, body); return json(route, 200, { data: st }); }
+    const rgPatch = path.match(/^\/registers\/([^/]+)$/);
+    if (rgPatch && method === 'PATCH') { const r = s.registers.find((x) => x.id === rgPatch[1]); if (!r) return err(route, 404, 'NOT_FOUND', 'Register not found.'); Object.assign(r, body); return json(route, 200, { data: r }); }
+    if (path === '/products' && method === 'POST') { // the live client sends the first variant flattened into the product body
+      const pid = u(500 + s.products.length); const vid = u(600 + s.products.length);
+      const v = { id: vid, productId: pid, name: body.variantName ?? 'Default', sku: body.sku, barcode: body.barcode ?? '', priceMinor: body.priceMinor, currency: body.currency, taxRateBps: body.taxRateBps ?? 0, trackStock: true } as unknown as Variant;
+      s.products.push({ id: pid, name: body.name as string, categoryId: null, active: true, variants: [v] }); s.stock.set(vid, 0);
+      return json(route, 201, { data: { id: pid, variantId: vid } });
+    }
+    const vPatch = path.match(/^\/variants\/([^/]+)$/);
+    if (vPatch && method === 'PATCH') { const v = s.products.flatMap((p) => p.variants).find((x) => x.id === vPatch[1]); if (!v) return err(route, 404, 'NOT_FOUND', 'Variant not found.'); Object.assign(v, body); return json(route, 200, { data: v }); }
     if (path === '/registers' && method === 'GET') return json(route, 200, { data: s.registers, page: { cursor: null } });
     if (path === '/registers' && method === 'POST') { const r = { id: u(20), active: true, ...body }; s.registers.push(r); return json(route, 201, { data: r }); }
     if (path === '/billing/plan') return json(route, 200, { data: { plan: 'free', limits: { stores: 1, registers: 1, products: 500 }, usage: opts.plan ?? { stores: s.stores.length, registers: s.registers.length, products: s.products.length }, providerConnected: false } });

@@ -39,3 +39,5 @@
 .ob-checklist li a:hover { border-color: var(--brand); color: var(--brand); }
 .ob-dismiss { min-width: 44px; min-height: 44px; display: grid; place-items: center; border-radius: 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .ob-dismiss:hover { background: var(--surface-soft); }
+.ob-card h2 + p { margin: 8px 0 0; line-height: 1.5; }
+.ob-card > p.muted:first-child { margin: 0; font-size: 13.5px; }
