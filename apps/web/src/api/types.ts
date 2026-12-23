@@ -45,6 +45,7 @@ export type Variant = {
   isBundle?:boolean;
   selectedSerialItem?: {id:Id;identifier:string;kind:'serial'|'imei';warrantyMonths:number};
 };
+export type BulkBarcodeResult = { variantId: Id; status: 'generated' | 'already_has_code' | 'inactive' | 'not_found' | 'failed'; barcode?: string };
 export type Product = {
   id: Id; name: string; categoryId?: Id | null; brand?: string | null; description?: string | null; imageUrl?: string | null; active: boolean;
   variants: Variant[];
@@ -320,6 +321,8 @@ export interface Api {
   updateProduct(id: Id, body: Partial<Pick<Product, 'name' | 'categoryId' | 'brand' | 'description' | 'active'>>): Promise<Product>;
   createVariant(body: { productId: Id } & Omit<Variant, 'id' | 'productId'>): Promise<Variant>;
   generateVariantBarcode(id: Id): Promise<{ barcode: string }>;
+  /** 1–100 variants per call. Never changes a variant that already has a primary code; each id gets its own status. */
+  generateVariantBarcodes(variantIds: Id[]): Promise<BulkBarcodeResult[]>;
   addVariantBarcodeAlias(id: Id, barcode: string, format: 'auto'|'ean13'|'upca'|'ean8'|'code128'): Promise<{barcode:string}>;
   removeVariantBarcodeAlias(id: Id, barcode: string): Promise<{barcode:string}>;
   updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'costMinor' | 'unit' | 'taxCode' | 'taxRateBps' | 'taxMode' | 'trackStock'>>): Promise<Variant>;

@@ -12,7 +12,7 @@ import { generateStoreCode } from '../../lib/scan/store-code';
 import { StorefrontApiError } from '../../lib/api';
 import type { CatalogImportProductInput } from '@storefront/contracts';
 import type {
-  Api, AuditLogEntry, BundleDefinition, CashierReportRow, CatalogBulkPreviewRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
+  Api, AuditLogEntry, BulkBarcodeResult, BundleDefinition, CashierReportRow, CatalogBulkPreviewRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
   RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, SerialItem, InventoryBatch, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
@@ -267,6 +267,20 @@ export const demoApi: Api = {
       if (!allVariants().some(({ v }) => [v.barcode,v.sku,...(v.barcodeAliases??[])].some(c=>c&&scanCodeKey(c)===scanCodeKey(code)))) { hit.v.barcode = code; return { barcode: code }; }
     }
     return fail(409, 'CONFLICT', 'Unable to allocate a barcode. Retry.');
+  }, 'catalog:write'),
+  generateVariantBarcodes: (ids) => run((): BulkBarcodeResult[] => {
+    if (ids.length < 1 || ids.length > 100) fail(400, 'VALIDATION_ERROR', 'Send between 1 and 100 variants at a time.');
+    return [...new Set(ids)].map((variantId): BulkBarcodeResult => {
+      const hit = findVariant(variantId);
+      if (!hit) return { variantId, status: 'not_found' };
+      if (!hit.p.active) return { variantId, status: 'inactive' };
+      if (hit.v.barcode) return { variantId, status: 'already_has_code', barcode: hit.v.barcode };
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = generateStoreCode();
+        if (!allVariants().some(({ v }) => [v.barcode, v.sku, ...(v.barcodeAliases ?? [])].some((c) => c && scanCodeKey(c) === scanCodeKey(code)))) { hit.v.barcode = code; return { variantId, status: 'generated', barcode: code }; }
+      }
+      return { variantId, status: 'failed' };
+    });
   }, 'catalog:write'),
   updateVariant: (idv, body) => run(() => { const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found'); Object.assign(hit.v, body); return hit.v as Variant; }, 'catalog:write'),
   findVariantByCode: (code,storeId) => run(() => {const serial=db.serialItems?.find(s=>s.identifier.toUpperCase()===code.trim().toUpperCase()&&s.status==='in_stock'&&(!storeId||s.storeId===storeId));if(serial){const found=findVariant(serial.variantId);return found?{...found.v,trackingMode:'serial' as const,selectedSerialItem:{id:serial.id,identifier:serial.identifier,kind:serial.kind,warrantyMonths:serial.warrantyMonths}}:null;}const matches=allVariants().filter(({v})=>[v.barcode,v.sku,...(v.barcodeAliases??[])].some(c=>c&&scanCodeKey(c)===scanCodeKey(code)));if(matches.length>1)return null;if(matches.length===1)return matches[0]!.v;if(/^2\d{12}$/.test(code)){const sum=[...code.slice(0,12)].reduce((n,ch,i)=>n+Number(ch)*(i%2===0?1:3),0);if((10-sum%10)%10===Number(code[12])){const plu=code.slice(2,7),quantity=Number(code.slice(7,12)),found=allVariants().find(({v})=>v.scalePlu===plu&&v.measurementMode==='weighted');if(found&&quantity>0&&quantity%(found.v.quantityStep??1)===0)return {...found.v,selectedQuantity:quantity};}}return null;}, 'catalog:read'),
