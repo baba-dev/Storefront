@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -186,16 +186,20 @@ describe('Toast action', () => {
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('alert')).toBeNull();
   });
-  it('a toast that offers an action stays until it is dismissed or used (people need time to react)', () => {
+  it('a toast with an action lasts 15 s, and pauses while hovered or focused so slow readers can act', () => {
     vi.useFakeTimers();
     try {
-      function Trigger() { const t = useToast(); return <button onClick={() => { t.show('Not in catalog', 'danger', { action: { label: 'Link…', onClick: () => undefined } }); t.show('Plain note'); }}>go</button>; }
+      function Trigger() { const t = useToast(); return <button onClick={() => t.show('Not in catalog', 'danger', { action: { label: 'Link…', onClick: () => undefined } })}>go</button>; }
       render(<ToastProvider><Trigger /></ToastProvider>);
       act(() => { screen.getByText('go').click(); });
+      const alert = screen.getByRole('alert');
+      act(() => { vi.advanceTimersByTime(14_000); });
+      expect(screen.getByRole('button', { name: 'Link…' })).toBeInTheDocument();
+      fireEvent.mouseEnter(alert);
       act(() => { vi.advanceTimersByTime(120_000); });
       expect(screen.getByRole('button', { name: 'Link…' })).toBeInTheDocument();
-      expect(screen.queryByText('Plain note')).toBeNull();
-      act(() => { screen.getAllByRole('button', { name: 'Dismiss notification' })[0]!.click(); });
+      fireEvent.mouseLeave(alert);
+      act(() => { vi.advanceTimersByTime(16_000); });
       expect(screen.queryByRole('button', { name: 'Link…' })).toBeNull();
     } finally { vi.useRealTimers(); }
   });
