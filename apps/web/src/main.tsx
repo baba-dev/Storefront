@@ -6,6 +6,7 @@ import { AnnouncerProvider, ToastProvider } from '@storefront/ui';
 import '@storefront/ui/styles.css';
 import './app.css';
 import './polish.css';
+import './features/onboarding/onboarding.css';
 import { App } from './App';
 import { CustomerDisplayScreen } from './features/register/CustomerDisplay';
 import { SharedReceiptScreen } from './features/register/SharedReceipt';
