@@ -11,6 +11,8 @@ import { addDays, formatDateTime, isoDay } from '../../lib/format';
 import type { Order } from '../../api';
 import { statusTone } from './Orders';
 import { canAccess } from '../../state/permissions';
+import { GettingStarted, type GettingStartedItem } from '../onboarding/GettingStarted';
+import { settingsHref } from '../onboarding/progress';
 
 export function Overview() {
   const { api, me, workspace, can, mode } = useSession();
@@ -34,11 +36,19 @@ export function Overview() {
   const byDay = new Map((summary.data?.byDay ?? []).map((d) => [d.date, d.amountMinor]));
   const max = Math.max(1, ...days.map((d) => byDay.get(d) ?? 0));
   const store = me?.stores.find((s) => s.id === storeId);
+  // Team and printer can't be detected cheaply, so they stay pending until dismissed. Email verification has its own banner.
+  const checklist: GettingStartedItem[] = products.data && me?.organization ? [
+    { id: 'products', done: products.data.length > 0, label: 'Add your products', to: '/products' },
+    { id: 'receipts', done: !!me.organization.receiptTemplate, label: 'Polish your receipts', to: settingsHref('receipt') },
+    { id: 'team', done: false, label: 'Invite your team', to: settingsHref('team') },
+    { id: 'printer', done: false, label: 'Pair a receipt printer', to: settingsHref('prefs') },
+  ] : [];
 
   return (
     <div className="page">
       <PageHead eyebrow={store?.name} title={`Good to see you${me ? `, ${me.user.name.split(' ')[0]}` : ''}`} subtitle={mode === 'demo' ? "Your sample store at a glance. Explore, try things, make it yours." : "Your store at a glance. Sales, stock and the day ahead."}
         actions={<><Link className="sf-btn sf-btn-secondary" to="/products"><Package size={18} aria-hidden />Add product</Link><Link className="sf-btn sf-btn-primary" to="/pos"><ScanBarcode size={18} aria-hidden />Open register</Link></>} />
+      {mode === 'live' && me?.role === 'owner' && me.organization ? <GettingStarted items={checklist} orgId={me.organization.id} /> : null}
       <section className="merchant-welcome" aria-label="Your workspace">
         <div><span className="eyebrow">READY WHEN YOU ARE</span><h2>A new day. A world of possibility.</h2><p>Keep your counter moving and your business in view.</p><Link className="welcome-link" to="/pos">Go to your register <ArrowUpRight size={16} aria-hidden /></Link></div>
         <img src="/artwork/obsidian-retail.svg" alt="" width="180" height="270" loading="lazy" />

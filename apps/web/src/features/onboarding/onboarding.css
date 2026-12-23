@@ -29,3 +29,13 @@
   .ob-ribbon li span:last-child { display: none; }
   .ob-ribbon li[aria-current="step"] span:last-child { display: inline; }
 }
+
+/* Dashboard "Getting started" checklist */
+.ob-checklist { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; border-radius: 16px; background: var(--brand-soft); border: 1px solid var(--line); }
+.ob-checklist header { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.ob-checklist h2 { font-size: 17px; margin: 2px 0 0; }
+.ob-checklist ul { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; flex-wrap: wrap; }
+.ob-checklist li a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--text, inherit); font-weight: 600; font-size: 13.5px; text-decoration: none; }
+.ob-checklist li a:hover { border-color: var(--brand); color: var(--brand); }
+.ob-dismiss { min-width: 44px; min-height: 44px; display: grid; place-items: center; border-radius: 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.ob-dismiss:hover { background: var(--surface-soft); }
