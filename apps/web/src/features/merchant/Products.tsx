@@ -1,3 +1,5 @@
+import { variantIdsForSelection } from '../labels/labels-model';
+import { nestedDialogOpen } from '../register/interaction';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -114,6 +116,7 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
   const upd = (i: number, patch: Partial<VariantDraft>) => setVariants((vs) => vs.map((v, j) => (j === i ? { ...v, ...patch } : v)));
   // While the form is open a scan fills the barcode of the variant you were last working on.
   useScanHandler({ modal: true, enabled: open && !readOnly, onScan: (e) => {
+    if (nestedDialogOpen()) return; // a confirmation is on top of the form
     const i = Math.min(focusIdx, variants.length - 1);
     const outcome = formScanOutcome(variants[i]?.barcode ?? '', e.code);
     if (outcome === 'set') { upd(i, { barcode: e.code }); announce(`Barcode ${e.code} filled in for variant ${i + 1}.`); }
@@ -278,9 +281,9 @@ export function Products() {
     const focus = params.get('focus');
     if (!focus || !products.data) return;
     const match = products.data.find((p) => p.variants.some((v) => v.id === focus));
-    if (match) setEditing(match);
+    if (match) setEditing(match); else toast.show('That product is no longer in the catalog. It may have been deleted or archived.', 'danger');
     setParams({}, { replace: true });
-  }, [params, products.data, setParams]);
+  }, [params, products.data, setParams, toast]);
   const openScanned = useResolveScan({ onHit: (hit) => setEditing(hit.product) });
   useScanHandler({ enabled: !editing && !bulkEditor, onScan: (e) => void openScanned(e.code) });
   const catName = useMemo(() => new Map((categories.data ?? []).map((c) => [c.id, c.name])), [categories.data]);
@@ -307,7 +310,7 @@ export function Products() {
     <div className="page">
       <PageHead title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={
         <div className="row">
-          <Button variant="secondary" icon={<Printer size={18} aria-hidden />} disabled={rows.length === 0} onClick={() => navigate('/labels', { state: { variantIds: selected.size ? (products.data ?? []).filter((p) => selected.has(p.id)).flatMap((p) => p.variants.map((v) => v.id)).slice(0, 50) : [] } })}>Print labels</Button>
+          <Button variant="secondary" icon={<Printer size={18} aria-hidden />} disabled={rows.length === 0} onClick={() => { const { ids, truncated } = variantIdsForSelection(products.data ?? [], selected, 200); if (truncated) toast.show('Only the first 200 variants were sent to the labels page. Print the rest in a second batch.'); navigate('/labels', { state: { variantIds: ids } }); }}>Print labels</Button>
           {can('catalog:price') ? <><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => setImporting(true)}>Import Excel / CSV</Button><Button icon={<Plus size={18} aria-hidden />} onClick={() => setEditing('new')}>New product</Button></> : null}
         </div>
       } />

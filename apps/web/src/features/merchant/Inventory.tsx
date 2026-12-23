@@ -15,6 +15,7 @@ import { StorefrontApiError } from '../../lib/api';
 import { minorDigits, parseMajor } from '../../lib/money';
 import { isOutcomeUnknown } from '../../state/sales-queue';
 import { useScanHandler } from '../../lib/scan/ScanProvider';
+import { useStockScanFallback } from './useStockScanFallback';
 import { useResolveScan } from '../../lib/scan/useCatalogResolver';
 import { InventoryCounts } from './InventoryCounts';
 import { InventoryReorder } from './InventoryReorder';
@@ -396,6 +397,7 @@ function ValuationTab({ storeId }: { storeId: string }) {
 export function Inventory() {
   const { workspace, me, can } = useSession();
   const [tab, setTab] = useState('stock');
+  useStockScanFallback(tab, setTab);
   const [trackingTab,setTrackingTab]=useState('serials');
   const storeId = workspace.storeId;
   const showValuation = can('reports:read') || can('catalog:price');

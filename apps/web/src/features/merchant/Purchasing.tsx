@@ -1,3 +1,4 @@
+import { nestedDialogOpen } from '../register/interaction';
 import { useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
@@ -138,13 +139,14 @@ function PurchaseOrderDialog({ id, onClose }: { id: string; onClose: () => void 
   const scanReceive = useResolveScan({ onHit: (hit) => {
     const d = po.data;
     if (!d) return;
-    const r = receiveScan(d.items, recvRef.current, hit.variant.id);
+    const r = receiveScan(d.items, recvRef.current, hit.variant.id, hit.variant.measurementMode === 'weighted');
     if (r.kind === 'not-on-order') { toast.show(`${hit.product.name} is not on this order. Nothing was changed.`, 'danger'); announce(`${hit.product.name} is not on this order.`, true); return; }
+    if (r.kind === 'weighed') { const m = `${hit.product.name} is received by weight. Type the quantity on its line.`; toast.show(m, 'danger'); announce(m, true); return; }
     if (r.kind === 'full') { toast.show(`${hit.product.name} is already fully received.`, 'danger'); announce(`${hit.product.name} is already fully received.`, true); return; }
     setRecv(r.recv); announce(`${hit.product.name}: receiving ${r.recv[r.itemId]}.`);
   } });
   // The receiving dialog owns scanning while it is open (modal), so the page behind never reacts.
-  useScanHandler({ modal: true, enabled: !!po.data && canScanReceive({ status: po.data.status, writable, unknown, busy }), onScan: (e) => void scanReceive(e.code) });
+  useScanHandler({ modal: true, enabled: !!po.data && canScanReceive({ status: po.data.status, writable, unknown, busy }), onScan: (e) => { if (!nestedDialogOpen()) void scanReceive(e.code); } });
 
   const submit = async (detail: PurchaseOrderDetail) => {
     const items = detail.items.map((l) => ({ itemId: l.id, quantity: Math.floor(Number(recv[l.id] ?? 0)) })).filter((x) => x.quantity > 0);

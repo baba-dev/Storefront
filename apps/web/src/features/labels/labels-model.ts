@@ -40,3 +40,9 @@ export function paginate(queue: LabelItem[], preset: Preset): LabelItem[][] {
 }
 
 export const isLegacyStoreCode = (code: string | null | undefined): boolean => !!code && classifyCode(code).kind === 'legacy-store';
+
+/** Variant ids of the selected products, capped at what the labels page accepts from a handoff. */
+export function variantIdsForSelection(products: readonly Pick<Product, 'id' | 'variants'>[], selected: ReadonlySet<string>, max = LABEL_LIMIT): { ids: string[]; truncated: boolean } {
+  const all = products.filter((p) => selected.has(p.id)).flatMap((p) => p.variants.map((v) => v.id));
+  return { ids: all.slice(0, max), truncated: all.length > max };
+}

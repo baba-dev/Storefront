@@ -34,6 +34,10 @@ describe('receiveScan', () => {
     const r = receiveScan(items, { l1: '1' }, 'v-other');
     expect(r).toEqual({ kind: 'not-on-order', recv: { l1: '1' } });
   });
+  it('does not guess a quantity for a weighed item: the person types the received weight', () => {
+    expect(receiveScan(items, { l1: '1' }, 'v1', true)).toEqual({ kind: 'weighed', itemId: 'l1', recv: { l1: '1' } });
+    expect(receiveScan(items, {}, 'v-other', true).kind).toBe('not-on-order');
+  });
   it('treats a line that was fully received earlier as complete', () => {
     expect(receiveScan([{ id: 'l9', variantId: 'v9', quantity: 2, receivedQuantity: 2 }], {}, 'v9').kind).toBe('full');
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Product, Variant } from '../../api';
-import { LABEL_LIMIT, PRESETS, buildQueue, isLegacyStoreCode, labelProblem, paginate, type LabelItem } from './labels-model';
+import { LABEL_LIMIT, PRESETS, buildQueue, isLegacyStoreCode, labelProblem, paginate, variantIdsForSelection, type LabelItem } from './labels-model';
 
 const item = (id: string, barcode: string | null): LabelItem => ({
   product: { id: 'p' + id, name: 'P' + id, active: true, variants: [] } as unknown as Product,
@@ -62,5 +62,20 @@ describe('isLegacyStoreCode', () => {
     expect(isLegacyStoreCode('4006381333931')).toBe(false);
     expect(isLegacyStoreCode('SF7K4Q9M2XB')).toBe(false);
     expect(isLegacyStoreCode(null)).toBe(false);
+  });
+});
+
+describe('variantIdsForSelection', () => {
+  const products = Array.from({ length: 3 }, (_, i) => ({ id: 'p' + i, variants: Array.from({ length: 100 }, (_, j) => ({ id: `v${i}-${j}` })) })) as never;
+  it('lists every variant of the selected products, in catalog order', () => {
+    const r = variantIdsForSelection(products, new Set(['p1']), 200);
+    expect(r.ids).toHaveLength(100); expect(r.ids[0]).toBe('v1-0'); expect(r.truncated).toBe(false);
+  });
+  it('caps at the handoff limit and says so', () => {
+    const r = variantIdsForSelection(products, new Set(['p0', 'p1', 'p2']), 200);
+    expect(r.ids).toHaveLength(200); expect(r.truncated).toBe(true);
+  });
+  it('an empty selection hands over nothing', () => {
+    expect(variantIdsForSelection(products, new Set(), 200)).toEqual({ ids: [], truncated: false });
   });
 });

@@ -3,12 +3,14 @@ import type { InventoryCountLine, PurchaseOrderLine } from '../../api';
 export type ReceiveScan =
   | { kind: 'added'; itemId: string; recv: Record<string, string> }
   | { kind: 'full'; itemId: string; recv: Record<string, string> }
+  | { kind: 'weighed'; itemId: string; recv: Record<string, string> }
   | { kind: 'not-on-order'; recv: Record<string, string> };
 
 /** One scanned unit received against a purchase order line, never beyond what is still outstanding. */
-export function receiveScan(items: readonly Pick<PurchaseOrderLine, 'id' | 'variantId' | 'quantity' | 'receivedQuantity'>[], recv: Record<string, string>, variantId: string): ReceiveScan {
+export function receiveScan(items: readonly Pick<PurchaseOrderLine, 'id' | 'variantId' | 'quantity' | 'receivedQuantity'>[], recv: Record<string, string>, variantId: string, weighed = false): ReceiveScan {
   const line = items.find((l) => l.variantId === variantId);
   if (!line) return { kind: 'not-on-order', recv };
+  if (weighed) return { kind: 'weighed', itemId: line.id, recv };
   const current = Math.max(0, Math.floor(Number(recv[line.id] ?? 0)) || 0);
   if (line.quantity - line.receivedQuantity <= 0 || current >= line.quantity - line.receivedQuantity) return { kind: 'full', itemId: line.id, recv };
   return { kind: 'added', itemId: line.id, recv: { ...recv, [line.id]: String(current + 1) } };
