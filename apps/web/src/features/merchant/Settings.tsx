@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router';
+import { parseSettingsTab } from '../onboarding/progress';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { KeyRound, Monitor, Moon, Plus, Printer, Sun } from 'lucide-react';
 import { Banner, Button, DataGrid, Dialog, EmptyState, Field, Input, Panel, Select, StatusBadge, Switch, Tabs, Textarea, useToast } from '@storefront/ui';
@@ -391,7 +393,11 @@ function DemoTools() {
 
 export function Settings() {
   const { me, mode } = useSession();
-  const [tab, setTab] = useState('business');
+  const [params, setParams] = useSearchParams();
+  const [tab, setTabState] = useState<string>(() => parseSettingsTab(params.get('tab')) ?? 'business');
+  /** Deep-linkable tabs mirror into ?tab= so onboarding (and bookmarks) can open them directly. */
+  const setTab = (id: string) => { setTabState(id); setParams(parseSettingsTab(id) ? { tab: id } : {}, { replace: true }); };
+  useEffect(() => { const next = parseSettingsTab(params.get('tab')); if (next) setTabState(next); }, [params]);
   if (!me?.organization) return <div className="page"><EmptyState title="Finish setup first">Create your business and first store to unlock settings.</EmptyState></div>;
   const org = me.organization;
   return (
