@@ -36,7 +36,7 @@ for (const vp of VIEWPORTS) {
     });
     test('back-office screens do not overflow', async ({ page }) => {
       await enterDemo(page);
-      for (const path of ['/', '/orders', '/products', '/labels', '/inventory', '/customers', '/reports', '/settings', '/integrations']) {
+      for (const path of ['/', '/orders', '/products', '/barcodes', '/labels', '/inventory', '/customers', '/reports', '/settings', '/integrations']) {
         await page.goto(path);
         await expect(page.locator('main h1, main h2').first()).toBeVisible();
         expect(await noHorizontalScroll(page), `overflow on ${path}`).toBe(true);
@@ -64,7 +64,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.waitForTimeout(450); // let the dialog's entrance animation finish: axe samples colours mid-fade otherwise
       await scan(page, 'payment dialog');
       await page.keyboard.press('Escape');
-      for (const [path, label] of [['/', 'overview'], ['/orders', 'orders'], ['/products', 'products'], ['/labels', 'labels'], ['/inventory', 'inventory'], ['/customers', 'customers'], ['/purchasing', 'purchasing'], ['/reports', 'reports'], ['/settings', 'settings'], ['/integrations', 'integrations'], ['/gallery', 'gallery'], ['/recover', 'recover'], ['/reset-password?token=' + 'a'.repeat(40) + '&email=a%40b.test', 'reset password'], ['/verify-email?token=' + 'a'.repeat(40) + '&email=a%40b.test', 'verify email']] as const) {
+      for (const [path, label] of [['/', 'overview'], ['/orders', 'orders'], ['/products', 'products'], ['/barcodes', 'barcodes'], ['/labels', 'labels'], ['/inventory', 'inventory'], ['/customers', 'customers'], ['/purchasing', 'purchasing'], ['/reports', 'reports'], ['/settings', 'settings'], ['/integrations', 'integrations'], ['/gallery', 'gallery'], ['/recover', 'recover'], ['/reset-password?token=' + 'a'.repeat(40) + '&email=a%40b.test', 'reset password'], ['/verify-email?token=' + 'a'.repeat(40) + '&email=a%40b.test', 'verify email']] as const) {
         await page.goto(path);
         await expect(page.locator('main h1, h1').first()).toBeVisible();
         await scan(page, label);

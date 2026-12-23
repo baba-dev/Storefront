@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnnouncerProvider, ToastProvider } from '@storefront/ui';
 import { ScanProvider, useScan } from '../../lib/scan/ScanProvider';
@@ -20,11 +20,12 @@ const api = { listAllProducts: vi.fn(async () => products), findVariantByCode: v
 let perms = new Set(['catalog:read', 'catalog:write']);
 vi.mock('../../state/session', () => ({ useSession: () => ({ api, can: (p: string) => perms.has(p), mode: 'demo', workspace: { storeId: 's1', registerId: null }, me: { organization: { currency: 'INR', locale: 'en' } } }) }));
 
+function Where() { const l = useLocation(); return <output aria-label="location">{l.pathname}</output>; }
 function Scanner({ code }: { code: string }) { const { dispatch } = useScan(); return <button onClick={() => dispatch(code, 'wedge')}>scan {code}</button>; }
 const setup = (state?: unknown, extra?: string) => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={qc}><AnnouncerProvider><ToastProvider><ScanProvider><MemoryRouter initialEntries={[{ pathname: '/labels', state }]}>
-    <Labels /><Scanner code="4006381333931" /><Scanner code="9780306406157" /><Scanner code="5012345678900" /><Scanner code="SERVER-ONLY" /><Scanner code="BROKEN" />{extra}
+    <Labels /><Scanner code="4006381333931" /><Scanner code="9780306406157" /><Scanner code="5012345678900" /><Scanner code="SERVER-ONLY" /><Scanner code="BROKEN" />{extra}<Where />
   </MemoryRouter></ScanProvider></ToastProvider></AnnouncerProvider></QueryClientProvider>);
 };
 const rows = () => within(screen.getByRole('list'));
@@ -48,15 +49,16 @@ describe('Labels page', () => {
     await u.selectOptions(screen.getByRole('combobox', { name: /show/i }), 'legacy');
     expect(rows().getByText('Old jar')).toBeInTheDocument(); expect(rows().queryByText('Tea tin')).toBeNull();
   });
-  it('a variant without a code can generate a store code, for managers only', async () => {
-    setup(); const u = userEvent.setup();
-    await u.click(await screen.findByRole('button', { name: /generate store code.*tea tin/i }));
-    await waitFor(() => expect(api.generateVariantBarcode).toHaveBeenCalledWith('v2'));
-  });
-  it('without catalog:write there is no generate button', async () => {
-    perms = new Set(['catalog:read']); setup();
-    await list();
+  it('has no Link mode tab and no per-row Generate button; that work lives on Barcodes', async () => {
+    setup(); await list();
+    expect(screen.queryByRole('tab', { name: /link mode/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /generate store code/i })).toBeNull();
+  });
+  it('a banner points variants without a barcode to the Barcodes page', async () => {
+    setup(); const u = userEvent.setup(); await list();
+    expect(screen.getByText(/some variants have no barcode/i)).toBeInTheDocument();
+    await u.click(screen.getByRole('link', { name: /generate store codes on the barcodes page/i }));
+    expect(screen.getByLabelText('location').textContent).toBe('/barcodes');
   });
   it('Print is disabled with a visible reason when nothing is queued or a code is missing', async () => {
     setup({ variantIds: ['v2'] }); await list();
@@ -70,10 +72,13 @@ describe('Labels page', () => {
     await u.click(screen.getByRole('button', { name: 'scan 4006381333931' }));
     await waitFor(() => expect(copies(/copies for blue mug/i).value).toBe('2'));
   });
-  it('a scan of an unknown code opens the link prompt', async () => {
+  it('a scan of an unknown code offers Open Barcodes instead of opening the link sheet', async () => {
     setup(); const u = userEvent.setup(); await screen.findByRole('heading', { name: /print labels/i }); await list();
     await u.click(screen.getByRole('button', { name: 'scan 9780306406157' }));
-    await waitFor(() => expect(useLinkPrompt.getState().current?.code).toBe('9780306406157'));
+    expect(await screen.findByText(/not in the catalog/i)).toBeInTheDocument();
+    expect(useLinkPrompt.getState().current).toBeNull();
+    await u.click(screen.getByRole('button', { name: 'Open Barcodes' }));
+    expect(screen.getByLabelText('location').textContent).toBe('/barcodes');
   });
   it('a code that only the server can resolve (scale label, serial) still adds a copy', async () => {
     setup(); const u = userEvent.setup(); await screen.findByRole('heading', { name: /print labels/i }); await list();
@@ -92,16 +97,6 @@ describe('Labels page', () => {
     await u.click(screen.getByRole('button', { name: 'scan BROKEN' }));
     expect(await screen.findByText(/unable to verify/i)).toBeInTheDocument();
     expect(useLinkPrompt.getState().current).toBeNull();
-  });
-  it('Link mode: linking tallies and does not add copies', async () => {
-    setup(); const u = userEvent.setup(); await screen.findByRole('heading', { name: /print labels/i }); await list();
-    await u.click(screen.getByRole('tab', { name: /link mode/i }));
-    await u.click(screen.getByRole('button', { name: 'scan 9780306406157' }));
-    const req = await waitFor(() => { const r = useLinkPrompt.getState().current; expect(r).not.toBeNull(); return r!; });
-    act(() => { req.onLinked?.({ variantId: 'v2', role: 'main' }); });
-    expect(await screen.findByText(/1 linked this session/i)).toBeInTheDocument();
-    await u.click(screen.getByRole('tab', { name: /print queue/i }));
-    expect(copies(/copies for blue mug/i).value).toBe('0');
   });
   it('the Labels route needs catalog:read', () => {
     expect(routePermission.labels).toBe('catalog:read');

@@ -27,3 +27,15 @@ Every physical unit should resolve to exactly one catalog entry, whether the sho
 
 ## Web behaviours that need no server change
 Camera and wedge input, the link sheet, the labels page, receiving and count scanning, and the register toast all use existing endpoints.
+
+## Bulk store-code generation (requested for the Barcodes page)
+The web Barcodes page generates store codes for every variant that has none. Today that would be one `POST /variants/:id/barcode/generate` per variant from the browser, so PR-B asks for one batch endpoint.
+
+`POST /variants/barcode/generate-bulk` (permission `catalog:write`)
+- Body: `{ "variantIds": string[] }`, 1 to 100 unique ids (400 otherwise).
+- Response `data`: `{ "results": [{ "variantId": string, "status": "generated" | "already_has_code" | "inactive" | "not_found" | "failed", "barcode"?: string }] }`, one entry per requested id.
+- Each variant is independent: one failure never rolls back another. A variant that already has a primary code is never changed (`already_has_code`, with that code in `barcode`), so a repeat call is safe and generates nothing new.
+- Same code rules as the single endpoint (`SF` + 8 Crockford base32 + Luhn mod-32 check, Code 128; no collision with any exact code, alias, SKU or weighted PLU).
+- Audit: one `variant.barcode.generated` row per generated variant, plus one `catalog.barcodes.bulk_generated` row for the batch with the count.
+
+Web behaviour until it exists: a 404, 405 or 501 from this path becomes `UNSUPPORTED_FEATURE`; the page disables the bulk button with "Bulk generation needs a server update. You can still generate codes one at a time." and per-row Generate keeps working. Demo mode implements the same contract locally.

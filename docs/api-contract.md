@@ -54,6 +54,7 @@ Receipt templates (migration 0049, see docs/handoffs/pr-b-receipt-template-contr
 - Catalog writers can use `PATCH /variants/:id` for a primary, `POST /variants/:id/barcode-aliases` for an alternate and `POST /variants/:id/barcode/make-main` with `{barcode}` for an atomic swap. Optional `source` is manual, scan_camera or scan_wedge. A successful promotion is safe to repeat. Conflicts between an exact code and an active weighted PLU return 422 RESERVED_CODE.
 - Cashiers can request `POST /auth/manager-override` with `{action:'barcode_link',variantId,barcode,managerUserId,pin}` (no registerSessionId). Submit the resulting token to `POST /variants/:id/barcode/link` with exactly `{barcode,overrideToken,source?}`. The 180-second grant is bound to the organization, cashier, signed-in session, active manager, variant and exact code. A link fills a missing primary or adds an alternate, returning `{barcode,placement:'main'|'alternate'}`. On 409 LINK_NOT_APPROVED, rescan before requesting fresh approval. No general catalog permissions are granted.
 - Web client alignment and the next adoption steps: `docs/handoffs/pr-b-barcode-request.md`.
+- Bulk store-code generation (`POST /variants/barcode/generate-bulk`, requested, not yet built): see the "Bulk store-code generation" section of `docs/handoffs/pr-b-barcode-request.md`.
 
 ## Important limitations and UX behavior
 - Login/registration production email requires sender/provider setup; show mail configuration errors.

@@ -1,7 +1,7 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
-  Api, AuditLogEntry, CashierReportRow, CatalogBulkEdit, CatalogBulkPreviewRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product, ReorderSuggestion,
+  Api, AuditLogEntry, BulkBarcodeResult, CashierReportRow, CatalogBulkEdit, CatalogBulkPreviewRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product, ReorderSuggestion,
   ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, SerialItem, InventoryBatch, BundleDefinition, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
@@ -257,6 +257,15 @@ export const liveApi: Api = {
   },
   addVariantBarcodeAlias: (id,barcode,format) => one<{barcode:string}>('/api/v1/variants/'+encodeURIComponent(id)+'/barcode-aliases',{method:'POST',json:{barcode,format}}),
   removeVariantBarcodeAlias: (id,barcode) => one<{barcode:string}>('/api/v1/variants/'+encodeURIComponent(id)+'/barcode-aliases/remove',{method:'POST',json:{barcode}}),
+  generateVariantBarcodes: async (variantIds) => {
+    try {
+      return (await one<{ results: BulkBarcodeResult[] }>('/api/v1/variants/barcode/generate-bulk', { method: 'POST', json: { variantIds } })).results;
+    } catch (e) {
+      // A server without the bulk endpoint answers 404/405/501: say so plainly instead of showing a generic failure.
+      if (e instanceof StorefrontApiError && [404, 405, 501].includes(e.status)) return unsupported('Bulk barcode generation');
+      throw e;
+    }
+  },
   generateVariantBarcode: (id) => one<{ barcode: string }>('/api/v1/variants/' + encodeURIComponent(id) + '/barcode/generate', { method: 'POST' }),
   updateVariant: async (id, body) => {
     await one('/api/v1/variants/' + id, { method: 'PATCH', json: body });
