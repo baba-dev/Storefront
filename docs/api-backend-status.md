@@ -66,7 +66,7 @@ pnpm dev:api
 
 ## Security and release blockers
 - This PR is not a bank-grade payment service; manual card/UPI claims are cashier-attested and returns don't send funds through a payment provider.
-- Email provider and verification require RESEND_API_KEY, EMAIL_FROM and APP_BASE_URL.
+- Email verification, recovery and invitations require EMAIL_FROM, APP_BASE_URL and either SMTP_HOST/SMTP_USER/SMTP_PASSWORD (implicit TLS, default port 465) or RESEND_API_KEY. Receipt-by-email remains Resend-only.
 - No complete offline transaction reconciliation service, durable queue processor, auto Woo webhook processing, variable-product Woo import or full e-commerce refund/cancellation reconciliation.
 - R2 binding must be provisioned; project currently ships no live R2 credentials or buckets.
 - Review Cloudflare Free hard quotas and PBKDF2 CPU before live operation. Prefer Workers Paid, workload tests, backups, observability and disaster-recovery drills.
