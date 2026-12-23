@@ -1,3 +1,4 @@
+import { useOnboardingGate } from './features/onboarding/useOnboardingGate';
 import { lazy, Suspense, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { EmptyState, LoadingBlock } from '@storefront/ui';
@@ -42,10 +43,12 @@ function Gate({ route, children }: { route: RouteKey; children: ReactNode }) {
 }
 const page = (route: RouteKey, el: ReactNode) => <Gate route={route}><Suspense fallback={<div className="page"><LoadingBlock rows={6} /></div>}>{el}</Suspense></Gate>;
 
-/** Sends owners of brand-new organizations to onboarding. */
+/** Sends owners of brand-new businesses (no products, orders or finished setup) to guided onboarding. */
 function HomeRedirect() {
-  const { me, mode } = useSession();
-  if (mode === 'live' && me && (!me.organization || me.stores.length === 0) && me.role === 'owner') return <Navigate to="/setup" replace />;
+  const { me } = useSession();
+  const gate = useOnboardingGate();
+  if (gate === 'loading') return <Splash />;
+  if (gate === 'needed') return <Navigate to="/setup" replace />;
   if (me && !canAccess(me.role, 'overview')) return <Navigate to={canAccess(me.role, 'pos') ? '/pos' : canAccess(me.role, 'inventory') ? '/inventory' : '/products'} replace />;
   return page('overview', <Overview />);
 }
