@@ -38,7 +38,7 @@ test.describe('barcodes page (demo mode)', () => {
     const bulk = page.getByRole('button', { name: /^Generate store codes for \d+ variants?$/ });
     await expect(bulk).toBeEnabled();
     await bulk.click();
-    const dialog = page.getByRole('dialog', { name: /Generate store codes for/ });
+    const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText(/never changed/i);
     await dialog.getByRole('button', { name: 'Generate' }).click();
     await expect(dialog.getByText(/store codes? generated/i)).toBeVisible();

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,6 +26,7 @@ const api = {
   addVariantBarcodeAlias: vi.fn(async () => ({ barcode: 'x' })),
   updateVariant: vi.fn(async () => ({})),
   findVariantByCode: vi.fn(async () => null),
+  getProduct: vi.fn(async (id: string) => (products as { id: string }[]).find((x) => x.id === id)),
 };
 let perms = new Set(['catalog:read', 'catalog:write']);
 vi.mock('../../state/session', () => ({ useSession: () => ({ api, can: (p: string) => perms.has(p), mode: 'demo', workspace: { storeId: 's1', registerId: null } }) }));
@@ -162,5 +163,84 @@ describe('register a code', () => {
   it('a cashier is told to ask a manager and the sheet stays closed', async () => {
     perms = new Set(['catalog:read']); setup(); await ready(); await enter('9780306406157');
     expect(await screen.findByText(/ask a manager to link it/i)).toBeInTheDocument(); expect(useLinkPrompt.getState().current).toBeNull();
+  });
+});
+
+
+describe('review fixes', () => {
+  const many = (n: number) => [{ id: 'big', name: 'Bulk item', active: true, variants: Array.from({ length: n }, (_, i) => v('b' + i)) }];
+  const startBulk = async (u: ReturnType<typeof userEvent.setup>) => {
+    await u.click(await screen.findByRole('button', { name: /^Generate store codes for \d+ variants?$/ }));
+    const dlg = await screen.findByRole('dialog'); await u.click(within(dlg).getByRole('button', { name: 'Generate' })); return dlg;
+  };
+  it('I1: a failed catalog load says so and offers Try again, never "Add products first"', async () => {
+    api.listAllProducts.mockRejectedValueOnce(new StorefrontApiError('INTERNAL', 'boom', 500));
+    setup();
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByText('Add products first')).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/of 5 variants have a barcode/i)).toBeInTheDocument();
+  });
+  it('I2: when a filtered group empties, the list falls back to everything instead of getting stuck', async () => {
+    products = [{ id: 'p1', name: 'Blue mug', active: true, variants: [v('v1', { barcode: '4006381333931' })] }, { id: 'p2', name: 'Tea tin', active: true, variants: [v('v2')] }];
+    api.generateVariantBarcode.mockImplementationOnce(async () => { products = [products[0]!, { id: 'p2', name: 'Tea tin', active: true, variants: [v('v2', { barcode: 'SF7K4Q9M2XB' })] }]; return { barcode: 'SF7K4Q9M2XB' }; });
+    setup(); await ready(); const u = userEvent.setup();
+    await u.click(screen.getByRole('button', { name: /1 have no code/i })); expect(rows()).toHaveLength(1);
+    await u.click(screen.getByRole('button', { name: /generate store code for tea tin/i }));
+    await waitFor(() => expect(rows()).toHaveLength(2)); expect(screen.queryByText('Nothing to show')).toBeNull();
+  });
+  it('I3: keyboard focus stays inside the bulk dialog when it moves to the next step', async () => {
+    setup(); await ready(); const dlg = await startBulk(userEvent.setup());
+    await within(dlg).findByText(/2 store codes generated/i);
+    await waitFor(() => expect(dlg.contains(document.activeElement)).toBe(true));
+  });
+  it('I4: leaving the page stops a running bulk generation after the current batch', async () => {
+    products = many(250); let release!: () => void;
+    api.generateVariantBarcodes.mockImplementationOnce((ids: string[]) => new Promise((res) => { release = () => res(ids.map((variantId) => ({ variantId, status: 'generated', barcode: 'SF' + variantId }))); }) as never);
+    const view = setup(); await screen.findByText(/of 250 variants/i); await startBulk(userEvent.setup());
+    await waitFor(() => expect(api.generateVariantBarcodes).toHaveBeenCalledTimes(1));
+    view.unmount(); await act(async () => { release(); });
+    expect(api.generateVariantBarcodes).toHaveBeenCalledTimes(1);
+  });
+  it('I5: a stopped run says why, and a refused request does not offer Continue', async () => {
+    api.generateVariantBarcodes.mockRejectedValueOnce(new StorefrontApiError('FORBIDDEN', 'No access', 403));
+    setup(); await ready(); const dlg = await startBulk(userEvent.setup());
+    expect(await within(dlg).findByText(/no access|permission/i)).toBeInTheDocument();
+    expect(within(dlg).queryByRole('button', { name: 'Continue' })).toBeNull();
+  });
+  it('I6: Upgrade never replaces a main code that changed since the list loaded', async () => {
+    api.getProduct.mockResolvedValueOnce({ id: 'p3', name: 'Old jar', active: true, variants: [v('v3', { barcode: 'SF7K4Q9M2XB' })] } as never);
+    setup(); await ready();
+    await userEvent.setup().click(screen.getByRole('button', { name: /upgrade old jar/i }));
+    expect(await screen.findByText(/changed since this page loaded/i)).toBeInTheDocument();
+    expect(api.updateVariant).not.toHaveBeenCalled(); expect(api.addVariantBarcodeAlias).not.toHaveBeenCalled();
+  });
+  it('I6: a failed upgrade still refreshes the list', async () => {
+    api.updateVariant.mockRejectedValueOnce(new Error('boom'));
+    setup(); await ready(); const before = api.listAllProducts.mock.calls.length;
+    await userEvent.setup().click(screen.getByRole('button', { name: /upgrade old jar/i }));
+    await waitFor(() => expect(api.listAllProducts.mock.calls.length).toBeGreaterThan(before));
+  });
+  it('I7: more than 200 new codes are printable in batches, none are lost', async () => {
+    products = many(250);
+    setup(); await screen.findByText(/of 250 variants/i); const u = userEvent.setup(); const dlg = await startBulk(u);
+    await within(dlg).findByText(/250 store codes generated/i);
+    await u.click(within(dlg).getByRole('button', { name: 'Print labels 201–250' }));
+    expect(JSON.parse(screen.getByLabelText('location').textContent!.split('|')[1]!).variantIds).toHaveLength(50);
+    expect(within(dlg).queryByRole('button', { name: /print labels for these/i })).toBeNull();
+  });
+  it('M1: a malformed server reply ends the run with a message instead of freezing the dialog', async () => {
+    api.generateVariantBarcodes.mockResolvedValueOnce(undefined as never);
+    setup(); await ready(); const dlg = await startBulk(userEvent.setup());
+    expect(await within(dlg).findByText(/stopped/i)).toBeInTheDocument();
+    expect(within(dlg).getByRole('button', { name: 'Close' })).toBeEnabled();
+  });
+  it('I7: codes left over from a big batch stay printable from the page, and Dismiss clears them', async () => {
+    sessionStorage.setItem('sf.barcodes.unprinted', JSON.stringify(['v1', 'v3', 'gone']));
+    setup(); const u = userEvent.setup();
+    expect(await screen.findByText(/2 new labels are still waiting to be printed/i)).toBeInTheDocument();
+    await u.click(screen.getByRole('button', { name: 'Print next 2' }));
+    expect(JSON.parse(screen.getByLabelText('location').textContent!.split('|')[1]!).variantIds).toEqual(['v1', 'v3']);
+    sessionStorage.clear();
   });
 });

@@ -5,13 +5,13 @@ import { Search } from 'lucide-react';
 import { Banner, Button, EmptyState, LoadingBlock, SearchInput, useToast } from '@storefront/ui';
 import { CodeChip } from '../../components/scan/CodeChip';
 import { PageHead } from '../../components/PageHead';
+import { ErrorPanel } from '../../components/QueryBoundary';
 import { describeError } from '../../lib/errors';
 import { classifyCode } from '../../lib/scan/classify';
-import { generateStoreCode } from '../../lib/scan/store-code';
 import { useConnectivity } from '../../state/connectivity';
 import { useSession } from '../../state/session';
-import { variantIdsForSelection } from '../labels/labels-model';
-import { BulkDialog } from './BulkDialog';
+import { BulkDialog, PRINT_BATCH } from './BulkDialog';
+import { UpgradeChangedError, upgradeLegacyCode } from './upgrade';
 import type { BulkProgress } from './bulk';
 import { CoverageStrip } from './CoverageStrip';
 import { ShelfTagArt } from './ShelfTagArt';
@@ -24,6 +24,9 @@ const LABELS: Record<CoverageClass, string> = {
   ok: 'have a code', missing: 'have no code', 'alias-only': 'have only an alternate code', legacy: 'use a legacy code', problem: 'need a look', duplicate: 'share a code',
 };
 const ORDER: CoverageClass[] = ['ok', 'alias-only', 'legacy', 'problem', 'duplicate', 'missing'];
+const UNPRINTED = 'sf.barcodes.unprinted';
+function loadUnprinted(): string[] { try { const v = JSON.parse(sessionStorage.getItem(UNPRINTED) ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; } }
+function saveUnprinted(ids: string[]) { try { if (ids.length) sessionStorage.setItem(UNPRINTED, JSON.stringify(ids)); else sessionStorage.removeItem(UNPRINTED); } catch { /* storage unavailable: the codes still exist and can be printed from Labels */ } }
 const nameFor = (r: CoverageRow) => `${r.product.name}${r.variant.name !== 'Default' ? ` — ${r.variant.name}` : ''}`;
 
 export function Barcodes() {
@@ -34,16 +37,19 @@ export function Barcodes() {
   const navigate = useNavigate();
   const products = useQuery({ queryKey: ['products', 'all'], queryFn: () => api.listAllProducts() });
   const canWrite = can('catalog:write');
-  const [filter, setFilter] = useState<CoverageClass | null>(null);
+  const [pickedFilter, setFilter] = useState<CoverageClass | null>(null);
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [progress, setProgress] = useState<BulkProgress | null>(null);
   const [unsupported, setUnsupported] = useState(false);
+  const [waiting, setWaiting] = useState<string[]>(loadUnprinted);
 
   const coverage = useMemo(() => classifyCoverage(products.data ?? []), [products.data]);
   const plus = useMemo(() => weightedPluSet(products.data ?? []), [products.data]);
+  // A filter whose group has emptied (the last code-less variant just got a code) must not trap the list on "Nothing to show".
+  const filter = pickedFilter && coverage.counts[pickedFilter] > 0 ? pickedFilter : null;
   const targets = useMemo(() => bulkTargets(coverage.rows), [coverage.rows]);
   const names = useMemo(() => new Map(coverage.rows.map((r) => [r.variant.id, nameFor(r)])), [coverage.rows]);
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['products'] }), qc.invalidateQueries({ queryKey: ['catalog'] })]);
@@ -61,27 +67,28 @@ export function Barcodes() {
 
   const act = async (id: string, fn: () => Promise<void>) => {
     setBusy(id);
-    try { await fn(); await refresh(); } catch (e) { toast.show(describeError(e).message, 'danger'); } finally { setBusy(null); }
+    try { await fn(); } catch (e) { toast.show(e instanceof UpgradeChangedError ? e.message : describeError(e).message, 'danger'); } finally { await refresh(); setBusy(null); }
   };
   const generate = (r: CoverageRow) => act(r.variant.id, async () => { await api.generateVariantBarcode(r.variant.id); toast.show('Store code saved.'); });
   const upgrade = (r: CoverageRow) => act(r.variant.id, async () => {
-    const old = r.code!; const next = generateStoreCode();
-    await api.addVariantBarcodeAlias(r.variant.id, old, 'auto'); // old code first, so a failure leaves both scanning to this variant
-    await api.updateVariant(r.variant.id, { barcode: next });
-    toast.show(`Upgraded. ${old} still scans as an alternate code.`);
+    const { next } = await upgradeLegacyCode(api, r.product.id, r.variant.id, r.code!);
+    toast.show(`Upgraded to ${next}. ${r.code} still scans as an alternate code.`);
   });
-  const print = (ids: string[]) => {
-    const { ids: sent, truncated } = variantIdsForSelection([{ id: 'x', variants: ids.map((id) => ({ id })) }] as never, new Set(['x']), 200);
-    if (truncated) toast.show('Only the first 200 variants were sent to the labels page. Print the rest in a second batch.');
-    navigate('/labels', { state: { variantIds: sent } });
+  const print = (ids: string[], rest: string[] = []) => {
+    const batch = ids.slice(0, PRINT_BATCH);
+    saveUnprinted([...ids.slice(PRINT_BATCH), ...rest]);
+    setWaiting(loadUnprinted());
+    navigate('/labels', { state: { variantIds: batch } });
   };
 
+  const stillWaiting = useMemo(() => waiting.filter((id) => coverage.rows.some((r) => r.variant.id === id && r.code)), [waiting, coverage.rows]);
   const bulkReason = !canWrite ? 'Your role can view barcodes but not change them.'
     : !online ? 'Reconnect to generate codes.'
     : unsupported ? 'Bulk generation needs a server update. You can still generate codes one at a time.'
     : targets.length === 0 ? 'Every variant already has a code.' : null;
 
-  if (products.isLoading) return <div className="page"><PageHead title="Barcodes" /><LoadingBlock label="Loading products" /></div>;
+  if (products.isError) return <div className="page"><PageHead title="Barcodes" /><ErrorPanel error={products.error} onRetry={() => void products.refetch()} /></div>;
+  if (products.isPending) return <div className="page"><PageHead title="Barcodes" /><LoadingBlock label="Loading products" /></div>;
   if (coverage.total === 0) return (
     <div className="page"><PageHead title="Barcodes" subtitle="Give every product on the shelf a code that the register can scan." />
       <div className="sf-bc-empty"><ShelfTagArt /><EmptyState title="Add products first">Barcodes belong to product variants. Add a product, then come back to generate or register its code.</EmptyState></div></div>
@@ -95,6 +102,11 @@ export function Barcodes() {
       <p className="sf-bc-headline">{withCode} of {coverage.total} variants have a barcode.</p>
       <CoverageStrip segments={segments} total={coverage.total} scan={progress} active={filter} onSelect={(id) => { setFilter((f) => (f === id ? null : id)); setPage(0); }} />
       {bulkReason ? <p role="status" className="muted">{bulkReason}</p> : null}
+      {stillWaiting.length ? (
+        <Banner tone="info" title={`${stillWaiting.length} new ${stillWaiting.length === 1 ? 'label is' : 'labels are'} still waiting to be printed`} actions={<><Button size="sm" onClick={() => print(stillWaiting)}>{`Print next ${Math.min(PRINT_BATCH, stillWaiting.length)}`}</Button><Button size="sm" variant="secondary" onClick={() => { saveUnprinted([]); setWaiting([]); }}>Dismiss</Button></>}>
+          They were generated in a big batch, and Labels prints up to {PRINT_BATCH} at a time.
+        </Banner>
+      ) : null}
 
       <RegisterPanel nameOf={(id) => names.get(id) ?? 'a product'} onLinked={() => void refresh()} />
 
@@ -127,7 +139,7 @@ export function Barcodes() {
         </div>
       </section>
       {!canWrite ? <Banner tone="info" title="View only">Ask a manager to generate or register codes.</Banner> : null}
-      {bulkOpen ? <BulkDialog targets={targets} names={names} onClose={() => { setBulkOpen(false); setProgress(null); void refresh(); }} onProgress={setProgress} onFinished={() => void refresh()} onUnsupported={() => setUnsupported(true)} onPrint={(ids) => { setBulkOpen(false); print(ids); }} /> : null}
+      {bulkOpen ? <BulkDialog targets={targets} names={names} onClose={() => { setBulkOpen(false); setProgress(null); void refresh(); }} onProgress={setProgress} onFinished={() => void refresh()} onUnsupported={() => setUnsupported(true)} onPrint={(ids, rest) => { setBulkOpen(false); print(ids, rest); }} /> : null}
     </div>
   );
 }

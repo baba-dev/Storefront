@@ -21,7 +21,10 @@ export async function runBulkGenerate(
     if (opts.signal?.aborted) return { results, notAttempted: all.slice(at), stopped: 'cancelled' };
     const chunk = all.slice(at, at + size);
     let got: BulkBarcodeResult[];
-    try { got = await generate(chunk); }
+    try {
+      got = await generate(chunk);
+      if (!Array.isArray(got)) throw new Error('The server sent a reply this page cannot read.');
+    }
     catch (error) { return { results, notAttempted: all.slice(at), stopped: 'error', error }; }
     const byId = new Map(got.map((r) => [r.variantId, r]));
     for (const variantId of chunk) {
