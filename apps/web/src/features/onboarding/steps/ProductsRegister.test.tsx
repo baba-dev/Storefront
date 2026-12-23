@@ -11,7 +11,7 @@ const wrap = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter
 
 describe('ProductsStep', () => {
   const setup = (over: { currency?: string; locale?: string; hasProducts?: boolean } = {}) => {
-    const api = { createProduct: vi.fn(async () => ({ id: 'p1' })) }; const onDone = vi.fn(); const onChanged = vi.fn();
+    const api = { createProduct: vi.fn(async (_body: unknown) => ({ id: 'p1' })) }; const onDone = vi.fn(); const onChanged = vi.fn();
     wrap(<ProductsStep api={api as never} currency={over.currency ?? 'INR'} locale={over.locale ?? 'en-IN'} storeId="s1" hasProducts={over.hasProducts ?? false} onDone={onDone} onBack={vi.fn()} onChanged={onChanged} />);
     return { api, onDone, onChanged };
   };
