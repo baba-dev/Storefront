@@ -56,8 +56,11 @@ export function ScanProvider({ children, defaultHandler }: { children: ReactNode
   const supported = cameraAvailable();
   useEffect(() => {
     if (!supported) return;
-    const idle = (window as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
-    if (idle) idle(warmCameraEngine); else window.setTimeout(warmCameraEngine, 3000);
+    const w = window as { requestIdleCallback?: (cb: () => void) => number; cancelIdleCallback?: (h: number) => void };
+    // Cancelled on unmount: a warm-up that fires after the page (or a test environment) is gone must not touch `window`.
+    if (w.requestIdleCallback) { const h = w.requestIdleCallback(warmCameraEngine); return () => w.cancelIdleCallback?.(h); }
+    const t = window.setTimeout(warmCameraEngine, 3000);
+    return () => window.clearTimeout(t);
   }, [supported]);
 
   const value = useMemo<Internal>(() => ({ dispatch, register: stack.register, cameraSupported: supported, openCamera }), [dispatch, stack, supported, openCamera]);
