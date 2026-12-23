@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { AppEnv } from './types';
 import { apiId,now,asData,fail,jsonBody,pageLimit,parseBody,principal,requirePermission,sqlError } from './types';
 import { PASSWORD_KEY_PATTERN,hashCredential,verifyCredential,hashPin,verifyPin,issueSession,applySessionCookie,clearSessionCookie,throttle,authenticated,requireOrigin,randomToken,sha256,pepper } from './security';
-import { emailToken,consumeToken,sendEmail,frontendLink,mailConfigured } from './email';
+import { emailToken,consumeToken,sendEmail,sendEmailInBackground,frontendLink,mailConfigured } from './email';
 const auth=new Hono<AppEnv>();
 const email=z.string().email().max(254).transform(s=>s.trim().toLowerCase());
 // Exactly one credential form: `passwordKey` (browser-stretched, required outside development) or raw `password` (development tests only).
@@ -40,8 +40,10 @@ auth.post('/auth/register',async c=>{
  }
  if(c.env.APP_ENV!=='development'){
   // Production accounts must confirm ownership before a session is granted.
+  // The account exists once the batch above commits. A slow or failing mail server must not turn signup into an error:
+  // deliver in the background; the user can request another link with /auth/verification/resend.
   const token=await emailToken(c,uid,'verify');
-  await sendEmail(c,body.email,'Verify your Storefront email',frontendLink(c,'verify',token,body.email));
+  sendEmailInBackground(c,body.email,'Verify your Storefront email',frontendLink(c,'verify',token,body.email));
   return c.json(asData({verificationRequired:true,email:body.email}),202);
  }
  const session=await issueSession(c,uid,org);applySessionCookie(c,session.token);
@@ -70,7 +72,7 @@ auth.post('/auth/verification/resend',async c=>{
  const row=await c.env.DB.prepare('SELECT id,email_verified_at AS verified FROM users WHERE email=?').bind(body.email).first<{id:string;verified:number|null}>();
  if(row&&!row.verified&&c.env.APP_ENV!=='development'){
   const token=await emailToken(c,row.id,'verify');
-  await sendEmail(c,body.email,'Verify your Storefront email',frontendLink(c,'verify',token,body.email));
+  sendEmailInBackground(c,body.email,'Verify your Storefront email',frontendLink(c,'verify',token,body.email));
  }
  return c.json(asData({sent:true}),202);
 });

@@ -67,3 +67,8 @@ export function frontendLink(c:ApiContext,kind:TokenKind,token:string,email:stri
  url.searchParams.set('token',token);url.searchParams.set('email',email);
  return url.href;
 }
+/** Fire-and-forget delivery: the caller's response never depends on the mail server. Failures are logged by stage only (no addresses). */
+export function sendEmailInBackground(c:ApiContext,to:string,subject:string,link:string):void{
+ const job=sendEmail(c,to,subject,link).catch(err=>{console.warn('mail_background_failed code='+(err&&typeof err==='object'&&'code' in err?String((err as {code:unknown}).code):'unknown'));});
+ try{c.executionCtx.waitUntil(job);}catch{ /* no execution context (tests): the promise still runs to completion */ }
+}
