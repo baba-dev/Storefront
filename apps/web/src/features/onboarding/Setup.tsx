@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router';
+import { Link, Navigate, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Banner, Button } from '@storefront/ui';
 import { useSession } from '../../state/session';
-import { deriveStartStep, writeFlag, type StepId } from './progress';
+import { deriveStartStep, settingsHref, writeFlag, type StepId } from './progress';
 import { WizardShell, type ShellStep } from './WizardShell';
 import { BusinessStep } from './steps/BusinessStep';
 import { TaxStep } from './steps/TaxStep';
@@ -36,14 +36,22 @@ export function Setup() {
   }, [step, settled, products.data, shift.data]);
 
   if (mode === 'demo') return <Navigate to="/pos" replace />;
-  if (!org || !store) return <main className="ob-wrap" id="main"><div className="ob-card"><Banner tone="danger" title="We couldn't find your store.">Reload the page. If this keeps happening, sign out and back in.</Banner><Button onClick={() => window.location.reload()}>Reload</Button></div></main>;
+  const skipAll = () => { if (org) writeFlag(org.id, 'skipped'); navigate('/', { replace: true }); };
+  // Never a dead end: when something setup needs is missing, say what and offer the way out.
+  const stuck = (title: string) => (
+    <main className="ob-wrap" id="main"><div className="ob-card">
+      <Banner tone="danger" title={title}>Add it in <Link to={settingsHref('stores')}>Settings → Stores & registers</Link>, or skip setup for now.</Banner>
+      <div className="row"><Button variant="secondary" onClick={() => window.location.reload()}>Reload</Button><Button variant="ghost" onClick={skipAll}>Skip setup</Button></div>
+    </div></main>
+  );
+  if (!org || !store) return stuck("We couldn't find your store.");
+  if (settled && !register) return stuck("We couldn't find a register for your store.");
   if (step === null || !register) {
-    if (registers.isError || products.isError) return <main className="ob-wrap" id="main"><div className="ob-card"><Banner tone="danger" title="Setup couldn't load.">Check your connection and reload.</Banner><Button onClick={() => window.location.reload()}>Reload</Button></div></main>;
+    if (registers.isError || products.isError) return <main className="ob-wrap" id="main"><div className="ob-card"><Banner tone="danger" title="Setup couldn't load.">Check your connection and reload.</Banner><div className="row"><Button onClick={() => window.location.reload()}>Reload</Button><Button variant="ghost" onClick={skipAll}>Skip setup</Button></div></div></main>;
     return <main className="ob-wrap" id="main"><span role="status">Loading setup…</span></main>;
   }
 
   const finish = async (to: string) => { writeFlag(org.id, 'finished'); await refresh(); navigate(to, { replace: true }); };
-  const skipAll = () => { writeFlag(org.id, 'skipped'); navigate('/', { replace: true }); };
   const current = step === 'receipts' ? 'ready' : step;
   const doneIds = ORDER.slice(0, ORDER.indexOf(current)) as StepId[];
   const invalidate = () => Promise.all([qc.invalidateQueries({ queryKey: ['products'] }), qc.invalidateQueries({ queryKey: ['categories'] }), qc.invalidateQueries({ queryKey: ['inventory'] }), qc.invalidateQueries({ queryKey: ['onboarding'] })]);

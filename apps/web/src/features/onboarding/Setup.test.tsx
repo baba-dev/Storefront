@@ -68,6 +68,19 @@ describe('Setup (guided onboarding)', () => {
     await user.click(await screen.findByRole('button', { name: /Polish your receipts/ }));
     expect(await screen.findByRole('heading', { name: 'Make your receipts yours' })).toBeInTheDocument();
   });
+  it('does not spin forever when the store has no register: offers Settings and Skip', async () => {
+    api.listRegisters.mockResolvedValueOnce([]); view();
+    expect(await screen.findByText(/couldn't find a register/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Settings → Stores & registers' })).toHaveAttribute('href', '/settings?tab=stores');
+    expect(screen.queryByText('Loading setup…')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Skip setup' }));
+    await waitFor(() => expect(readFlag('o1')).toBe('skipped'));
+  });
+  it('offers Settings and Skip when the business has no store', async () => {
+    session = { ...base(), me: { ...(base().me as object), stores: [] } }; view();
+    expect(await screen.findByText(/couldn't find your store/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Settings → Stores & registers' })).toBeInTheDocument();
+  });
   it('never shows setup in demo mode', async () => {
     session = { ...base(), mode: 'demo' }; view();
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/pos'));
