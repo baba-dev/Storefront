@@ -110,7 +110,7 @@ export function Barcodes() {
                 </div>
                 <div className="sf-bc-code">
                   {r.code ? <><span className="mono">{r.code}</span> <CodeChip info={classifyCode(r.code, { weightedPlus: plus })} /></> : r.cls === 'alias-only' ? <span className="muted">Alternate codes only</span> : <span className="muted">No barcode</span>}
-                  {r.note ? <small>{r.note}</small> : null}
+                  {r.note && r.cls === 'duplicate' ? <small>{r.note}</small> : null}
                 </div>
                 <div className="sf-bc-actions">
                   {canWrite && r.cls === 'missing' ? <Button variant="secondary" loading={busy === r.variant.id} disabled={!online || !!busy} aria-label={`Generate store code for ${nameFor(r)}`} onClick={() => void generate(r)}>Generate</Button> : null}

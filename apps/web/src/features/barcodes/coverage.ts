@@ -39,7 +39,7 @@ export function classifyCoverage(products: readonly Product[]): { rows: Coverage
       else if (!code) cls = 'alias-only';
       else {
         const info = classifyCode(code, { weightedPlus: plus });
-        if (info.kind === 'invalid' || info.kind === 'numeric-bad-check' || info.kind === 'scale-like') { cls = 'problem'; note = `${info.label}: ${info.message}`; }
+        if (info.kind === 'invalid' || info.kind === 'scale-like') { cls = 'problem'; note = `${info.label}: ${info.message}`; }
         else if (info.kind === 'legacy-store') cls = 'legacy';
         else cls = 'ok';
       }

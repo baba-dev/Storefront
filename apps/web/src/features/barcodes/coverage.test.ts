@@ -17,10 +17,14 @@ describe('classifyCoverage', () => {
   it('valid EAN-13 and store codes are ok; a 20… EAN-13 is legacy', () => {
     expect(clsOf([p('a', [v('v1', { barcode: '4006381333931' }), v('v2', { barcode: 'SF7K4Q9M2XB' }), v('v3', { barcode: '2012345000018' })])])).toEqual({ v1: 'ok', v2: 'ok', v3: 'legacy' });
   });
-  it('a numeric code with a wrong check digit and a scale-like code are problems with a note', () => {
+  it('a numeric code with a wrong check digit still scans as typed (Code 128), so it counts as having a code, with no alarm', () => {
+    const rows = run([p('a', [v('v1', { barcode: '4006381333932' })])]);
+    expect(rows.rows[0]!.cls).toBe('ok'); expect(rows.rows[0]!.note).toBeUndefined(); expect(rows.counts.problem).toBe(0);
+  });
+  it('a scale-like code is a problem with a note', () => {
     const rows = run([p('a', [v('v1', { barcode: '4006381333932' })]), p('w', [v('v2', { barcode: '2012345000018' }), v('v3', { measurementMode: 'weighted', scalePlu: '12345' })])]);
     const by = Object.fromEntries(rows.rows.map((r) => [r.variant.id, r]));
-    expect(by.v1!.cls).toBe('problem'); expect(by.v1!.note).toMatch(/check digit/i);
+    expect(by.v1!.cls).toBe('ok');
     expect(by.v2!.cls).toBe('problem'); expect(by.v2!.note).toMatch(/scale/i);
   });
   it('the same code on two variants, or a code equal to another variant\'s alternate or SKU, is a duplicate that names the other product', () => {

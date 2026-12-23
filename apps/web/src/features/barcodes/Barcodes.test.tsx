@@ -16,7 +16,7 @@ const base = () => [
   { id: 'p2', name: 'Tea tin', active: true, variants: [v('v2')] },
   { id: 'p3', name: 'Old jar', active: true, variants: [v('v3', { barcode: '2012345000018' })] },
   { id: 'p4', name: 'Desk lamp', active: true, variants: [v('v4')] },
-  { id: 'p5', name: 'Odd pen', active: true, variants: [v('v5', { barcode: '4006381333932' })] },
+  { id: 'p5', name: 'Odd pen', active: true, variants: [v('v5', { barcode: 'café' })] },
 ];
 let products: unknown[] = base();
 const api = {
