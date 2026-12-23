@@ -21,3 +21,19 @@
 .sf-swatch-problem, .sf-swatch-duplicate { background: var(--danger); border: 0; }
 .sf-shelf-tag { display: block; }
 @media (prefers-reduced-motion: reduce) { .sf-strip-pending, .sf-strip-sweep { transition: none; } }
+
+/* Page layout */
+.sf-bc { display: grid; gap: 20px; align-content: start; }
+.sf-bc-headline { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.sf-bc-empty { display: grid; justify-items: center; gap: 8px; padding: 24px 0; }
+.sf-bc-register { max-width: 560px; }
+.sf-bc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sf-bc-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) auto; gap: 16px; align-items: center; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.sf-bc-name, .sf-bc-code { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.sf-bc-code small { color: var(--muted); }
+.sf-bc-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 760px) {
+  .sf-bc-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .sf-bc-actions { justify-content: flex-start; }
+  .sf-bc-headline { font-size: 19px; }
+}
