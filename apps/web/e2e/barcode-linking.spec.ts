@@ -57,7 +57,7 @@ test.describe('scan and link (demo mode)', () => {
 });
 
 test.describe('labels page (demo mode)', () => {
-  test('queue from Products, generate a store code, print is enabled, Link mode links and continues', async ({ page }) => {
+  test('queue from Products, generate on Barcodes, then print is enabled', async ({ page }) => {
     await enterDemo(page); await page.goto('/products');
     // free one product's code so there is something to generate
     await page.getByRole('row', { name: /Smart speaker/ }).click();
@@ -69,30 +69,26 @@ test.describe('labels page (demo mode)', () => {
     await page.getByRole('button', { name: 'Print labels' }).click();
     await expect(page).toHaveURL(/\/labels$/);
     await expect(page.getByRole('button', { name: 'Print 1 label' })).toBeDisabled();
-    await page.getByRole('button', { name: /generate store code.*smart speaker/i }).click();
-    await expect(page.getByRole('list').first().getByText(/^SF[0-9A-HJKMNP-TV-Z]{9}$/)).toBeVisible();
-    await page.getByRole('spinbutton', { name: /Copies for Smart speaker/ }).fill('1');
+    await expect(page.getByRole('button', { name: /generate store code/i })).toHaveCount(0);
+    // generating moved to the Barcodes page; the banner leads there
+    await page.getByRole('link', { name: /generate store codes on the barcodes page/i }).click();
+    await expect(page).toHaveURL(/\/barcodes$/);
+    await page.getByRole('button', { name: /generate store code for smart speaker/i }).click();
+    await expect(page.getByRole('list', { name: 'Variants' }).getByText(/^SF[0-9A-HJKMNP-TV-Z]{9}$/).first()).toBeVisible();
+    await page.getByRole('button', { name: /print label for smart speaker/i }).click();
+    await expect(page.getByRole('spinbutton', { name: /Copies for Smart speaker/ })).toHaveValue('1');
     await expect(page.getByRole('button', { name: 'Print 1 label' })).toBeEnabled();
-    // Link mode: scan, link, carry on
-    await page.getByRole('tab', { name: 'Link mode' }).click();
-    await scan(page, UNKNOWN);
-    const sheet = page.getByRole('dialog', { name: 'Code not in your catalog' });
-    await sheet.getByRole('combobox', { name: /find a product/i }).fill('earbuds');
-    await expect(sheet.getByRole('listbox', { name: 'Matching products' }).getByRole('option').first()).toBeVisible();
-    await page.keyboard.press('Enter');
-    await expect(page.getByText('1 linked this session')).toBeVisible();
   });
 
-  test('labels page and link sheet pass axe with the DEMO banner visible', async ({ page }) => {
+  test('an unknown code on the labels page points to Barcodes, and the labels page passes axe', async ({ page }) => {
     await enterDemo(page); await page.goto('/labels');
     await expect(page.getByRole('heading', { name: 'Print labels' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Demo mode notice' })).toBeVisible();
     await axe(page, 'labels');
     await scan(page, UNKNOWN);
-    await page.getByRole('dialog', { name: 'Code not in your catalog' }).waitFor();
-    await page.waitForTimeout(450); // dialog entrance animation
-    await expect(page.getByRole('region', { name: 'Demo mode notice' })).toBeVisible();
-    await axe(page, 'link sheet');
+    await expect(page.locator('.sf-toasts').getByRole('alert')).toContainText(/not in the catalog/i);
+    await page.getByRole('button', { name: 'Open Barcodes' }).click();
+    await expect(page).toHaveURL(/\/barcodes$/);
   });
 });
 
