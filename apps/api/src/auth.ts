@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { AppEnv } from './types';
 import { apiId,now,asData,fail,jsonBody,pageLimit,parseBody,principal,requirePermission,sqlError } from './types';
 import { PASSWORD_KEY_PATTERN,hashCredential,verifyCredential,hashPin,verifyPin,issueSession,applySessionCookie,clearSessionCookie,throttle,authenticated,requireOrigin,randomToken,sha256,pepper } from './security';
-import { emailToken,consumeToken,sendEmail,sendEmailInBackground,frontendLink,mailConfigured } from './email';
+import { emailToken,consumeToken,sendEmail,sendEmailInBackground,frontendLink,mailConfigured,requireVerifiedEmail } from './email';
 const auth=new Hono<AppEnv>();
 const email=z.string().email().max(254).transform(s=>s.trim().toLowerCase());
 // Exactly one credential form: `passwordKey` (browser-stretched, required outside development) or raw `password` (development tests only).
@@ -38,16 +38,15 @@ auth.post('/auth/register',async c=>{
    return fail('ALREADY_REGISTERED','This email address is already registered.',409);
   sqlError(err);
  }
- if(c.env.APP_ENV!=='development'){
-  // Production accounts must confirm ownership before a session is granted.
-  // The account exists once the batch above commits. A slow or failing mail server must not turn signup into an error:
-  // deliver in the background; the user can request another link with /auth/verification/resend.
+ const unverified=c.env.APP_ENV!=='development';
+ if(unverified){
+  // The owner is signed in immediately and can start working; verification is requested in the background and
+  // enforced only for actions that send mail from our domain. A slow or failing mail server never blocks signup.
   const token=await emailToken(c,uid,'verify');
   sendEmailInBackground(c,body.email,'Verify your Storefront email',frontendLink(c,'verify',token,body.email));
-  return c.json(asData({verificationRequired:true,email:body.email}),202);
  }
  const session=await issueSession(c,uid,org);applySessionCookie(c,session.token);
- return c.json(asData({id:uid,email:body.email,organizationId:org,storeId:store,registerId:reg,role:'owner',csrfToken:session.csrfToken}),201);
+ return c.json(asData({id:uid,email:body.email,organizationId:org,storeId:store,registerId:reg,role:'owner',emailVerified:!unverified,csrfToken:session.csrfToken}),201);
 });
 auth.post('/auth/login',async c=>{
  requireOrigin(c);
@@ -60,7 +59,6 @@ auth.post('/auth/login',async c=>{
  if(!row?.password_hash || !row.organization_id || !await verifyCredential(c,body,row.password_hash))
   return fail('INVALID_CREDENTIALS','Invalid email address or password.',401);
  if(row.status!=='active')return fail('ACCOUNT_DISABLED','Your access to this business has been disabled.',403);
- if(c.env.APP_ENV!=='development'&&!row.emailVerifiedAt)fail('EMAIL_UNVERIFIED','Please verify your email before signing in.',403);
  const session=await issueSession(c,row.id,row.organization_id);applySessionCookie(c,session.token);
  return c.json(asData({id:row.id,email:row.email,organizationId:row.organization_id,role:row.role,csrfToken:session.csrfToken}));
 });
@@ -420,6 +418,7 @@ auth.get('/team',async c=>{
 
 auth.post('/team/invitations',async c=>{
  const p=requirePermission(c,'members:manage');
+ await requireVerifiedEmail(c,p.userId);
  const body=parseBody(await jsonBody(c),z.object({email,role:z.enum(['manager','cashier','inventory'])}));
  if(p.role==='manager'&&body.role==='manager')fail('FORBIDDEN','Only owners may invite managers.',403);
  if(c.env.APP_ENV!=='development'&&!mailConfigured(c.env))

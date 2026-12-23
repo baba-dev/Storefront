@@ -72,3 +72,9 @@ export function sendEmailInBackground(c:ApiContext,to:string,subject:string,link
  const job=sendEmail(c,to,subject,link).catch(err=>{console.warn('mail_background_failed code='+(err&&typeof err==='object'&&'code' in err?String((err as {code:unknown}).code):'unknown'));});
  try{c.executionCtx.waitUntil(job);}catch{ /* no execution context (tests): the promise still runs to completion */ }
 }
+/** Unverified accounts may sign in and sell, but must not send mail from our domain (invitations, emailed receipts). */
+export async function requireVerifiedEmail(c:ApiContext,userId:string):Promise<void>{
+ if(c.env.APP_ENV==='development')return;
+ const row=await c.env.DB.prepare('SELECT email_verified_at AS verifiedAt FROM users WHERE id=?').bind(userId).first<{verifiedAt:number|null}>();
+ if(!row?.verifiedAt)fail('EMAIL_UNVERIFIED','Verify your email address before sending email from Storefront.',403);
+}
