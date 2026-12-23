@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, Download, Printer, Search } from 'lucide-react';
-import { scanCodeKey, type BarcodeSymbology } from '@storefront/domain';
+import type { BarcodeSymbology } from '@storefront/domain';
 import { Banner, Button, Checkbox, EmptyState, Field, Input, LoadingBlock, SearchInput, Select, Tabs, useAnnounce, useToast } from '@storefront/ui';
 import { buildStandaloneBarcodeSvg } from '../../components/BarcodeSvg';
 import { CodeChip } from '../../components/scan/CodeChip';
@@ -17,6 +17,7 @@ import { useSession } from '../../state/session';
 import { Label, PrintPortal } from './LabelSheet';
 import { LABEL_LIMIT, PICKER_PAGE_SIZE, PRESETS, buildQueue, isLegacyStoreCode, labelProblem, paginate, type LabelItem, type PresetId } from './labels-model';
 import { useLabelHandoff } from './useLabelHandoff';
+import { useCatalogResolver } from '../../lib/scan/useCatalogResolver';
 
 type Filter = 'all' | 'none' | 'legacy';
 const matches = (item: LabelItem, q: string) => [item.product.name, item.variant.name, item.variant.sku, item.variant.barcode ?? '', ...(item.variant.barcodeAliases ?? [])].some((v) => v.toLowerCase().includes(q));
@@ -71,25 +72,25 @@ export function Labels() {
   const setCopy = useCallback((id: string, n: number) => setCopies((old) => ({ ...old, [id]: Math.min(LABEL_LIMIT, Math.max(0, Math.trunc(n))) })), []);
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['products'] }), qc.invalidateQueries({ queryKey: ['catalog'] })]);
 
-  const index = useMemo(() => {
-    const map = new Map<string, LabelItem>();
-    for (const it of items) for (const c of [it.variant.barcode, ...(it.variant.barcodeAliases ?? [])]) if (c) map.set(scanCodeKey(c), it);
-    return map;
-  }, [items]);
-
-  useScanHandler({
-    onScan: (e) => {
-      const hit = index.get(scanCodeKey(e.code));
-      if (hit) {
-        if (tab === 'link') { toast.show(`${hit.product.name} already has this code.`); announce(`${hit.product.name} already has this code.`); return; }
-        setCopies((old) => ({ ...old, [hit.variant.id]: Math.min(LABEL_LIMIT, (old[hit.variant.id] ?? 0) + 1) }));
-        announce(`Added a label for ${hit.product.name}.`);
-        return;
-      }
-      if (!canWrite) { toast.show('This code is not in the catalog. Ask a manager to link it.', 'danger'); return; }
-      useLinkPrompt.getState().open({ code: e.code, onLinked: (r) => { setLinked((old) => [...old, r.variantId]); void refresh(); } });
-    },
-  });
+  const resolve = useCatalogResolver();
+  const say = (m: string) => { toast.show(m, 'danger'); announce(m, true); };
+  const onScan = async (code: string) => {
+    const r = await resolve(code); // loaded catalog, then the server (scale labels, serials), same as everywhere else
+    if (r.kind === 'ambiguous') return say('More than one product has this code. Search by name instead.');
+    if (r.kind === 'error') return say('Unable to verify the code. Try again or search by name.');
+    if (r.kind === 'found') {
+      const { product, variant } = r.item;
+      if (!product.active) return say(`${product.name} is inactive. Make it active before printing its label.`);
+      if (tab === 'link') { toast.show(`${product.name} already has this code.`); announce(`${product.name} already has this code.`); return; }
+      setCopies((old) => ({ ...old, [variant.id]: Math.min(LABEL_LIMIT, (old[variant.id] ?? 0) + 1) }));
+      announce(`Added a label for ${product.name}.`);
+      return;
+    }
+    if (r.offline) return say('You are offline and this code is not in the saved catalog.');
+    if (!canWrite) return say('This code is not in the catalog. Ask a manager to link it.');
+    useLinkPrompt.getState().open({ code, onLinked: (res) => { setLinked((old) => [...old, res.variantId]); void refresh(); } });
+  };
+  useScanHandler({ onScan: (e) => void onScan(e.code) });
 
   const generate = async (item: LabelItem) => {
     setBusy(item.variant.id);
@@ -135,7 +136,7 @@ export function Labels() {
                   {v.barcode ? <><span className="mono">{v.barcode}</span> <CodeChip info={classifyCode(v.barcode, { weightedPlus: weighted })} /></> : <span className="muted">No barcode</span>}
                   {issue && (copies[v.id] ?? 0) > 0 ? <small role="status">{issue}</small> : null}
                   {codes.length > 1 ? <Field label="Barcode to print"><Select value={v.barcode ?? ''} onChange={(e) => setSelectedCodes((old) => ({ ...old, [v.id]: e.target.value }))}>{codes.map((c) => <option key={c} value={c}>{c}</option>)}</Select></Field> : null}
-                  {!stored.barcode && canWrite ? <Button size="sm" variant="secondary" loading={busy === v.id} disabled={!!busy} aria-label={`Generate store code for ${p.name}${v.name !== 'Default' ? ' ' + v.name : ''}`} onClick={() => void generate(item)}>Generate store code</Button> : null}
+                  {!stored.barcode && canWrite ? <Button variant="secondary" loading={busy === v.id} disabled={!!busy} aria-label={`Generate store code for ${p.name}${v.name !== 'Default' ? ' ' + v.name : ''}`} onClick={() => void generate(item)}>Generate store code</Button> : null}
                 </div>
                 <Field label="Copies">
                   <Input aria-label={`Copies for ${p.name}${v.name !== 'Default' ? ' ' + v.name : ''}`} type="number" inputMode="numeric" min={0} max={LABEL_LIMIT} value={String(copies[v.id] ?? 0)} onChange={(e) => { const n = Number(e.target.value); setCopy(v.id, Number.isFinite(n) ? n : 0); }} />
@@ -146,7 +147,7 @@ export function Labels() {
         )}
         <div className="row-between">
           <span className="muted">{visible.length} matching variants</span>
-          <div className="row"><Button size="sm" variant="secondary" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</Button><span>{current + 1} / {pages}</span><Button size="sm" variant="secondary" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>Next</Button></div>
+          <div className="row"><Button variant="secondary" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</Button><span>{current + 1} / {pages}</span><Button variant="secondary" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>Next</Button></div>
         </div>
       </section>
       <aside className="sf-labels-side stack" aria-label="Print settings and preview">

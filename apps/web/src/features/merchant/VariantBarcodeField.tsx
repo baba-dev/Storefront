@@ -113,9 +113,9 @@ export function VariantBarcodeField({ variantId, value, onChange, aliases, readO
       <ScanInput label="Barcode" value={value} onChange={onChange} disabled={readOnly} error={problem} />
       <div className="row">
         {info ? <CodeChip info={info} /> : null}
-        {writable && !trimmed ? <Button type="button" size="sm" variant="secondary" loading={busy} icon={<Sparkles size={16} aria-hidden />} onClick={() => void generate()}>Generate store code</Button> : null}
-        {writable && variantId && info?.kind === 'legacy-store' ? <Button type="button" size="sm" variant="secondary" loading={busy} onClick={() => void upgrade()}>Upgrade to store code</Button> : null}
-        {variantId && trimmed ? <Link className="sf-btn sf-btn-ghost sf-btn-sm" to="/labels" state={{ variantIds: [variantId] }}><Printer size={16} aria-hidden /> Print label</Link> : null}
+        {writable && !trimmed ? <Button type="button" variant="secondary" loading={busy} icon={<Sparkles size={16} aria-hidden />} onClick={() => void generate()}>Generate store code</Button> : null}
+        {writable && variantId && info?.kind === 'legacy-store' ? <Button type="button" variant="secondary" loading={busy} onClick={() => void upgrade()}>Upgrade to store code</Button> : null}
+        {variantId && trimmed ? <Link className="sf-btn sf-btn-ghost" to="/labels" state={{ variantIds: [variantId] }}><Printer size={16} aria-hidden /> Print label</Link> : null}
       </div>
       {canEncode ? <div className="sf-l2-preview" role="group" aria-label="Label preview"><BarcodeSvg value={trimmed} symbology="auto" height={40} /></div> : null}
       {variantId ? (

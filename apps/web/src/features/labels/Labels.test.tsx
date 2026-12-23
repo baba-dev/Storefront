@@ -14,16 +14,17 @@ const products = [
   { id: 'p1', name: 'Blue mug', active: true, variants: [v('v1', 'Default', '4006381333931')] },
   { id: 'p2', name: 'Tea tin', active: true, variants: [v('v2', 'Default', null)] },
   { id: 'p3', name: 'Old jar', active: true, variants: [v('v3', 'Default', '2012345000018')] },
+  { id: 'p4', name: 'Retired lamp', active: false, variants: [v('v4', 'Default', '5012345678900')] },
 ];
-const api = { listAllProducts: vi.fn(async () => products), generateVariantBarcode: vi.fn(async () => ({ barcode: 'SF7K4Q9M2XB' })) };
+const api = { listAllProducts: vi.fn(async () => products), findVariantByCode: vi.fn(async (code: string): Promise<unknown> => (code === 'SERVER-ONLY' ? products[0]!.variants[0]! : null)), generateVariantBarcode: vi.fn(async () => ({ barcode: 'SF7K4Q9M2XB' })) };
 let perms = new Set(['catalog:read', 'catalog:write']);
-vi.mock('../../state/session', () => ({ useSession: () => ({ api, can: (p: string) => perms.has(p), mode: 'demo', me: { organization: { currency: 'INR', locale: 'en' } } }) }));
+vi.mock('../../state/session', () => ({ useSession: () => ({ api, can: (p: string) => perms.has(p), mode: 'demo', workspace: { storeId: 's1', registerId: null }, me: { organization: { currency: 'INR', locale: 'en' } } }) }));
 
 function Scanner({ code }: { code: string }) { const { dispatch } = useScan(); return <button onClick={() => dispatch(code, 'wedge')}>scan {code}</button>; }
 const setup = (state?: unknown, extra?: string) => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={qc}><AnnouncerProvider><ToastProvider><ScanProvider><MemoryRouter initialEntries={[{ pathname: '/labels', state }]}>
-    <Labels /><Scanner code="4006381333931" /><Scanner code="9780306406157" />{extra}
+    <Labels /><Scanner code="4006381333931" /><Scanner code="9780306406157" /><Scanner code="5012345678900" /><Scanner code="SERVER-ONLY" /><Scanner code="BROKEN" />{extra}
   </MemoryRouter></ScanProvider></ToastProvider></AnnouncerProvider></QueryClientProvider>);
 };
 const rows = () => within(screen.getByRole('list'));
@@ -73,6 +74,24 @@ describe('Labels page', () => {
     setup(); const u = userEvent.setup(); await screen.findByRole('heading', { name: /print labels/i }); await list();
     await u.click(screen.getByRole('button', { name: 'scan 9780306406157' }));
     await waitFor(() => expect(useLinkPrompt.getState().current?.code).toBe('9780306406157'));
+  });
+  it('a code that only the server can resolve (scale label, serial) still adds a copy', async () => {
+    setup(); const u = userEvent.setup(); await screen.findByRole('heading', { name: /print labels/i }); await list();
+    await u.click(screen.getByRole('button', { name: 'scan SERVER-ONLY' }));
+    await waitFor(() => expect(copies(/copies for blue mug/i).value).toBe('1'));
+  });
+  it('a code that belongs to an inactive product says so, instead of offering to link it again', async () => {
+    setup(); const u = userEvent.setup(); await screen.findByRole('heading', { name: /print labels/i }); await list();
+    await u.click(screen.getByRole('button', { name: 'scan 5012345678900' }));
+    expect(await screen.findByText(/Retired lamp is inactive/i)).toBeInTheDocument();
+    expect(useLinkPrompt.getState().current).toBeNull();
+  });
+  it('a failed lookup is reported, not mistaken for an unknown code', async () => {
+    api.findVariantByCode.mockRejectedValueOnce(new Error('boom'));
+    setup(); const u = userEvent.setup(); await screen.findByRole('heading', { name: /print labels/i }); await list();
+    await u.click(screen.getByRole('button', { name: 'scan BROKEN' }));
+    expect(await screen.findByText(/unable to verify/i)).toBeInTheDocument();
+    expect(useLinkPrompt.getState().current).toBeNull();
   });
   it('Link mode: linking tallies and does not add copies', async () => {
     setup(); const u = userEvent.setup(); await screen.findByRole('heading', { name: /print labels/i }); await list();

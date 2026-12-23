@@ -15,7 +15,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback((message: string, tone: ToastTone = 'neutral', options?: { action?: ToastAction }) => {
     const id = next.current++;
     setItems((cur) => [...cur.slice(-3), { id, message, tone, action: options?.action }]);
-    window.setTimeout(() => dismiss(id), options?.action ? 15000 : tone === 'danger' ? 9000 : 5000);
+    // A toast that asks for a response stays until it is used or dismissed (WCAG 2.2.1: no time limit on actions).
+    if (!options?.action) window.setTimeout(() => dismiss(id), tone === 'danger' ? 9000 : 5000);
   }, [dismiss]);
   const api = useMemo(() => ({ show }), [show]);
   return (

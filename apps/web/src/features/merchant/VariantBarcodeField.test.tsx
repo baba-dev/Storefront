@@ -90,6 +90,11 @@ describe('VariantBarcodeField', () => {
     expect(await screen.findByText('Already used by Blue mug')).toBeInTheDocument();
     expect(input()).toHaveAttribute('aria-invalid', 'true');
   });
+  it('its action buttons are full-size touch targets (44 px), not the 36 px compact size', () => {
+    setup({ initial: '' });
+    const btn = screen.getByRole('button', { name: /generate/i });
+    expect(btn.className).not.toContain('sf-btn-sm');
+  });
   it('Generate is hidden once a code exists', () => {
     setup({ initial: '9780306406157' });
     expect(screen.queryByRole('button', { name: /generate/i })).toBeNull();
