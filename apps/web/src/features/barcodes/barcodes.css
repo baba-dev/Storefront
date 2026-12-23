@@ -1,0 +1,23 @@
+/* Barcodes page. Colours come from the shared tokens, so light and true-dark both work. */
+.sf-strip { display: grid; gap: 12px; margin: 0; }
+.sf-strip-art { position: relative; height: 64px; border-radius: var(--radius); overflow: hidden; background: var(--surface-soft); border: 1px solid var(--line); }
+.sf-strip-art svg { display: block; width: 100%; height: 100%; }
+.sf-seg-bg { fill: transparent; }
+.sf-bar-ok { fill: var(--ink); }
+.sf-bar-missing, .sf-bar-alias-only, .sf-bar-empty { fill: none; stroke: var(--line-strong); stroke-width: 1.5; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.sf-bar-legacy { fill: var(--warn); }
+.sf-bar-problem, .sf-bar-duplicate { fill: var(--danger); }
+.sf-strip-pending { position: absolute; top: 0; right: 0; bottom: 0; background: color-mix(in srgb, var(--surface) 74%, transparent); transition: width var(--dur-slow) var(--ease); }
+.sf-strip-sweep { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--accent); box-shadow: 0 0 12px var(--accent); transition: left var(--dur-slow) var(--ease); }
+.sf-strip-legend { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.sf-strip-chip { min-height: var(--hit); display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.sf-strip-chip-static { cursor: default; }
+.sf-strip-chip:hover:not(.sf-strip-chip-static) { border-color: var(--line-strong); }
+.sf-strip-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sf-strip-chip[aria-pressed='true'] { border-color: var(--accent); background: var(--brand-soft); }
+.sf-swatch { width: 10px; height: 18px; border-radius: 2px; border: 1.5px dashed var(--line-strong); }
+.sf-swatch-ok { background: var(--ink); border: 0; }
+.sf-swatch-legacy { background: var(--warn); border: 0; }
+.sf-swatch-problem, .sf-swatch-duplicate { background: var(--danger); border: 0; }
+.sf-shelf-tag { display: block; }
+@media (prefers-reduced-motion: reduce) { .sf-strip-pending, .sf-strip-sweep { transition: none; } }
