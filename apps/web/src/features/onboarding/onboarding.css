@@ -1,0 +1,43 @@
+/* Guided onboarding — Warm Minimal. Uses the app's design tokens so light/dark both work. */
+.ob-wrap { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 24px 16px 72px; background: radial-gradient(1100px 480px at 50% -8%, var(--brand-soft), transparent 70%), var(--canvas); }
+.ob-head { width: min(100%, 880px); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ob-head .brand { padding: 0; height: auto; }
+.ob-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ob-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: 12px; font-weight: 600; }
+.ob-ribbon { width: min(100%, 880px); display: flex; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.ob-ribbon li { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 12px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: 12px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ob-ribbon li[aria-current="step"] { background: var(--brand-soft); color: var(--brand); }
+.ob-ribbon li[data-done="true"] { color: var(--success); }
+.ob-card { width: min(100%, 560px); display: flex; flex-direction: column; gap: 18px; padding: 32px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 18px 48px -24px rgba(0,0,0,.28); }
+.ob-card h1, .ob-card h2 { font-size: clamp(24px, 4vw, 30px); line-height: 1.15; letter-spacing: -0.02em; margin: 0; }
+.ob-card .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.ob-card button, .ob-card input, .ob-card select { min-height: 44px; }
+.ob-where { font-size: 12.5px; line-height: 1.5; margin: 4px 0 0; padding-top: 14px; border-top: 1px dashed var(--line); }
+.ob-where a { color: var(--brand); text-underline-offset: 3px; }
+.ob-where-note { display: block; margin-top: 2px; }
+.ob-wide { width: min(100%, 880px); }
+.ob-choice { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.ob-tile { text-align: left; padding: 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.ob-tile:hover { border-color: var(--brand); }
+.ob-tile[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); }
+@media (prefers-reduced-motion: no-preference) {
+  .ob-card { animation: ob-in .28s ease-out both; }
+  @keyframes ob-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+}
+@media (max-width: 640px) {
+  .ob-card { padding: 22px 18px; border-radius: 16px; }
+  .ob-ribbon li span:last-child { display: none; }
+  .ob-ribbon li[aria-current="step"] span:last-child { display: inline; }
+}
+
+/* Dashboard "Getting started" checklist */
+.ob-checklist { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; border-radius: 16px; background: var(--brand-soft); border: 1px solid var(--line); }
+.ob-checklist header { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.ob-checklist h2 { font-size: 17px; margin: 2px 0 0; }
+.ob-checklist ul { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; flex-wrap: wrap; }
+.ob-checklist li a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--text, inherit); font-weight: 600; font-size: 13.5px; text-decoration: none; }
+.ob-checklist li a:hover { border-color: var(--brand); color: var(--brand); }
+.ob-dismiss { min-width: 44px; min-height: 44px; display: grid; place-items: center; border-radius: 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.ob-dismiss:hover { background: var(--surface-soft); }
+.ob-card h2 + p { margin: 8px 0 0; line-height: 1.5; }
+.ob-card > p.muted:first-child { margin: 0; font-size: 13.5px; }
