@@ -1,3 +1,6 @@
+import { postMovement, readWallet } from './wallet';
+import { calculateCustomerRewards, calculateRewardReturn } from '@storefront/domain';
+import type { WalletBalance } from '@storefront/contracts';
 import { receiptSettings, receiptProducts } from './receipt-presentation';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -441,9 +444,39 @@ async function checkoutSerials(c:ApiContext,body:CheckoutQuoteRequest,storeId:st
  }
  return byId;
 }
-async function quoteSignature(c:ApiContext,body:CheckoutQuoteRequest,storeId:string,rounding:number,snapshot:CheckoutCatalog['snapshot'],expires:number,batches:Awaited<ReturnType<typeof checkoutBatches>>,bundles:Awaited<ReturnType<typeof checkoutBundles>>['rows']){
+async function priceRewards(c:ApiContext,body:CheckoutQuoteRequest,variants:Map<string,SaleVariant>,tenders:NonNullable<CheckoutQuoteRequest['tenders']>){
+ const credits=tenders.filter(t=>t.method==='store_credit');
+ if(credits.length>1||credits.some(t=>!t.amountMinor))fail('INVALID_CREDIT','Use one positive store credit amount.',422);
+ const credit=credits[0]?.amountMinor??0,points=body.loyaltyRedeemPoints??0;
+ if(!body.customerId){
+  if(credit||points)fail('CUSTOMER_REQUIRED','Select the customer who owns this balance.',422);
+  return null;
+ }
+ if(points&&!tenders.length)fail('TENDER_REQUIRED','Specify the payment mix before redeeming points.',422);
+ const account=await readWallet(c,body.customerId);
+ if(!account.rules.enabled&&!credit&&!points)return null;
+ const lines=body.lines.map(l=>{
+  const v=variants.get(l.variantId);
+  if(!v)fail('NOT_FOUND','Item is unavailable.',404);
+  return {...l,unitPriceMinor:v.priceMinor,taxRateBps:v.taxRateBps,taxMode:v.taxMode??'exclusive',priceBasisQuantity:v.priceBasisQuantity??1};
+ });
+ try{
+  const result=calculateCustomerRewards({lines,currency:account.currency,rules:account.rules,pointsBalance:account.points,
+   creditBalanceMinor:account.creditMinor,redeemPoints:points,applyCreditMinor:credit,provisional:false});
+  // Only a redemption requires the exact tender split. Legacy, non-redemption quotes stay compatible.
+  const binding=points||credit?[account.revision,account.raw,points,tenders.map(t=>[t.method,t.amountMinor])]:null;
+  return {account,result,binding};
+ }catch(e){
+  const code=e instanceof Error?e.message:'';
+  if(['INSUFFICIENT_STORE_CREDIT','INSUFFICIENT_POINTS','LOYALTY_DISABLED'].includes(code))
+   fail(code,'Customer balance or loyalty settings changed. Review this sale.',409);
+  fail('INVALID_REDEMPTION','Check the cart, credit amount and minimum points.',422);
+ }
+}
+
+async function quoteSignature(c:ApiContext,body:CheckoutQuoteRequest,storeId:string,rounding:number,snapshot:CheckoutCatalog['snapshot'],expires:number,batches:Awaited<ReturnType<typeof checkoutBatches>>,bundles:Awaited<ReturnType<typeof checkoutBundles>>['rows'],binding:unknown){
  const p=principal(c),encoder=new TextEncoder();
- const value=JSON.stringify(['storefront-checkout-quote-v1',p.organizationId,p.userId,storeId,body.registerSessionId,body.idempotencyKey,body.customerId??null,body.lines.map(l=>[l.variantId,l.quantity,l.discountMinor??0,...(l.serialItemIds?.length?[l.serialItemIds]:[])]),rounding,snapshot,expires,batches,bundles]);
+ const value=JSON.stringify(['storefront-checkout-quote-v1',p.organizationId,p.userId,storeId,body.registerSessionId,body.idempotencyKey,body.customerId??null,body.lines.map(l=>[l.variantId,l.quantity,l.discountMinor??0,...(l.serialItemIds?.length?[l.serialItemIds]:[])]),rounding,snapshot,expires,batches,bundles,...(binding?[binding]:[])]);
  const key=await crypto.subtle.importKey('raw',encoder.encode(pepper(c)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
  return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
 }
@@ -451,25 +484,26 @@ function equalSignature(a:string,b:string){if(a.length!==b.length)return false;l
 sales.post('/checkout/quote',async c=>{
  const p=requirePermission(c,'sales:create'),body=parseBody(await jsonBody(c),checkoutQuoteRequestSchema);
  const session=await activeSession(c,body.registerSessionId);
- if(body.customerId&&!await c.env.DB.prepare('SELECT id FROM customers WHERE id=? AND organization_id=?').bind(body.customerId,p.organizationId).first())fail('CUSTOMER_NOT_FOUND','Customer is not part of this business.',404);
+
  const org=await c.env.DB.prepare('SELECT cash_rounding_minor AS rounding FROM organizations WHERE id=?').bind(p.organizationId).first<{rounding:number}>();
  const rounding=Number(org?.rounding??0),catalog=await checkoutCatalog(c,body,session.storeId);
  await checkoutSerials(c,body,session.storeId,catalog.trackingModes);
  const batches=await checkoutBatches(c,body,session.storeId,catalog.batchTracking);
  const bundles=await checkoutBundles(c,body,session.storeId,catalog);
  let quote:ReturnType<typeof quoteSale>;
- try{quote=quoteSale(body.lines,catalog.variants,{method:'cash',amountMinor:Number.MAX_SAFE_INTEGER},{cashRoundingMinor:0});}
+ const rewards=await priceRewards(c,body,catalog.variants,body.tenders??[]);
+ try{quote=quoteSale(rewards?.result.lines??body.lines,catalog.variants,{method:'cash',amountMinor:Number.MAX_SAFE_INTEGER},{cashRoundingMinor:0});}
  catch(e){const msg=e instanceof Error?e.message:'Invalid quote';if(msg.includes('INSUFFICIENT_STOCK'))fail('STOCK_CONFLICT','Insufficient inventory for this sale.',409);fail('INVALID_CHECKOUT',msg,422);}
  const expiresAt=now()+300;
- const sig=await quoteSignature(c,body,session.storeId,rounding,catalog.snapshot,expiresAt,batches,bundles.rows);
- return c.json(asData({quoteToken:expiresAt+'.'+sig,expiresAt,currency:quote!.currency,cashRoundingMinor:rounding,...quote!.totals,lines:quote!.lines.map(l=>({variantId:l.variantId,quantity:l.quantity,unitPriceMinor:l.unitPriceMinor,discountMinor:l.discountMinor,taxMinor:l.taxMinor,taxMode:l.taxMode,totalMinor:l.totalMinor}))}));
+ const sig=await quoteSignature(c,body,session.storeId,rounding,catalog.snapshot,expiresAt,batches,bundles.rows,rewards?.binding);
+ return c.json(asData({...(rewards?{earnedPoints:rewards.result.earnedPoints,redeemedPoints:rewards.result.redeemedPoints,storeCreditAppliedMinor:rewards.result.storeCreditAppliedMinor}:{}),quoteToken:expiresAt+'.'+sig,expiresAt,currency:quote!.currency,cashRoundingMinor:rounding,...quote!.totals,lines:quote!.lines.map(l=>({variantId:l.variantId,quantity:l.quantity,unitPriceMinor:l.unitPriceMinor,discountMinor:l.discountMinor,taxMinor:l.taxMinor,taxMode:l.taxMode,totalMinor:l.totalMinor}))}));
 });
 
 async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
   const p = requirePermission(c,'sales:create');
   const tenders = body.tenders ?? [body.tender!];
   for (const t of tenders) {
-    if (t.method !== 'cash' && t.attestedByCashier !== true)
+    if (t.method !== 'cash' && t.method!=='store_credit' && t.attestedByCashier !== true)
       fail('ATTESTATION_REQUIRED', 'Card and UPI require explicit cashier attestation; no gateway payment is verified.', 422);
   }
   // A previously accepted checkout must replay before checking its now-used
@@ -489,11 +523,10 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
     override = await verifyOverrideToken(c, body.overrideToken, 'discount', body.registerSessionId);
   }
   const session = await activeSession(c, body.registerSessionId);
-  if (body.customerId) {
-    const customer = await c.env.DB.prepare('SELECT id FROM customers WHERE id=? AND organization_id=?')
-      .bind(body.customerId, p.organizationId).first();
-    if (!customer) fail('CUSTOMER_NOT_FOUND', 'Customer is not part of this business.', 404);
-  }
+  const spending=!!body.loyaltyRedeemPoints||tenders.some(t=>t.method==='store_credit');
+  if(spending&&!body.customerId)fail('CUSTOMER_REQUIRED','Choose a customer before redeeming.',422);
+  if(body.provisional&&(spending||tenders.length!==1||tenders[0]?.method!=='cash'))fail('OFFLINE_REDEMPTION','Provisional payments are cash only.',422);
+  if(spending&&(!body.quoteToken||body.expectedPayableMinor===undefined))fail('QUOTE_REQUIRED','Verify customer payments online before charging.',422);
   const [orgRow, storeRow] = await Promise.all([
     c.env.DB.prepare('SELECT cash_rounding_minor AS cashRoundingMinor,fiscal_year_start_month AS fiscalYearStartMonth FROM organizations WHERE id=?')
       .bind(p.organizationId).first<{ cashRoundingMinor: number; fiscalYearStartMonth: number }>(),
@@ -505,15 +538,16 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
   const bundles=await checkoutBundles(c,body,session.storeId,catalog),bundleComponents=bundles.components;
   const lineBatchAllocations=await checkoutBatches(c,body,session.storeId,batchTracking);
   const serialById=await checkoutSerials(c,body,session.storeId,trackingModes);
+  const rewards=await priceRewards(c,body,variants,tenders);
   if(body.quoteToken){
     const [expiry,signature]=body.quoteToken.split('.'),expires=Number(expiry);
     if(expires<now())fail('QUOTE_EXPIRED','The original payment quote expired. Verify any payment already received before starting a new sale.',409);
-    const expected=await quoteSignature(c,body,session.storeId,Number(orgRow?.cashRoundingMinor??0),snapshot,expires,lineBatchAllocations,bundles.rows);
+    const expected=await quoteSignature(c,body,session.storeId,Number(orgRow?.cashRoundingMinor??0),snapshot,expires,lineBatchAllocations,bundles.rows,rewards?.binding);
     if(!equalSignature(expected,signature??''))fail('QUOTE_CHANGED','The original cart, price, tax or stock quote changed. Reconcile any payment already received.',409);
   }
   let quote: ReturnType<typeof quoteSale>;
   try {
-    quote = quoteSale(body.lines, variants, tenders, { cashRoundingMinor: Number(orgRow?.cashRoundingMinor ?? 0) });
+    quote = quoteSale(rewards?.result.lines??body.lines, variants, tenders, { cashRoundingMinor: Number(orgRow?.cashRoundingMinor ?? 0) });
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Invalid checkout';
     if (message.includes('INSUFFICIENT_STOCK')) fail('STOCK_CONFLICT', 'Insufficient inventory for this sale.', 409);
@@ -569,7 +603,14 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
   const fyCode = fiscalYearCode(timestamp, Number(orgRow?.fiscalYearStartMonth ?? 4), String(storeRow?.timezone ?? 'UTC'));
   const numberPrefix = `${fyCode}-${normalizeStoreCode(storeRow?.code, storeRow?.name)}-`;
   const primaryMethod = quote!.appliedPayments[0]!.method;
+  const movement=rewards?postMovement(c,rewards.account,{
+    customerId:rewards.account.customerId,storeId:session.storeId,kind:'sale',orderId,hash,key:body.idempotencyKey,
+    creditDelta:-rewards.result.storeCreditAppliedMinor,pointsDelta:rewards.result.earnedPoints-rewards.result.redeemedPoints,
+    reason:'Purchase',detail:{rules:rewards.account.raw,earnedPoints:rewards.result.earnedPoints,redeemedPoints:rewards.result.redeemedPoints}
+  }):null;
   const responsePayload = {
+    ...(movement&&rewards?{storeCreditAppliedMinor:rewards.result.storeCreditAppliedMinor,storeCreditBalanceMinor:movement.after.creditMinor,
+     loyaltyEarnedPoints:rewards.result.earnedPoints,loyaltyRedeemedPoints:rewards.result.redeemedPoints,loyaltyBalance:movement.after.points}:{}),
     id: orderId, orderNumber: '', status: 'completed', currency: quote!.currency, ...quote!.totals,
     roundingMinor: quote!.roundingMinor, changeMinor: change, storeId: session.storeId,
     paymentMethod: primaryMethod, paymentVerification: 'cashier_attested' as const, createdAt: timestamp,
@@ -604,8 +645,9 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
     const line = quote!.lines[idx]!;
     const cogs = lineCogs[idx]!;
     const orderItemId=apiId();
-    statements.push(c.env.DB.prepare(`INSERT INTO order_items(id,order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,discount_minor,tax_minor,total_minor,tax_mode,taxable_minor,cost_minor_snapshot,cogs_total_minor,quantity_scale_snapshot,price_basis_quantity_snapshot,unit_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(orderItemId, orderId, line.variantId, line.nameSnapshot, line.skuSnapshot, line.quantity, line.unitPriceMinor, line.discountMinor, line.taxMinor, line.totalMinor, line.taxMode, line.taxableMinor, cogs.unitCostMinor, cogs.cogsTotalMinor,line.quantityScale,line.priceBasisQuantity,line.unitSnapshot));
+    statements.push(c.env.DB.prepare(`INSERT INTO order_items(id,order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,discount_minor,tax_minor,total_minor,tax_mode,taxable_minor,cost_minor_snapshot,cogs_total_minor,quantity_scale_snapshot,price_basis_quantity_snapshot,unit_snapshot,earned_points,redeemed_points,loyalty_discount_minor) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(orderItemId, orderId, line.variantId, line.nameSnapshot, line.skuSnapshot, line.quantity, line.unitPriceMinor, line.discountMinor, line.taxMinor, line.totalMinor, line.taxMode, line.taxableMinor, cogs.unitCostMinor, cogs.cogsTotalMinor,line.quantityScale,line.priceBasisQuantity,line.unitSnapshot,
+      rewards?.result.lines[idx]?.earnedPoints??0,rewards?.result.lines[idx]?.redeemedPoints??0,rewards?.result.lines[idx]?.loyaltyDiscountMinor??0));
     for(const serialId of body.lines[idx]?.serialItemIds??[]){
       const serial=serialById.get(serialId)!;
       const warrantyExpiresAt=serial.warrantyMonths>0?timestamp+serial.warrantyMonths*30*86400:null;
@@ -626,8 +668,9 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
   }
   for (const pay of quote!.appliedPayments) {
     statements.push(c.env.DB.prepare('INSERT INTO order_payments(id,order_id,method,amount_minor,change_minor,status,reference,verification,attested_by_user_id) VALUES(?,?,?,?,?,?,?,?,?)')
-      .bind(apiId(), orderId, pay.method, pay.amountMinor, pay.changeMinor, 'confirmed_manual', pay.reference, 'cashier_attested', p.userId));
+      .bind(apiId(), orderId, pay.method, pay.amountMinor, pay.changeMinor, pay.method==='store_credit'?'posted':'confirmed_manual', pay.reference, 'cashier_attested', p.userId));
   }
+  if(movement)statements.push(movement.statement);
   statements.push(c.env.DB.prepare(`INSERT INTO idempotency_keys(organization_id,key,request_hash,response,created_at)
    VALUES(?,?,?,json_set(?,'$.data.orderNumber',(SELECT order_number FROM orders WHERE id=?)),?)`)
     .bind(p.organizationId, body.idempotencyKey, hash, JSON.stringify(responseEnvelope), orderId, timestamp));
@@ -638,7 +681,7 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
     statements.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
       .bind(apiId(), p.organizationId, p.userId, 'sale.discount_overridden', orderId, JSON.stringify({ managerId: override.managerId, discountMinor: quote!.totals.discountMinor }), timestamp));
   }
-  return {kind:'plan' as const,p,session,hash,statements,orderId,responsePayload,responseEnvelope,payments:quote!.appliedPayments};
+  return {kind:'plan' as const,p,session,hash,statements,orderId,responsePayload,responseEnvelope,walletAfter:movement?.after,payments:quote!.appliedPayments};
 }
 
 sales.post('/checkout',async c=>{
@@ -658,11 +701,17 @@ sales.post('/checkout',async c=>{
       'A manager already reconciled this offline payment. Do not replay it or take payment again.', 409);
     const msg = String(err);
     if (msg.includes('SESSION_CLOSED')) fail('SESSION_CLOSED', 'Register was closed before checkout completed.', 409);
-    if(msg.includes('CHECK constraint failed')&&msg.includes('kind')){
+    // 0046 guards every stock outflow, including unbatched items. Losing a
+    // last-unit race can trip that trigger before the negative-stock guard.
+    const staleQuote=msg.includes('CHECK constraint failed')&&msg.includes('kind');
+    if(staleQuote||msg.includes('BATCH_STOCK_MISMATCH')){
       const fresh=await checkoutCatalog(c,body,session.storeId);
-      if(body.lines.some(line=>{const v=fresh.variants.get(line.variantId);return v?.trackStock&&v.available<line.quantity;}))
-        fail('STOCK_CONFLICT','Insufficient inventory for this sale.',409);
-      fail('QUOTE_CHANGED','The catalog or inventory changed during checkout. No order was committed.',409);
+      const soldOut=body.lines.some(line=>{
+        const v=fresh.variants.get(line.variantId);
+        return v?.trackStock && v.available<line.quantity && (staleQuote||!fresh.batchTracking.get(line.variantId));
+      });
+      if(soldOut)fail('STOCK_CONFLICT','Insufficient inventory for this sale.',409);
+      if(staleQuote)fail('QUOTE_CHANGED','The catalog or inventory changed during checkout. No order was committed.',409);
     }
     sqlError(err);
   }
@@ -758,6 +807,7 @@ async function loadOrder(c: ApiContext, orderId: string) {
  sku_snapshot AS sku,oi.quantity,unit_price_minor AS unitPriceMinor,discount_minor AS discountMinor,
  tax_minor AS taxMinor,total_minor AS totalMinor,oi.tax_mode AS taxMode,oi.taxable_minor AS taxableMinor,
  oi.quantity_scale_snapshot AS quantityScale,oi.price_basis_quantity_snapshot AS priceBasisQuantity,oi.unit_snapshot AS unit,
+ oi.earned_points AS earnedPoints,oi.redeemed_points AS redeemedPoints,oi.loyalty_discount_minor AS loyaltyDiscountMinor,
  oi.cost_minor_snapshot AS costMinorSnapshot,oi.cogs_total_minor AS cogsTotalMinor,
  COALESCE(rq.quantity,0) AS returnedQuantity FROM order_items oi
  LEFT JOIN returned_quantities rq ON rq.order_item_id=oi.id WHERE oi.order_id=?`).bind(orderId).all();
@@ -781,7 +831,11 @@ async function loadOrder(c: ApiContext, orderId: string) {
     .bind(p.organizationId,orderId).all<{orderItemId:string;variantId:string;quantityPerBundle:number;totalQuantity:number;unitCostMinor:number;cogsTotalMinor:number;sku:string|null;productName:string;variantName:string}>();
   const bundleByItem=new Map<string,typeof bundleParts.results>();
   for(const component of bundleParts.results)bundleByItem.set(component.orderItemId,[...(bundleByItem.get(component.orderItemId)??[]),component]);
-  return { ...order, items:(items.results as Record<string,unknown>[]).map(item=>({...item,serials:byItem.get(String(item.id))??[],batches:byBatch.get(String(item.id))??[],bundleComponents:bundleByItem.get(String(item.id))??[]})),payments:payments.results };
+  const wallet=order.customerId?await c.env.DB.prepare(`SELECT -credit_delta AS storeCreditAppliedMinor,credit_after AS storeCreditBalanceMinor,
+    points_after AS loyaltyBalance,json_extract(detail_json,'$.earnedPoints') AS loyaltyEarnedPoints,
+    json_extract(detail_json,'$.redeemedPoints') AS loyaltyRedeemedPoints FROM wallet_events
+    WHERE organization_id=? AND order_id=? AND kind='sale'`).bind(p.organizationId,order.id).first():null;
+  return { ...order,...wallet, items:(items.results as Record<string,unknown>[]).map(item=>({...item,serials:byItem.get(String(item.id))??[],batches:byBatch.get(String(item.id))??[],bundleComponents:bundleByItem.get(String(item.id))??[]})),payments:payments.results };
 }
 
 function stripOrderCosts(order: Awaited<ReturnType<typeof loadOrder>>, role: string) {
@@ -820,7 +874,7 @@ sales.get('/orders/:id/receipt', async c => {
 });
 
 const returnItemsSchema=z.array(z.object({orderItemId:id,quantity:z.number().int().positive().max(100000),restock:z.boolean().default(false),serialItemIds:z.array(id).max(100).optional(),batchReturns:z.array(z.object({id,quantity:z.number().int().positive().max(100000)})).max(100).optional()})).min(1).max(100);
-const payoutSchema=z.object({method:z.enum(['cash','external_card','manual_upi']),amountMinor:minor});
+const payoutSchema=z.object({method:z.enum(['cash','external_card','manual_upi','store_credit']),amountMinor:minor});
 function returnBatches(line:Record<string,unknown>,item:z.infer<typeof returnItemsSchema>[number]){
  const batches=Array.isArray(line.batches)?line.batches as {id:string;quantity:number;returnedQuantity:number;expiryAt:number|null}[]:[];
  const remaining=batches.filter(b=>b.quantity>b.returnedQuantity);
@@ -851,7 +905,7 @@ async function returnPayable(c:ApiContext,order:Awaited<ReturnType<typeof loadOr
  try{amountMinor=refundPayableAmount(rawMinor,Number(order.totalMinor),Number(history?.amount??0),fullyReturned);}catch{return fail('REFUND_HISTORY_INVALID','Prior refunds exceed the original payment; manager reconciliation is required.',409);}
  let payouts:RefundPayout[]=[];
  if(original){
-  const already=await c.env.DB.prepare('SELECT rp.method,SUM(rp.amount_minor) AS amountMinor FROM refund_payouts rp JOIN refunds rf ON rf.id=rp.refund_id WHERE rf.organization_id=? AND rf.order_id=? GROUP BY rp.method').bind(p.organizationId,order.id).all<RefundPayout>();
+  const already=await c.env.DB.prepare('SELECT rp.method,SUM(rp.amount_minor) AS amountMinor FROM wallet_payouts rp JOIN refunds rf ON rf.id=rp.refund_id WHERE rf.organization_id=? AND rf.order_id=? GROUP BY rp.method').bind(p.organizationId,order.id).all<RefundPayout>();
   const paid=(order.payments as Record<string,unknown>[]).map(p=>({method:p.method as RefundPayout['method'],amountMinor:Number(p.amountMinor)}));
   try{payouts=allocateOriginalTenderRefund(amountMinor,paid,already.results);}catch{return fail('REFUND_TENDER_CAPACITY','Original tender balances cannot cover this refund; manager reconciliation is required.',409);}
  }
@@ -870,15 +924,15 @@ const returnRequestSchema=z.object({
     idempotencyKey: id, registerSessionId: id.optional(),
     overrideToken: z.string().min(16).max(256).optional(),
     reason: z.string().trim().min(3).max(250),
-    method: z.enum(['cash', 'external_card', 'manual_upi','original']), attestedByCashier: z.boolean().optional(),
-    expectedRefundMinor:minor.optional(),expectedPayouts:z.array(payoutSchema).max(3).optional(),
+    method: z.enum(['cash', 'external_card', 'manual_upi','original','store_credit']), attestedByCashier: z.boolean().optional(),
+    expectedRefundMinor:minor.optional(),expectedPayouts:z.array(payoutSchema).max(4).optional(),
     items:returnItemsSchema,
 });
-async function prepareReturn(c:ApiContext,orderId:string,body:z.infer<typeof returnRequestSchema>){
+async function prepareReturn(c:ApiContext,orderId:string,body:z.infer<typeof returnRequestSchema>,replacementBalance?:WalletBalance & {customerId:string}){
   const actor=principal(c);
   if (body.method === 'cash' && !body.registerSessionId)
     fail('REFUND_REGISTER_REQUIRED', 'An open register session is required for a cash refund.', 422);
-  if (body.method !== 'cash' && body.method !== 'original' && body.attestedByCashier !== true)
+  if (body.method !== 'cash' && body.method !== 'original' && body.method!=='store_credit' && body.attestedByCashier !== true)
     fail('ATTESTATION_REQUIRED', 'External card and UPI refunds require explicit cashier attestation.', 422);
   if (new Set(body.items.map(i => i.orderItemId)).size !== body.items.length)
     fail('DUPLICATE_RETURN_LINE', 'A return item cannot be repeated.', 422);
@@ -944,14 +998,31 @@ async function prepareReturn(c:ApiContext,orderId:string,body:z.infer<typeof ret
       fail('AMOUNT_OVERFLOW', 'Refund exceeds supported currency precision.', 422);
     allocations.push({ item: line, quantity: requested.quantity, before, restock: requested.restock, serialItemIds:requested.serialItemIds??[],batches:returnBatches(line,requested),bundleComponents:returnedBundleComponents, ...allocation!, cogsMinor });
   }
+  if(body.method==='store_credit'&&!order.customerId)fail('CUSTOMER_REQUIRED','Only sales attached to a customer can issue credit.',422);
+  if(body.method!=='original'&&body.method!=='store_credit'&&order.payments.some(pay=>(pay as {method:string}).method==='store_credit'))
+   fail('CREDIT_CASHOUT','Use original tenders or store credit for credit-funded sales.',422);
   const payable=await returnPayable(c,order,body.items,body.method==='original');
   if(body.method==='original'&&(body.expectedRefundMinor===undefined||!body.expectedPayouts||body.expectedRefundMinor!==payable.amountMinor||JSON.stringify(body.expectedPayouts)!==JSON.stringify(payable.payouts)))fail('REFUND_QUOTE_CHANGED','Refund quote changed. Reconcile any payout already made before retrying.',409);
   const payouts:RefundPayout[]=body.method==='original'?payable.payouts:[{method:body.method,amountMinor:payable.amountMinor}];
   const hasCash=payouts.some(p=>p.method==='cash'&&p.amountMinor>0);
   if(hasCash&&!body.registerSessionId)fail('REFUND_REGISTER_REQUIRED','An open register session is required for a cash refund.',422);
-  if(payouts.some(p=>p.method!=='cash'&&p.amountMinor>0)&&body.attestedByCashier!==true)fail('ATTESTATION_REQUIRED','External refunds require explicit cashier attestation.',422);
+  if(payouts.some(p=>p.method!=='cash'&&p.method!=='store_credit'&&p.amountMinor>0)&&body.attestedByCashier!==true)fail('ATTESTATION_REQUIRED','External refunds require explicit cashier attestation.',422);
   totalMinor=payable.amountMinor;
+  if(body.method==='store_credit'&&body.expectedRefundMinor!==totalMinor)fail('REFUND_QUOTE_CHANGED','Verify the credit amount before posting.',409);
+  const credit=payouts.find(x=>x.method==='store_credit')?.amountMinor??0;
+  const rewardLines=allocations.map(a=>({quantity:Number(a.item.quantity),returnedBefore:a.before,returning:a.quantity,
+    earnedPoints:Number(a.item.earnedPoints),redeemedPoints:Number(a.item.redeemedPoints)}));
+  let walletMovement:ReturnType<typeof postMovement>|undefined;
+  if(credit||rewardLines.some(l=>l.earnedPoints||l.redeemedPoints)){
+   if(!order.customerId)fail('CUSTOMER_REQUIRED','The original customer is required.',422);
+   const balance=replacementBalance?.customerId===order.customerId?replacementBalance:await readWallet(c,order.customerId);
+   const reversal=calculateRewardReturn(rewardLines,balance.points);
+   walletMovement=postMovement(c,balance,{kind:'return',customerId:order.customerId,storeId:order.storeId,orderId,refundId,hash,
+    key:body.idempotencyKey,creditDelta:credit,pointsDelta:reversal.balanceAfter-balance.points,detail:reversal,
+    reason:reversal.shortfallPoints?'Return · '+reversal.shortfallPoints+' points unavailable':'Return'});
+  }
   const response = asData({
+    ...(walletMovement?{wallet:walletMovement.after}:{}),
     id: refundId, orderId: order.id, amountMinor: totalMinor, payouts,roundingMinor:payable.roundingMinor,
     taxMinor: taxRefundMinor, method: body.method, refundVerification: 'cashier_attested',
     cashSessionId: hasCash||body.method==='cash' ? body.registerSessionId : null, createdAt: timestamp,
@@ -971,7 +1042,8 @@ async function prepareReturn(c:ApiContext,orderId:string,body:z.infer<typeof ret
     'INSERT INTO refunds(id,organization_id,order_id,actor_id,amount_minor,reason,method,cash_session_id,cogs_reversed_minor,created_at,rounding_minor) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
   ).bind(refundId, p.organizationId, order.id, p.userId, totalMinor, body.reason, body.method,
     hasCash||body.method==='cash' ? body.registerSessionId! : null, cogsReversedMinor, timestamp,payable.roundingMinor));
-  if(body.method==='original')for(const payout of payouts)stmts.push(c.env.DB.prepare('INSERT INTO refund_payouts(refund_id,method,amount_minor) VALUES(?,?,?)').bind(refundId,payout.method,payout.amountMinor));
+  if(walletMovement)stmts.push(walletMovement.statement);
+  if(body.method==='original')for(const payout of payouts)if(payout.method!=='store_credit')stmts.push(c.env.DB.prepare('INSERT INTO refund_payouts(refund_id,method,amount_minor) VALUES(?,?,?)').bind(refundId,payout.method,payout.amountMinor));
   for (const entry of allocations) {
     const refundItemId=apiId();
     stmts.push(c.env.DB.prepare(
@@ -1064,8 +1136,8 @@ sales.post('/orders/:id/return-reviews',async c=>{
 
 const exchangeSchema=z.object({
  idempotencyKey:id,items:returnItemsSchema,reason:z.string().trim().min(3).max(250),
- expectedRefundMinor:minor,expectedPayouts:z.array(payoutSchema).max(3),
- replacement:checkoutRequestSchema,settlementConfirmed:z.literal(true),externalSettlementAttested:z.boolean().optional()
+ expectedRefundMinor:minor,expectedPayouts:z.array(payoutSchema).max(4),
+ refundToCredit:z.literal(true).optional(),replacement:checkoutRequestSchema,settlementConfirmed:z.literal(true),externalSettlementAttested:z.boolean().optional()
 });
 sales.post('/orders/:id/exchanges',async c=>{
  const p=requirePermission(c,'sales:refund');requirePermission(c,'sales:create');
@@ -1080,15 +1152,18 @@ sales.post('/orders/:id/exchanges',async c=>{
  if(body.items.length+body.replacement.lines.length>50)fail('EXCHANGE_TOO_LARGE','An exchange can contain at most 50 total return and replacement lines.',422);
  const replacement=await prepareCheckout(c,body.replacement);
  if(replacement.kind==='replay')fail('EXCHANGE_REFERENCE_USED','Replacement reference has already been used outside this exchange.',409);
+ if(body.refundToCredit && (body.expectedPayouts.length!==1 || body.expectedPayouts[0]?.method!=='store_credit'
+  || body.expectedPayouts[0]?.amountMinor!==body.expectedRefundMinor))
+  fail('REFUND_QUOTE_CHANGED','Verify the store credit refund before settling.',409);
  const returned=await prepareReturn(c,orderId,{
-  idempotencyKey:body.idempotencyKey,registerSessionId:body.replacement.registerSessionId,reason:body.reason,method:'original',
+  idempotencyKey:body.idempotencyKey,registerSessionId:body.replacement.registerSessionId,reason:body.reason,method:body.refundToCredit?'store_credit':'original',
   items:body.items,expectedRefundMinor:body.expectedRefundMinor,expectedPayouts:body.expectedPayouts,attestedByCashier:body.externalSettlementAttested
- });
+ },replacement.walletAfter);
  if(returned.kind==='replay')fail('EXCHANGE_REFERENCE_USED','Return reference has already been used outside this exchange.',409);
  if(replacement.session.storeId!==returned.order.storeId||replacement.responsePayload.currency!==returned.order.currency)
   fail('EXCHANGE_SCOPE_MISMATCH','Replacement must use an open register at the original store and the same currency.',409);
  if(replacement.payments.some(t=>t.changeMinor>0))fail('EXCHANGE_CHANGE_NOT_ALLOWED','Use exact replacement payment amounts. Cash difference is settled separately.',422);
- if((replacement.payments.some(t=>t.method!=='cash'&&t.amountMinor>0)||returned.payouts.some(t=>t.method!=='cash'&&t.amountMinor>0))&&body.externalSettlementAttested!==true)
+ if((replacement.payments.some(t=>t.method!=='cash'&&t.method!=='store_credit'&&t.amountMinor>0)||returned.payouts.some(t=>t.method!=='cash'&&t.method!=='store_credit'&&t.amountMinor>0))&&body.externalSettlementAttested!==true)
   fail('ATTESTATION_REQUIRED','Confirm the actual external refunds and replacement charges; Storefront does not move money.',422);
  const exchangeId=apiId(),timestamp=now();
  const cashNetMinor=replacement.payments.filter(t=>t.method==='cash').reduce((a,t)=>a+t.amountMinor,0)-returned.payouts.filter(t=>t.method==='cash').reduce((a,t)=>a+t.amountMinor,0);

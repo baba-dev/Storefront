@@ -43,6 +43,8 @@ export function now():number{return Math.floor(Date.now()/1000);}
 export function apiId():string{return crypto.randomUUID();}
 export function sqlError(error:unknown):never {
  const raw=String(error instanceof Error?error.message:error);
+ if(raw.includes('WALLET_CHANGED')||raw.includes('wallet_events.organization_id'))return fail('WALLET_CHANGED','Customer balance changed. Refresh the balance and review the payment.',409);
+ if(raw.includes('WALLET_SCOPE'))return fail('NOT_FOUND','Customer or store not found.',404);
  if(raw.includes('RESERVED_CODE'))return fail('RESERVED_CODE','The exact scan code conflicts with a weighted product PLU.',422);
  if(raw.includes('SCAN_CODE_CONFLICT'))return fail('SCAN_CODE_CONFLICT','This barcode or SKU belongs to another variant.',409);
  if(raw.includes('SCAN_ALIAS_LIMIT'))return fail('SCAN_ALIAS_LIMIT','A variant can have at most 20 alternate barcodes.',409);

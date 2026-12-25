@@ -61,6 +61,11 @@ export function ReceiptActions({ receipt, provisionalLabel }: { receipt: Receipt
 
   return (
     <div className="stack sf-no-print">
+      {!giftMode && receipt.order.loyaltyBalance!=null && <section className="wallet-receipt" aria-label="Customer balance at purchase">
+        <div className="wallet-row">Credit after sale <strong>{fmt(receipt.order.storeCreditBalanceMinor??0)}</strong></div>
+        <div className="wallet-row">Points after sale <strong>{receipt.order.loyaltyBalance.toLocaleString()}</strong></div>
+        <small>{receipt.order.loyaltyEarnedPoints} earned · {receipt.order.loyaltyRedeemedPoints} used</small>
+      </section>}
       <ReceiptView receipt={receipt} paper="thermal" demo={demo} provisionalLabel={provisionalLabel} gift={giftMode} shareUrl={shareUrl??undefined} />
       <div className="row" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
         {canShare?<Select aria-label="Receipt type" value={giftMode?'gift':'standard'} onChange={e=>setGift(e.target.value==='gift')} style={{width:'auto'}}><option value="standard">Standard receipt</option><option value="gift">Gift receipt (no prices)</option></Select>:null}

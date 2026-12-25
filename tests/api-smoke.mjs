@@ -19,7 +19,7 @@ async function req(method,path,body,session={},expected=200,idempotencyKey){
  const raw=await res.text();let data;
  try{data=JSON.parse(raw);}catch{throw Error(method+' '+path+' returned non-JSON '+res.status+': '+raw.slice(0,400));}
  if(expected!=null)assert.equal(res.status,expected,method+' '+path+': '+JSON.stringify(data));
- return {data,headers:res.headers};
+ return {data,headers:res.headers,status:res.status};
 }
 function authResult(r){
  assert.ok(r.data.data?.csrfToken,'csrfToken expected');
@@ -411,6 +411,8 @@ await req('POST','/checkout',{
 },pinCashier,409,reuseKey);
 
 // Switch operator back to owner via PIN on the cashier's browser session.
+import {exerciseWallet} from './wallet-smoke.mjs';
+await exerciseWallet(req,owner,pinCashier,other,localCustomer.data.data.id,linkedShift.data.data.id,foreignCustomer.data.data.id);
 const switched=await req('POST','/auth/pin-switch',{userId:owner.id,pin:'2468'},pinCashier);
 assert.equal(switched.data.data.role,'owner');
 const switchedSess={cookie:pinCashier.cookie,csrf:switched.data.data.csrfToken};
@@ -423,8 +425,26 @@ assert.ok(Array.isArray(richReport.data.data.byTender)&&richReport.data.data.byT
 assert.ok(Array.isArray(richReport.data.data.byDay)&&richReport.data.data.byDay.length>=1);
 const cashierRep=await req('GET','/reports/cashiers?storeId='+owner.storeId,undefined,switchedSess);
 assert.ok(cashierRep.data.data.length>=1);
-const auditRows=await req('GET','/audit-log',undefined,switchedSess);
-assert.ok(auditRows.data.data.some(a=>a.action==='register.drawer_opened'));
+// The audit feed orders equal-second writes by UUID. A later write can be on any page.
+const auditRows=[],seenAuditIds=new Set();
+let auditCursor=null;
+do {
+ const path='/audit-log?limit=10'+(auditCursor?'&cursor='+encodeURIComponent(auditCursor):'');
+ const {data:{data:rows,page}}=await req('GET',path,undefined,switchedSess);
+ assert.ok(rows.length<=10);
+ for(const row of rows){
+  assert.ok(!seenAuditIds.has(row.id),'Audit cursor repeated an event');
+  seenAuditIds.add(row.id);
+  auditRows.push(row);
+ }
+ auditCursor=page.cursor;
+ assert.ok(!auditCursor||rows.length===10);
+} while(auditCursor);
+assert.equal(auditRows.filter(a=>a.action==='register.drawer_opened'&&a.targetId===linkedShift.data.data.id).length,1);
+const customerAudit=auditRows.filter(a=>a.targetId===localCustomer.data.data.id&&a.action.startsWith('wallet.'));
+const walletHistory=(await req('GET','/customers/'+localCustomer.data.data.id+'/wallet',undefined,switchedSess)).data.data;
+assert.equal(customerAudit.length,walletHistory.revision,'One audit event per committed wallet movement');
+assert.ok(customerAudit.some(a=>a.action==='wallet.return'&&JSON.parse(a.detailJson).shortfallPoints===10));
 const boot=await req('GET','/pos/bootstrap?storeId='+owner.storeId,undefined,switchedSess);
 assert.ok(boot.data.data.products.length>=1);
 

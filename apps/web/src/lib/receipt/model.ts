@@ -75,7 +75,7 @@ export function buildReceiptModel(receipt: Receipt, template: ReceiptTemplate, c
   const payments: ReceiptViewModel["payments"] = gift || !show.payments ? [] : o.payments.map((p) => ({
     id: p.id, method: p.method, label: `${p.amountMinor < 0 ? 'Refund · ' : ''}${tenderLabel[p.method]}`, amountMinor: p.amountMinor,
     ...(p.reference ? { reference: p.reference } : {}), ...(p.changeMinor ? { changeMinor: p.changeMinor } : {}),
-    manual: p.confirmedBy === 'cashier' && p.method !== 'cash', refund: p.amountMinor < 0,
+    manual: p.confirmedBy === 'cashier' && p.method !== 'cash' && p.method !== 'store_credit', refund: p.amountMinor < 0,
   }));
   const sig = !gift && show.signature && (template.signature.customer || template.signature.authorised) ? template.signature : undefined;
   const footer: ReceiptViewModel['footer'] = gift ? {} : {

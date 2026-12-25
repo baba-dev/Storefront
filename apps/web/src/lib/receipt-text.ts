@@ -2,7 +2,7 @@ import type { Receipt, TenderMethod } from '../api';
 import { buildReceiptModel, type ReceiptViewModel } from './receipt/model';
 import { resolveTemplate, type ReceiptTemplate } from './receipt/template';
 
-export const tenderLabel: Record<TenderMethod, string> = { cash: 'Cash', external_card: 'Card (external terminal)', manual_upi: 'UPI (manual)' };
+export const tenderLabel: Record<TenderMethod, string> = { store_credit: 'Store credit', cash: 'Cash', external_card: 'Card (external terminal)', manual_upi: 'UPI (manual)' };
 
 /** Resolve the effective template: stored config (if any) + the legacy header/footer columns. */
 export function templateFor(r: Receipt, template?: ReceiptTemplate): ReceiptTemplate {

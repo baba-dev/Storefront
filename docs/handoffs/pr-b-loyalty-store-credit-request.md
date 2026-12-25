@@ -1,12 +1,11 @@
 # Contract change request: store credit and loyalty points (PR-B → PR-A)
 
-**Status:** proposal with product decisions recorded (see "Decisions"); nothing implemented. **Requested by:** PR-B (frontend). **Owner of the change:** PR-A (server, migrations, `@storefront/contracts`).
-PR-B will not build local fake balances: in live mode every balance and every redemption must come from the Worker. Until PR-A confirms or amends this, the register shows no loyalty or store-credit UI in live mode.
+The live implementation uses the [0051 API contract](../api-contract.md#store-credit-and-loyalty-0051). The original proposal below records product decisions and earlier endpoint ideas. One journal tracks both balances. Manual changes require a manager or owner session and its register PIN. The demo service does not simulate a live wallet.
 
 ## Why
 Retail POS buyers expect two things the register cannot do today: (1) refund to **store credit** instead of cash or card, and later spend it as a tender; (2) a simple **loyalty points** programme. Both need an append-only server ledger, atomic checkout integration and audit trail. Neither is safe as client state.
 
-## Current state (verified in this repo)
+## Baseline before 0051
 - `tenderMethodSchema = z.enum(['cash','external_card','manual_upi'])` (`packages/contracts/src/index.ts`). Checkout takes `tender` or `tenders[]` (max 5). `refund_payouts.method` has a `CHECK(method IN ('cash','external_card','manual_upi'))` (`migrations/0040_refund_payouts.sql`). `order_payments.method` has no CHECK.
 - `customers(id, organization_id, name, email, phone, notes, created_at)`; checkout and orders already carry an optional `customerId`.
 - Checkout is server-authoritative (quote, `quoteToken`, `expectedPayableMinor`, idempotency, cash-rounding). Refunds use `refund_payouts` with a payment cap trigger; cash refunds are guarded against the drawer.
@@ -65,7 +64,7 @@ Append-only `customer_points_ledger`: `id, organization_id, customer_id, kind ('
 6. Tampering: modified `loyaltyRedeemPoints` or tender mix invalidates the `quoteToken`.
 7. Offline/provisional replay cannot spend credit or points.
 
-## PR-B work once the contract lands
+## Original PR-B scope
 Customer profile balances; "Redeem points" and "Pay with store credit" in `PayDialog` (online only, server quote shown); "Refund to store credit" in the return and exchange dialogs; balances on receipts; manager adjustment dialogs behind the override flow; Settings → Loyalty; credit-liability card in Reports; demo-service parity clearly badged as demo; worker e2e specs mirroring the PR-A tests above.
 
 ## Decisions (product owner, 2026-12-21)
@@ -91,10 +90,6 @@ The liability total is organization-wide. A store filter may show activity at th
 - Earn once on the order using the currency scale. Exclude tax and credit and do not subtract the loyalty discount twice. Cash rounding applies later, only to the cash remainder. No provisional earn or spend. On authoritative cash replay, evaluate earning exactly once.
 - Persist the allocated points and loyalty discount per order item. Use `calculateRewardReturn` with those snapshots and cumulative quantities so partial returns sum to the original point counts. Group each order item once per request. Compute all returned lines together before applying the zero floor.
 
-### Worker integration still required
+### Integration coverage
 
-These functions perform no authorization or persistence. They are not a merchant feature flag. Keep live controls unavailable until all seven integration cases above pass.
-
-1. Add scoped immutable ledgers, order-line allocations, rule snapshots, unique replay constraints, audit entries and conditional balance guards. Ensure concurrent returns cannot consume the same balance. A signed quote must bind the exact redemption, credit, tender mix, rule revision and customer. Validate the request hash before replaying a receipt.
-2. Migration 0040 constrains refund payouts to the three current methods. A new credit destination requires a reviewed migration of the payout constraints and completion guards or a separate credit allocation table accounted for by those guards. A Worker enum change alone would fail. Preserve historical caps, drawer exclusions, reversal limits, immutability and exchange atomicity.
-3. Gate settings, manual adjustments, activity reporting and receipt fields by permissions. Verify no public receipt includes balances. The existing Worker routes do not yet accept points or store credit.
+The local API smoke exercises cross-tenant access, manager PIN adjustments, replay, signature changes, simultaneous redemptions, drawer totals, public receipt redaction, partial refunds, replacement sales and point shortfalls. The merchant browser suite covers a mobile adjustment and a desktop sale fully paid by points and credit.
