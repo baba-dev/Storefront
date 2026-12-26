@@ -4,6 +4,7 @@ import type { DemoProfile, DemoSlug } from './types';
 const loaders: Partial<Record<DemoSlug, () => Promise<DemoProfile>>> = {
   classic: async () => (await import('./classic')).classicProfile,
   toys: async () => (await import('./toys')).toysProfile,
+  grocers: async () => (await import('./grocers')).grocersProfile,
 };
 
 const SLUGS: readonly string[] = ['toys', 'grocers', 'mall', 'pharmacy', 'electronics', 'classic'];
