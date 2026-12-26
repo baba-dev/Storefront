@@ -606,3 +606,64 @@ describe('confirmation panels', () => {
     expect(screen.getByRole('button', { name: 'Place order' })).toHaveFocus();
   });
 });
+
+describe('re-pressing Place order while a confirmation is open', () => {
+  it('brings the panel back into view, focuses it and keeps the risk in its description', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    sessionStorage.setItem(MARKER, JSON.stringify({ key: '3f2b8c1e-5d4a-4b7e-9c61-2a0e8d7f6b55', fp: 'other', at: Date.now() }));
+    const fn = serve(); go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    const panel = await screen.findByRole('region', { name: 'Place a new order?' });
+    expect(panel).toHaveFocus();
+    expect(panel).toHaveAccessibleDescription(/could create a second one/);
+    await user.type(screen.getByLabelText(/Address line 2/), 'Flat 4');
+    expect(screen.getByLabelText(/Address line 2/)).toHaveFocus();
+    scroll.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(screen.getByRole('region', { name: 'Place a new order?' })).toHaveFocus();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(posts(fn)).toHaveLength(0);
+  });
+
+  it('does the same for the Start over panel', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    serve({ order: dropped }); go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await user.click(await screen.findByRole('button', { name: 'Start over' }));
+    const panel = await screen.findByRole('region', { name: 'Start over?' });
+    expect(panel).toHaveAccessibleDescription(/second order/);
+    screen.getByRole('button', { name: 'Try again' }).focus();
+    scroll.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Start over' }));
+    expect(screen.getByRole('region', { name: 'Start over?' })).toHaveFocus();
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('server error pages without an API error code', () => {
+  it('a 502 on a first attempt keeps the "try again exactly" guidance, not the contact-the-shop one', async () => {
+    serve({ order: () => json(502, { gateway: 'bad' }) }); go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    const text = (await screen.findByRole('button', { name: 'Try again' }), screen.getByRole('alert').textContent ?? '');
+    expect(text).toMatch(/Press Try again to send exactly the same order/);
+    expect(text).not.toMatch(/still|contact the shop/i);
+    expect(screen.getByLabelText('Full name')).toBeDisabled();
+  });
+
+  it('a first-attempt code-less 4xx says we cannot confirm, without "still"', async () => {
+    serve({ order: () => json(403, { gateway: 'blocked' }) }); go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/We cannot confirm your order/));
+    expect(screen.getByRole('alert').textContent).not.toMatch(/still/i);
+  });
+});

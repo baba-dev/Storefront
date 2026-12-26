@@ -39,7 +39,13 @@ export function keyFor(request: Omit<ShopOrderRequest, 'idempotencyKey'>): strin
   try { sessionStorage.setItem(KEY_STORE, JSON.stringify({ fp, key })); } catch { /* the key then lasts only for this attempt */ }
   return key;
 }
-export function forgetKey() { try { sessionStorage.removeItem(KEY_STORE); } catch { /* nothing stored */ } }
+/** Forgets the stored key; with `onlyKey`, only when it is that attempt's key (a late answer must not erase a newer attempt's). */
+export function forgetKey(onlyKey?: string) {
+  try {
+    if (onlyKey !== undefined && read()?.key !== onlyKey) return;
+    sessionStorage.removeItem(KEY_STORE);
+  } catch { /* nothing stored */ }
+}
 
 export type PlacedInfo = Pick<ShopOrderPlaced, 'upiUri' | 'paymentPreference' | 'totalMinor' | 'deliveryFeeMinor'>;
 /** The status endpoint does not return the payment link, so the placement answer is kept for this order code in this tab. */
@@ -72,4 +78,10 @@ export function readPending(): Pending | null {
     return raw && typeof raw.key === 'string' && typeof raw.fp === 'string' && typeof raw.at === 'number' ? { key: raw.key, fp: raw.fp, at: raw.at } : null;
   } catch { return null; }
 }
-export function clearPending() { try { sessionStorage.removeItem(PENDING); } catch { /* nothing stored */ } }
+/** Clears the marker; with `onlyKey`, only when it belongs to that attempt. */
+export function clearPending(onlyKey?: string) {
+  try {
+    if (onlyKey !== undefined && readPending()?.key !== onlyKey) return;
+    sessionStorage.removeItem(PENDING);
+  } catch { /* nothing stored */ }
+}

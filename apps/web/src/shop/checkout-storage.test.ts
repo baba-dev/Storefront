@@ -62,3 +62,20 @@ describe('placed info', () => {
     expect(recallPlaced('SO-2')).toBeNull();
   });
 });
+
+describe('clearing on behalf of one attempt', () => {
+  it('leaves another attempt\'s marker and key alone', () => {
+    markPending({ key: 'B', fp: 'fb' });
+    clearPending('A');
+    expect(readPending()?.key).toBe('B');
+    clearPending('B');
+    expect(readPending()).toBeNull();
+  });
+  it('only forgets the stored key when it is the one being resolved', () => {
+    const b = keyFor(body());
+    forgetKey('someone-else');
+    expect(keyFor(body())).toBe(b);
+    forgetKey(b);
+    expect(keyFor(body())).not.toBe(b);
+  });
+});
