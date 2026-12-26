@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, preload } from 'react-dom';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Clock, SlidersHorizontal, LayoutGrid, List, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
@@ -20,7 +20,7 @@ import { CartPanel } from './Cart';
 import { CashMovementDialog, CloseShift, NoSaleDrawerDialog, OpenShift, ShiftHistoryDialog, ShiftReportDialog } from './Shift';
 import { PayDialog } from './PayDialog';
 import { UnsyncedSales } from './Unsynced';
-import { ProductArtwork } from '../../components/ProductArtwork';
+import { hasDemoCategoryArt, ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
 import { useScanHandler } from '../../lib/scan/ScanProvider';
@@ -35,7 +35,11 @@ import { useRegisterOwnership } from './ownership';
 import { quantityAllowed, knownQuantityLimit } from './quantity';
 
 export function Register() {
-  const {accountId,organizationId,workspace}=useSession();
+  const { accountId, organizationId, workspace, mode } = useSession();
+  // Fetch the sprite while the shift opens so the first scan needn't compete with tile loading.
+  if (mode === 'demo' && hasDemoCategoryArt(workspace.storeId)) {
+    preload('/artwork/categories-v1.webp', { as: 'image' });
+  }
   return <RegisterWorkspace key={JSON.stringify([accountId,organizationId,workspace.storeId,workspace.registerId])}/>;
 }
 

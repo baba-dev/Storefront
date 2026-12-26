@@ -13,8 +13,12 @@ const demoCategories = [
   'Pain & fever', 'Cold & allergy', 'Digestive', 'Vitamins', 'First aid',
   'Phones', 'Computers', 'TV & audio', 'Electronics accessories', 'Personal care',
 ];
+export function hasDemoCategoryArt(id: string | null | undefined) {
+  return /^0000000[3-7]-0000-4000-8000-\d{12}$/.test(id ?? '');
+}
+
 function categoryTile(variantId: string, category: string) {
-  if (!/^0000000[3-7]-0000-4000-8000-\d{12}$/.test(variantId)) return -1;
+  if (!hasDemoCategoryArt(variantId)) return -1;
   const electronics = variantId.startsWith('00000007-');
   return demoCategories.indexOf(electronics && category === 'Accessories' ? 'Electronics accessories' : category);
 }
@@ -31,9 +35,11 @@ export function ProductArtwork({ name, category, variantId, imageUrl, compact = 
   if (tile !== undefined) return <span className={`${className} product-art-demo`} aria-hidden><span className="product-packshot" style={{ backgroundPosition: `${(tile % 4) * 100 / 3}% ${Math.floor(tile / 4) * 50}%` }} /></span>;
   const icon = mode === 'demo' && category && variantId ? categoryTile(variantId, category) : -1;
   if (icon >= 0) {
-    const backgroundPosition = `${(icon % 5) * 25}% ${Math.floor(icon / 5) * 25}%`;
+    const offset = { left: `${-(icon % 5) * 100}%`, top: `${-Math.floor(icon / 5) * 100}%` };
     return <span className={`${className} category-art`} aria-hidden="true">
-      <span className="category-symbol" style={{ backgroundPosition }} />
+      <span className="category-symbol">
+        <img src="/artwork/categories-v1.webp" alt="" decoding="async" loading="lazy" style={offset} />
+      </span>
       {!compact && <span className="category-caption">{category}</span>}
     </span>;
   }

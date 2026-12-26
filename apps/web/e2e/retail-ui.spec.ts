@@ -71,9 +71,11 @@ test('the shop picker has five distinct illustrations and the sample register la
   await expect(page.locator('.head-orbit')).toHaveCSS('animation-name', 'sf-orbit');
   await page.getByRole('link', { name: 'Tinker Town Toys' }).click();
   await expect(page.getByRole('region', { name: 'Demo mode notice' })).toBeVisible();
+  await expect(page.locator('link[rel="preload"][as="image"][href="/artwork/categories-v1.webp"]')).toHaveCount(1);
   await openShift(page);
   const card = page.locator('.product-card').filter({ hasText: 'Brick builder' }).first();
   await expect(card.locator('.category-symbol')).toBeVisible();
+  await expect.poll(() => card.locator('.category-symbol img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   await expect(card.locator('.category-caption')).toHaveText('Building sets');
   await fitsScreen(page);
 });
