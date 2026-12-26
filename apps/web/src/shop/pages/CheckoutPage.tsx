@@ -26,20 +26,30 @@ const PAYMENT_COPY: Record<ShopPaymentPreference, (f: ShopFulfilment) => { title
 };
 const FIELD_ORDER = ['name', 'phone', 'email', 'fulfilment', 'line1', 'line2', 'city', 'pincode', 'payment'];
 
-const DEFINITIVE_5XX = new Set(['SHOP_BUSY', 'BOT_CHECK_UNAVAILABLE', 'SHOP_DISABLED']);
+const DEFINITIVE_5XX = new Set(['SHOP_BUSY', 'BOT_CHECK_UNAVAILABLE']);
 const REQUEST_TIMEOUT_MS = 25_000;
 type Body = Omit<ShopOrderRequest, 'idempotencyKey'>;
 
 /**
  * True when the shop may have created the order even though we got no usable answer: a dropped connection, a timeout,
- * an unreadable reply, or a server error that is not one of the "nothing was written" codes. Everything else
- * (a 4xx with a server error code, SHOP_BUSY) is the shop's final answer.
+ * an unreadable reply, a server error that is not one of the "nothing was written" codes, or a 4xx that did not come from
+ * the shop's API (an edge or firewall page carries no server error code). Everything else is the shop's final answer.
+ * On a replay, three more answers prove nothing, because the shop checks them before it looks for the earlier order:
+ * SHOP_DISABLED (the shop has since closed) and DUPLICATE_IDEMPOTENCY_CONFLICT (an accepted order already exists under the key).
  */
-function isAmbiguous(error: unknown): boolean {
+function isAmbiguous(error: unknown, replay: boolean): boolean {
   if (!(error instanceof StorefrontApiError)) return true;
   if (error.code === 'NETWORK_UNAVAILABLE' || error.code === 'INVALID_RESPONSE') return true;
+  if (error.code === 'DUPLICATE_IDEMPOTENCY_CONFLICT') return true;
+  if (replay && error.code === 'SHOP_DISABLED') return true;
+  if (error.code.startsWith('HTTP_')) return true;
   return error.status >= 500 && !DEFINITIVE_5XX.has(error.code);
 }
+
+const unsure = (contact: string): Failure => ({
+  title: 'We still cannot confirm your order',
+  detail: `The shop's answer does not tell us what happened to your order, so we do not know whether your order was placed. Please contact the shop with your name and phone number before placing it again.${contact ? ` ${contact}` : ''}`,
+});
 
 const UNKNOWN: Failure = {
   title: 'We could not confirm your order',
@@ -55,7 +65,6 @@ function describeFailure(error: unknown): Failure {
       case 'FULFILMENT_UNAVAILABLE': return { title: 'Store pickup is not available', detail: 'Nothing was ordered. Choose delivery instead and place the order again.', fields: ['fulfilment'] };
       case 'SHOP_DISABLED': return { title: 'The shop is not open right now', detail: 'No order was placed. Please check back soon.' };
       case 'SHOP_BUSY': return { title: 'The shop is very busy', detail: 'No order was placed. Please try again in a moment.' };
-      case 'DUPLICATE_IDEMPOTENCY_CONFLICT': return { title: 'Something changed', detail: 'Please review your details and place the order again.' };
       default: return { title: 'We could not place your order', detail: error.message };
     }
   }
@@ -84,8 +93,10 @@ export function CheckoutPage() {
   const [confirm, setConfirm] = useState<'start-over' | 'new-order' | null>(null);
   // Focus moves to the error summary only right after a submit attempt, never while the shopper is typing.
   const [focusTick, setFocusTick] = useState(0);
+  const [focusId, setFocusId] = useState<{ id: string; n: number } | null>(null);
   const placed = useRef(false);
   const summary = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
 
   const options = useMemo(() => ({ currency: config.currency, pickupEnabled: config.pickupEnabled, codEnabled: config.codEnabled, upiEnabled: config.upiEnabled }), [config]);
   const payments = paymentOptions(options, form.fulfilment);
@@ -112,6 +123,17 @@ export function CheckoutPage() {
     });
   }, [lines]);
   useEffect(() => { if (focusTick > 0) summary.current?.focus(); }, [focusTick]);
+  // A confirmation panel can appear far from the button that asked for it (the action bar is fixed on phones): bring it into view and announce it.
+  useEffect(() => {
+    if (!confirm) return;
+    const el = panel.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const calm = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView?.({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+  }, [confirm]);
+  useEffect(() => { if (focusId) document.getElementById(focusId.id)?.focus(); }, [focusId]);
+  const dismiss = (returnTo: string) => { setConfirm(null); setFocusId({ id: returnTo, n: Date.now() }); };
 
   const bad = blocking(items);
   const flagged = items.filter((i) => problems[i.line.variantId]);
@@ -146,6 +168,8 @@ export function CheckoutPage() {
   /** Sends one attempt. `replay` is true when re-sending an earlier attempt whose outcome was unknown. */
   const send = async (body: Body, key: string, replay: boolean) => {
     setFailure(null); setProblems({}); setBusy(true);
+    // Written before the request leaves, so a reload or navigation while it is in flight still knows it may have gone through.
+    markPending({ key, fp: fingerprint(JSON.stringify(body)) });
     try {
       const result = await shopApi.placeOrder({ ...body, idempotencyKey: key }, typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined);
       placed.current = true;
@@ -155,11 +179,11 @@ export function CheckoutPage() {
       void navigate({ pathname: `/order/${encodeURIComponent(result.code)}`, hash: result.statusToken }, { replace: true });
       return;
     } catch (error) {
-      if (isAmbiguous(error)) {
-        markPending({ key, fp: fingerprint(JSON.stringify(body)) });
+      if (isAmbiguous(error, replay)) {
         setPending(readPending());
         setLocked({ key, body });
-        setFailure(UNKNOWN);
+        const nothingKnown = error instanceof StorefrontApiError && (error.code === 'SHOP_DISABLED' || error.code === 'DUPLICATE_IDEMPOTENCY_CONFLICT' || error.code.startsWith('HTTP_'));
+        setFailure(nothingKnown ? unsure(config.contactText) : UNKNOWN);
       } else {
         resolve(); // the shop gave a final answer: this attempt, and any earlier unknown one, did not create an order
         const prefix = replay ? 'Your earlier attempt did not go through. ' : '';
@@ -234,10 +258,10 @@ export function CheckoutPage() {
         )}
       </div>
 
-      {locked && confirm !== 'start-over' && (
+      {locked && (
         <div className="shop-banner">
           <p>Your details are locked to the earlier attempt so it can be repeated exactly.</p>
-          <button type="button" className="shop-btn shop-btn-ghost" onClick={() => setConfirm('start-over')} disabled={busy}>Start over</button>
+          <button type="button" id="co-start-over" className="shop-btn shop-btn-ghost" onClick={() => setConfirm('start-over')} disabled={busy}>Start over</button>
         </div>
       )}
       {!locked && pending && (
@@ -246,26 +270,26 @@ export function CheckoutPage() {
         </div>
       )}
       {confirm === 'start-over' && (
-        <section className="shop-banner is-bad" aria-labelledby="co-confirm-h">
+        <section ref={panel} tabIndex={-1} className="shop-banner is-bad shop-confirm" aria-labelledby="co-confirm-h" onKeyDown={(e) => { if (e.key === 'Escape') dismiss('co-start-over'); }}>
           <div>
             <h2 id="co-confirm-h">Start over?</h2>
             <p>An earlier attempt may have gone through, so starting over could create a second order. Check with the shop first if you are not sure.</p>
           </div>
           <div className="shop-banner-actions">
-            <button type="button" className="shop-btn" onClick={() => { resolve(); setFailure(null); setConfirm(null); }}>Yes, start over</button>
-            <button type="button" className="shop-btn shop-btn-ghost" onClick={() => setConfirm(null)}>Cancel</button>
+            <button type="button" className="shop-btn" onClick={() => { resolve(); setFailure(null); dismiss('co-name'); }}>Yes, start over</button>
+            <button type="button" className="shop-btn shop-btn-ghost" onClick={() => dismiss('co-start-over')}>Cancel</button>
           </div>
         </section>
       )}
       {confirm === 'new-order' && (
-        <section className="shop-banner is-bad" aria-labelledby="co-confirm-h">
+        <section ref={panel} tabIndex={-1} className="shop-banner is-bad shop-confirm" aria-labelledby="co-confirm-h" onKeyDown={(e) => { if (e.key === 'Escape') dismiss('co-submit'); }}>
           <div>
             <h2 id="co-confirm-h">Place a new order?</h2>
             <p>These details are different from the earlier attempt, which may have gone through. Placing this order could create a second one. Check with the shop first if you are not sure.</p>
           </div>
           <div className="shop-banner-actions">
             <button type="button" className="shop-btn" onClick={() => { setConfirm(null); attempt(true); }}>Yes, place a new order</button>
-            <button type="button" className="shop-btn shop-btn-ghost" onClick={() => setConfirm(null)}>Cancel</button>
+            <button type="button" className="shop-btn shop-btn-ghost" onClick={() => dismiss('co-submit')}>Cancel</button>
           </div>
         </section>
       )}
@@ -348,7 +372,7 @@ export function CheckoutPage() {
           <OrderEstimateBox estimate={estimate} delivery={form.fulfilment} />
           <div className="shop-summary-actions">
             <p className="shop-sticky-total" aria-hidden="true"><span>Est. total</span><strong>{money(estimate.totalMinor)}</strong></p>
-            <button type="submit" form="checkout-form" className="shop-btn shop-btn-block" disabled={busy}>{busy ? 'Placing your order…' : locked ? 'Try again' : 'Place order'}</button>
+            <button type="submit" id="co-submit" form="checkout-form" className="shop-btn shop-btn-block" disabled={busy}>{busy ? 'Placing your order…' : locked ? 'Try again' : 'Place order'}</button>
           </div>
         </aside>
       </div>

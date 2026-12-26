@@ -178,7 +178,7 @@ export function OrderPage({ pollMs = ORDER_POLL_MS }: { pollMs?: number }) {
             <div><dt>{order.fulfilment === 'pickup' ? 'Pickup' : 'Delivery'}</dt><dd>{order.deliveryFeeMinor === 0 ? 'Free' : money(order.deliveryFeeMinor)}</dd></div>
             <div className="shop-totals-grand"><dt>Total</dt><dd>{money(order.totalMinor)}</dd></div>
           </dl>
-          <p className="shop-muted shop-fine">Keep this page&rsquo;s link: it is the only way back to this order. If you gave an email address, we also send the link there.</p>
+          <p className="shop-muted shop-fine">Keep this page&rsquo;s link so you can come back to this order. If you gave an email address, the shop may also send the link there.</p>
         </section>
       </div>
       <p className="shop-muted shop-fine">

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { BrowserRouter, Route, Routes } from 'react-router';
 import { StorefrontApiError } from '../lib/api';
@@ -39,6 +39,11 @@ function ShopGate() {
 /** The public shop: own router (basename /shop), own query client, no merchant session. */
 export function ShopApp() {
   const [queryClient] = useState(makeQueryClient);
+  // Scopes shop-only document styles (scroll padding for the sticky header and fixed action bar) to this entry.
+  useEffect(() => {
+    document.documentElement.classList.add('shop-doc');
+    return () => document.documentElement.classList.remove('shop-doc');
+  }, []);
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter basename="/shop">

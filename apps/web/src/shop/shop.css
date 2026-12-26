@@ -1,4 +1,8 @@
 /* Online shop. Warm Minimal: reuses the shared design tokens, so light and true dark come from [data-theme]. */
+:root { --shop-header-h: 112px; --shop-bar-h: 96px; }
+html.shop-doc { scroll-padding-top: calc(var(--shop-header-h) + var(--s2)); }
+@media (min-width: 641px) { :root { --shop-header-h: 64px; } }
+.shop-confirm { scroll-margin: var(--s5); }
 .shop-root { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: var(--canvas); color: var(--ink); font-size: 16px; }
 .shop-root h1 { font-size: clamp(26px, 4vw, 34px); }
 .shop-root h2 { font-size: 18px; }
@@ -271,13 +275,14 @@ fieldset.shop-card-section legend + * { clear: both; }
   .shop-summary-actions > :not(.shop-sticky-total):not(.shop-btn) { grid-column: 1 / -1; }
   .shop-sticky-total { display: flex; flex-direction: column; gap: 0; font-size: 13px; color: var(--muted); }
   .shop-sticky-total strong { font-size: 18px; color: var(--ink); }
-  .shop-root:has(.shop-has-bar) .shop-footer { padding-bottom: 88px; }
+  .shop-root:has(.shop-has-bar) .shop-footer { padding-bottom: calc(var(--shop-bar-h) + var(--s4) + env(safe-area-inset-bottom)); }
+  html.shop-doc:has(.shop-has-bar) { scroll-padding-bottom: calc(var(--shop-bar-h) + var(--s3) + env(safe-area-inset-bottom)); }
 }
 @media (max-width: 480px) {
   .shop-line { grid-template-columns: 64px minmax(0, 1fr); padding: var(--s3); }
   .shop-line-media { width: 64px; }
   .shop-line-total { margin-left: 0; width: 100%; }
-  .shop-card-section, fieldset.shop-card-section, .shop-summary, .shop-panel { padding: var(--s4); }
+  .shop-card-section, fieldset.shop-card-section, .shop-card-section.shop-fieldset, .shop-summary, .shop-panel { padding: var(--s4); }
   .shop-copy-row { grid-template-columns: minmax(0, 1fr); }
 }
 

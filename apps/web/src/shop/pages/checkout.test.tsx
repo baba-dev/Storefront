@@ -480,3 +480,129 @@ describe('order page polling', () => {
     expect(fn.mock.calls.filter((c) => String(c[0]).includes('/shop/orders/SO-')).length).toBe(1);
   });
 });
+
+describe('answers to a replay that do not prove "no order"', () => {
+  const dropFirst = (second: () => Response) => { let n = 0; return () => (++n === 1 ? dropped() : second()); };
+  const scenarios: [string, () => Response][] = [
+    ['SHOP_DISABLED', () => json(404, { error: { code: 'SHOP_DISABLED', message: 'closed' } })],
+    ['DUPLICATE_IDEMPOTENCY_CONFLICT', () => json(409, { error: { code: 'DUPLICATE_IDEMPOTENCY_CONFLICT', message: 'dup' } })],
+    ['an edge 403 with no server error code', () => json(403, { notTheApi: true })],
+  ];
+  it.each(scenarios)('%s keeps the attempt unresolved and tells the shopper to contact the shop', async (_name, second) => {
+    serve({ order: dropFirst(second) }); go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(within(screen.getByRole('alert')).getByText(/Call 98765/)).toBeVisible());
+    const text = screen.getByRole('alert').textContent ?? '';
+    expect(text).not.toMatch(/did not go through|no order was placed|nothing was ordered|place the order again/i);
+    expect(text).toMatch(/do not know whether/i);
+    expect(screen.getByLabelText('Full name')).toBeDisabled();
+    expect(sessionStorage.getItem(MARKER)).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Start over' })).toBeVisible();
+  });
+
+  it('SHOP_DISABLED on a first attempt is a clean "shop closed" message and the key rotates', async () => {
+    let n = 0;
+    const fn = serve({ order: () => (++n === 1 ? json(404, { error: { code: 'SHOP_DISABLED', message: 'closed' } }) : json(201, { data: placedOk })) });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByText(/The shop is not open right now/)).toBeVisible();
+    expect(screen.getByLabelText('Full name')).toBeEnabled();
+    expect(sessionStorage.getItem(MARKER)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await waitFor(() => expect(posts(fn)).toHaveLength(2));
+    expect(keyOf(posts(fn)[1]!)).not.toBe(keyOf(posts(fn)[0]!));
+  });
+});
+
+describe('an order that is still in flight', () => {
+  it('writes the marker (no personal details) before the reply arrives', async () => {
+    serve({ order: () => new Promise<Response>(() => undefined) as unknown as Response });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await waitFor(() => expect(sessionStorage.getItem(MARKER)).not.toBeNull());
+    expect(sessionStorage.getItem(MARKER)).not.toMatch(/Asha|98765|MG Road|Pune|411001/);
+  });
+
+  it('warns after a reload mid-flight, and identical details reuse the same key', async () => {
+    let n = 0;
+    const fn = serve({ order: () => (++n === 1 ? (new Promise<Response>(() => undefined) as unknown as Response) : json(200, { data: placedOk })) });
+    go('/shop/checkout');
+    const first = render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await waitFor(() => expect(posts(fn)).toHaveLength(1));
+    first.unmount();
+    render(<ShopApp />);
+    expect(await screen.findByText(/previous attempt may have gone through/i)).toBeVisible();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await waitFor(() => expect(posts(fn)).toHaveLength(2));
+    expect(keyOf(posts(fn)[1]!)).toBe(keyOf(posts(fn)[0]!));
+  });
+
+  it('asks before a changed order after a mid-flight reload', async () => {
+    let n = 0;
+    const fn = serve({ order: () => (++n === 1 ? (new Promise<Response>(() => undefined) as unknown as Response) : json(201, { data: placedOk })) });
+    go('/shop/checkout');
+    const first = render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await waitFor(() => expect(posts(fn)).toHaveLength(1));
+    first.unmount();
+    render(<ShopApp />);
+    await fillValid(user);
+    await user.type(screen.getByLabelText(/Address line 2/), 'Flat 4');
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByRole('region', { name: 'Place a new order?' })).toBeVisible();
+    expect(posts(fn)).toHaveLength(1);
+  });
+});
+
+describe('confirmation panels', () => {
+  async function unknown() {
+    serve({ order: dropped }); go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await screen.findByRole('button', { name: 'Start over' });
+    return user;
+  }
+  it('moves focus to the Start over panel, and Cancel or Escape returns focus to the trigger', async () => {
+    const user = await unknown();
+    await user.click(screen.getByRole('button', { name: 'Start over' }));
+    const panel = await screen.findByRole('region', { name: 'Start over?' });
+    expect(panel).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Start over' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Start over' }));
+    expect(await screen.findByRole('region', { name: 'Start over?' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('region', { name: 'Start over?' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Start over' })).toHaveFocus();
+  });
+  it('moves focus into the form after a confirmed start over', async () => {
+    const user = await unknown();
+    await user.click(screen.getByRole('button', { name: 'Start over' }));
+    await user.click(await screen.findByRole('button', { name: 'Yes, start over' }));
+    await waitFor(() => expect(screen.getByLabelText('Full name')).toHaveFocus());
+  });
+  it('moves focus to the new-order panel after a reload, and Cancel returns to Place order', async () => {
+    sessionStorage.setItem(MARKER, JSON.stringify({ key: '3f2b8c1e-5d4a-4b7e-9c61-2a0e8d7f6b55', fp: 'other', at: Date.now() }));
+    serve(); go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByRole('region', { name: 'Place a new order?' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Place order' })).toHaveFocus();
+  });
+});
