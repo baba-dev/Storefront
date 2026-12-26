@@ -2,50 +2,8 @@
 // point inside a running one. The Worker specs cannot hold that window open.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRequire} from 'node:module';
-import {DatabaseSync} from 'node:sqlite';
-import {readFileSync,readdirSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
-const root=fileURLToPath(new URL('..',import.meta.url)),migrations=root+'apps/api/migrations/';
-// esbuild ships with wrangler; it is not a direct dependency of this repository.
-const {build}=createRequire(createRequire(root+'apps/api/package.json').resolve('wrangler'))('esbuild');
-const bundle=await build({entryPoints:[root+'apps/api/src/index.ts'],bundle:true,write:false,format:'esm',platform:'neutral',
- mainFields:['module','main'],conditions:['workerd','worker','import'],external:['cloudflare:*','node:*'],
- // Raw sockets exist only in workerd and are never opened here.
- plugins:[{name:'sockets',setup(b){b.onResolve({filter:/^cloudflare:sockets$/},a=>({path:a.path,namespace:'stub'}));
-  b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const connect=()=>{throw new Error("no sockets")}'}));}}]});
-const app=(await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))).default;
+import {shop,variantId} from './fixtures/shop-app.mjs';
 const LOAD_LINES=/LEFT JOIN stock_balances/,READ_SHOP=/FROM shop_settings WHERE enabled=1/,THROTTLE=/INTO auth_attempts/;
-const variantId=crypto.randomUUID();
-function shop({stock=1}={}){
- const sql=new DatabaseSync(':memory:');
- for(const file of readdirSync(migrations).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(migrations+file,'utf8'));
- sql.exec(`INSERT INTO organizations(id,name,currency,created_at) VALUES('org','Toys','INR',1);
-  INSERT INTO stores(id,organization_id,name,created_at) VALUES('store','org','Main',1);
-  INSERT INTO products(id,organization_id,name,status,created_at) VALUES('p','org','Train','active',1);
-  INSERT INTO variants(id,organization_id,product_id,name,price_minor,currency,track_stock) VALUES('${variantId}','org','p','Train',2500,'INR',1);
-  INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,created_at) VALUES('m','org','store','${variantId}',${stock},'receipt',1);
-  INSERT INTO shop_settings(organization_id,enabled,store_id,updated_at) VALUES('org',1,'store',1);`);
- // Hooks run once each, in order, just before the next statement that matches.
- const hooks=[];
- const reach=async text=>{if(hooks[0]?.at.test(text))await hooks.shift().run();};
- const statement=(text,args=[])=>({text,args,bind:(...a)=>statement(text,a),
-  async first(){await reach(text);return sql.prepare(text).get(...args)??null;},
-  async all(){await reach(text);return {results:sql.prepare(text).all(...args)};},
-  async run(){await reach(text);sql.prepare(text).run(...args);return {};}});
- const DB={prepare:text=>statement(text),async batch(list){
-  await reach('BATCH');sql.exec('BEGIN');
-  try{for(const s of list)sql.prepare(s.text).run(...s.args);sql.exec('COMMIT');}catch(e){sql.exec('ROLLBACK');throw e;}
- }};
- const env={DB,APP_ENV:'development',SESSION_PEPPER:'unit-test-pepper-0123456789abcdef0123'};
- const post=async(body,ip='shopper')=>{
-  const r=await app.fetch(new Request('http://shop.test/api/v1/shop/orders',{method:'POST',body:JSON.stringify(body),
-   headers:{'content-type':'application/json','cf-connecting-ip':ip}}),env,{waitUntil(){},passThroughOnException(){}});
-  return {status:r.status,...await r.json()};
- };
- return {sql,post,before:(at,run)=>hooks.push({at,run}),pending:()=>hooks.length,
-  stock:()=>sql.prepare('SELECT quantity FROM stock_balances').get().quantity,orders:()=>sql.prepare('SELECT COUNT(*) AS n FROM shop_orders').get().n};
-}
 const order=(quantity=1)=>({idempotencyKey:crypto.randomUUID(),items:[{variantId,quantity}],fulfilment:'pickup',paymentPreference:'cod',
  customer:{name:'Asha',phone:'9876543210'}});
 // The twin commits while the first request is at `at`; both must then report the one order.

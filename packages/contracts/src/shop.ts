@@ -134,5 +134,12 @@ export type ShopSettings = ShopSettingsInput & { updatedAt: number | null };
 // Merchant-side order handling (POST /shop-orders/:id/status and /cancel). Payment is confirmed by a separate action.
 export const shopOrderStatusInputSchema = z.object({ status: shopOrderStatusValueSchema }).strict();
 export const shopOrderCancelInputSchema = z.object({ reason: z.string().trim().min(1).max(500) }).strict();
+// The merchant vouches for the money by hand. Either method fits every preference: a UPI shopper may still pay cash and the reverse.
+export const shopOrderConfirmPaymentInputSchema = z.object({
+  idempotencyKey: z.string().uuid(),
+  method: z.enum(['manual_upi', 'cash']),
+  reference: z.string().trim().max(80).optional(),
+}).strict();
+export type ShopOrderConfirmPaymentInput = z.infer<typeof shopOrderConfirmPaymentInputSchema>;
 export type ShopOrderStatusInput = z.infer<typeof shopOrderStatusInputSchema>;
 export type ShopOrderCancelInput = z.infer<typeof shopOrderCancelInputSchema>;

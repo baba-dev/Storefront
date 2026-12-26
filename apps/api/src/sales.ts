@@ -18,6 +18,7 @@ import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuoteRe
 import type { AppEnv, ApiContext } from './types';
 import { asData, apiId, now, fail, jsonBody, pageLimit, parseBody, principal, requirePermission, sqlError } from './types';
 import { pepper, sha256 } from './security';
+import { orderItemStatement, orderNumberStatement, orderPaymentStatement, orderStatement, saleCompletedStatement } from './sale-statements';
 
 const sales = new Hono<AppEnv>();
 
@@ -590,22 +591,19 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
           AND COALESCE(sb.total_cost_minor,0)=json_extract(j.value,'$.pool') AND COALESCE(sb.avg_cost_minor,0)=json_extract(j.value,'$.avg')))))
        THEN 'checkout' ELSE 'stale_quote' END,?)`)
       .bind(p.organizationId,body.idempotencyKey,p.organizationId,Number(orgRow?.cashRoundingMinor??0),JSON.stringify(snapshot),session.storeId,p.organizationId,body.quoteToken?1:0,timestamp),
-    c.env.DB.prepare(`INSERT INTO store_counters(organization_id,store_id,fiscal_year_code,next_seq) VALUES(?,?,?,1)
-     ON CONFLICT(organization_id,store_id,fiscal_year_code) DO UPDATE SET next_seq=store_counters.next_seq+1`)
-      .bind(p.organizationId, session.storeId, fyCode),
-    c.env.DB.prepare(`INSERT INTO orders(id,organization_id,store_id,register_session_id,cashier_id,customer_id,order_number,fiscal_year_code,status,currency,subtotal_minor,discount_minor,tax_minor,rounding_minor,total_minor,cost_total_minor,override_actor_id,created_at)
-     VALUES(?,?,?,?,?,?,? || printf('%06d',(SELECT next_seq FROM store_counters WHERE organization_id=? AND store_id=? AND fiscal_year_code=?)),?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(orderId, p.organizationId, session.storeId, session.id, p.userId, body.customerId ?? null,
-        numberPrefix, p.organizationId, session.storeId, fyCode, fyCode, 'completed', quote!.currency,
-        quote!.totals.subtotalMinor, quote!.totals.discountMinor, quote!.totals.taxMinor,
-        quote!.roundingMinor, amount, orderCostTotalMinor, override?.managerId ?? null, timestamp),
+    orderNumberStatement(c.env.DB, { organizationId: p.organizationId, storeId: session.storeId, fiscalYearCode: fyCode }),
+    orderStatement(c.env.DB, {
+      id: orderId, organizationId: p.organizationId, storeId: session.storeId, registerSessionId: session.id, cashierId: p.userId,
+      customerId: body.customerId ?? null, numberPrefix, fiscalYearCode: fyCode, currency: quote!.currency,
+      ...quote!.totals, roundingMinor: quote!.roundingMinor, costTotalMinor: orderCostTotalMinor,
+      overrideActorId: override?.managerId ?? null, createdAt: timestamp,
+    }),
   ];
   for (let idx = 0; idx < quote!.lines.length; idx += 1) {
     const line = quote!.lines[idx]!;
     const cogs = lineCogs[idx]!;
     const orderItemId=apiId();
-    statements.push(c.env.DB.prepare(`INSERT INTO order_items(id,order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,discount_minor,tax_minor,total_minor,tax_mode,taxable_minor,cost_minor_snapshot,cogs_total_minor,quantity_scale_snapshot,price_basis_quantity_snapshot,unit_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(orderItemId, orderId, line.variantId, line.nameSnapshot, line.skuSnapshot, line.quantity, line.unitPriceMinor, line.discountMinor, line.taxMinor, line.totalMinor, line.taxMode, line.taxableMinor, cogs.unitCostMinor, cogs.cogsTotalMinor,line.quantityScale,line.priceBasisQuantity,line.unitSnapshot));
+    statements.push(orderItemStatement(c.env.DB, orderId, { ...line, id: orderItemId, unitCostMinor: cogs.unitCostMinor, cogsTotalMinor: cogs.cogsTotalMinor }));
     for(const serialId of body.lines[idx]?.serialItemIds??[]){
       const serial=serialById.get(serialId)!;
       const warrantyExpiresAt=serial.warrantyMonths>0?timestamp+serial.warrantyMonths*30*86400:null;
@@ -625,14 +623,12 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
     }
   }
   for (const pay of quote!.appliedPayments) {
-    statements.push(c.env.DB.prepare('INSERT INTO order_payments(id,order_id,method,amount_minor,change_minor,status,reference,verification,attested_by_user_id) VALUES(?,?,?,?,?,?,?,?,?)')
-      .bind(apiId(), orderId, pay.method, pay.amountMinor, pay.changeMinor, 'confirmed_manual', pay.reference, 'cashier_attested', p.userId));
+    statements.push(orderPaymentStatement(c.env.DB, orderId, p.userId, pay));
   }
   statements.push(c.env.DB.prepare(`INSERT INTO idempotency_keys(organization_id,key,request_hash,response,created_at)
    VALUES(?,?,?,json_set(?,'$.data.orderNumber',(SELECT order_number FROM orders WHERE id=?)),?)`)
     .bind(p.organizationId, body.idempotencyKey, hash, JSON.stringify(responseEnvelope), orderId, timestamp));
-  statements.push(c.env.DB.prepare('INSERT INTO sync_outbox(id,organization_id,event_type,payload_json,created_at) VALUES(?,?,?,?,?)')
-    .bind(apiId(), p.organizationId, 'sale.completed', JSON.stringify({ orderId, storeId: session.storeId }), timestamp));
+  statements.push(saleCompletedStatement(c.env.DB, { id: orderId, organizationId: p.organizationId, storeId: session.storeId, createdAt: timestamp }));
   if (override) {
     statements.push(c.env.DB.prepare('UPDATE override_tokens SET used_at=? WHERE id=?').bind(timestamp, override.id));
     statements.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
