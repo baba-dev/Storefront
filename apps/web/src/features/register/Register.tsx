@@ -182,7 +182,7 @@ function RegisterWorkspace() {
       try {
         const v = await api.findVariantByCode(code,scope?.storeId);
         if(generation!==inputGeneration.current||!canAcceptRegisterInput(key,activeScope.current))return;
-        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder,
+        if (v) { const known = catalog.find((c) => c.variantId === v.id); addItem({ variantId: v.id, productId: v.productId, productName: known?.productName ?? v.name, variantName: known?.variantName ?? v.name, name: known?.name ?? v.name, imageUrl: known?.imageUrl, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder,
           trackingMode:v.trackingMode??'none',batchTracking:v.batchTracking,measurementMode:v.measurementMode,quantityScale:v.quantityScale,priceBasisQuantity:v.priceBasisQuantity,quantityStep:v.quantityStep,unit:v.unit,selectedQuantity:v.selectedQuantity,serialItemId:v.selectedSerialItem?.id,serialNumber:v.selectedSerialItem?.identifier }, true); setSearch(''); return; }
       } catch { if(canAcceptRegisterInput(key,activeScope.current)){toast.show('Unable to verify the code. Try again or select the product directly.', 'danger'); announce('Code lookup unavailable', true);} return; }
       finally{pendingLookup.current=false;}
@@ -191,7 +191,7 @@ function RegisterWorkspace() {
     const loadState=catalogLoadState(catalogQ.data);const miss=scanMissMessage(code,loadState,online);
     // Only a confirmed miss (server checked, or catalog fully loaded) may offer to link; a partial catalog must not.
     if(online||loadState==='complete')reportUnknown(code,miss);else{toast.show(miss,'danger');announce(miss,true);}
-  }, [scanIndex, addItem, online, api, me, toast, announce,key,catalogQ.data?.complete,catalogQ.data?.loadError,reportUnknown]);
+  }, [scanIndex, catalog, addItem, online, api, me, toast, announce,key,catalogQ.data?.complete,catalogQ.data?.loadError,reportUnknown]);
   handleCodeRef.current=(c)=>void handleCode(c);
 
   /* ---- hold / resume ---- */

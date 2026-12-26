@@ -17,8 +17,10 @@ import type {
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
 import * as R from './reports';
-import { seedHistory } from './history';
-import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoReceiptExtras, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
+import { DEMO_IDS, demoCategories, demoReceiptExtras } from './seed';
+import { classicProfile } from './profiles/classic';
+import { loadDemoProfile } from './profiles';
+import type { DemoSeed, DemoSlug } from './profiles/types';
 
 type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
@@ -36,6 +38,7 @@ type DB = {
   inventoryBatches?:InventoryBatch[];
   bundles?:BundleDefinition[];
   extras?: R.DemoExtras;
+  profileSlug?: DemoSlug;
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -43,18 +46,17 @@ export { DEMO_FLAG_KEY } from './flag';
 const uid = () => crypto.randomUUID();
 const fail = (status: number, code: string, message: string, details: unknown = []): never => { throw new StorefrontApiError(code, message, status, details); };
 
-function fresh(): DB {
-  const base = freshEmpty();
-  const hist = seedHistory(base.products, base.customers, new Map(base.categories.map((c) => [c.id, c.name])), 60);
-  return { ...base, orders: hist.orders, sessions: hist.sessions, orderCogs: hist.orderCogs, seq: hist.seq };
-}
-function freshEmpty(): DB {
+function fromSeed(seed: DemoSeed, slug: DemoSlug): DB {
+  const s = structuredClone(seed);
   return {
-    org: structuredClone(demoOrg), stores: structuredClone(demoStores), registers: structuredClone(demoRegisters), team: structuredClone(demoTeam),
-    categories: structuredClone(demoCategories), products: structuredClone(demoProducts), inventory: seedInventory(), movements: [], sessions: [], orders: [],
-    customers: structuredClone(demoCustomers), idem: {}, seq: 1000, role: 'owner', woo: { connected: false }, imports: {},
+    org: s.org, stores: s.stores, registers: s.registers, team: s.team, categories: s.categories, products: s.products, inventory: s.inventory,
+    movements: [], sessions: [], orders: s.orders, customers: s.customers, idem: {},
+    // New sales continue the numbering after the seeded history, so numbers never collide.
+    seq: 1000 + s.orders.length, role: 'owner', woo: { connected: false }, imports: {},
+    serialItems: s.serialItems, inventoryBatches: s.inventoryBatches, bundles: s.bundles, profileSlug: slug,
   };
 }
+const fresh = (): DB => fromSeed(classicProfile.build(new Date()), 'classic');
 let db: DB = load();
 function load(): DB {
   try { const raw = sessionStorage.getItem(KEY); if (raw) return JSON.parse(raw) as DB; } catch { /* ignore */ }
@@ -72,11 +74,26 @@ export const demoControls = {
   loseNextCheckoutResponse() { fault = 'lose-response'; },
   /** Simulates another register selling units, to demonstrate STOCK_CONFLICT handling. */
   sellOutside(variantId: string, quantity: number) {
-    const row = db.inventory.find((i) => i.variantId === variantId && i.storeId === DEMO_IDS.storeMain);
+    const row = db.inventory.find((i) => i.variantId === variantId && i.storeId === db.stores[0]?.id);
     if (row) { row.onHand = Math.max(0, row.onHand - quantity); save(); }
   },
-  firstSingleUnitVariant: () => db.inventory.find((i) => i.storeId === DEMO_IDS.storeMain && i.onHand === 1)?.variantId ?? null,
-  reset() { db = fresh(); save(); },
+  firstSingleUnitVariant: () => db.inventory.find((i) => i.storeId === db.stores[0]?.id && i.onHand === 1)?.variantId ?? null,
+  profileSlug: (): DemoSlug => db.profileSlug ?? 'classic',
+  /** Starts a fresh sandbox for one demo shop. Nothing of the previous shop survives. */
+  async loadProfile(slug: DemoSlug) {
+    const profile = slug === 'classic' ? classicProfile : await loadDemoProfile(slug);
+    db = fromSeed(profile.build(new Date()), slug);
+    fault = null;
+    save();
+  },
+  /** Restores the active shop to its seeded state. Synchronous for the classic shop. */
+  async reset() {
+    const slug = db.profileSlug ?? 'classic';
+    const profile = slug === 'classic' ? classicProfile : await loadDemoProfile(slug);
+    db = fromSeed(profile.build(new Date()), slug);
+    fault = null;
+    save();
+  },
 };
 
 /** Simulate network dependence so offline/outage UX is testable in demo. */
@@ -96,6 +113,9 @@ async function run<T>(fn: () => T, perm?: Parameters<typeof can>[1]): Promise<T>
 
 const allVariants = () => db.products.flatMap((p) => p.variants.map((v) => ({ p, v })));
 const findVariant = (idv: string) => allVariants().find((x) => x.v.id === idv);
+/** Cost (or retail) of `quantity` stock units; weighted items price per `priceBasisQuantity` (e.g. per 1000 g). */
+const basisOf = (v?: { priceBasisQuantity?: number }) => v?.priceBasisQuantity ?? 1;
+const costOf = (variantId: string, quantity: number): number => { const v = findVariant(variantId)?.v; return Math.round((v?.costMinor ?? 0) * quantity / basisOf(v)); };
 const dayStart = (d: string) => new Date(`${d}T00:00:00.000Z`).getTime();
 
 function stock(storeId: string, variantId: string): InventoryItem {
@@ -108,7 +128,7 @@ function stock(storeId: string, variantId: string): InventoryItem {
   } else if (row.avgCostMinor === undefined || row.totalCostMinor === undefined) {
     const cost = v?.costMinor ?? 0;
     row.avgCostMinor = cost;
-    row.totalCostMinor = row.onHand > 0 ? row.onHand * cost : 0;
+    row.totalCostMinor = row.onHand > 0 ? costOf(variantId, row.onHand) : 0;
   }
   return row;
 }
@@ -189,7 +209,7 @@ const extras = (): R.DemoExtras => (db.extras ??= { views: [], schedules: [] });
 const reportCtx = (): R.DemoReportCtx => ({
   orders: db.orders, customers: db.customers, categories: db.categories, stores: db.stores, sessions: db.sessions, inventory: db.inventory,
   findVariant, dayStart,
-  costOf: (o, lineId, variantId, quantity) => db.orderCogs?.[o.id]?.items[lineId] ?? ((findVariant(variantId)?.v.costMinor ?? 0) * quantity),
+  costOf: (o, lineId, variantId, quantity) => db.orderCogs?.[o.id]?.items[lineId] ?? costOf(variantId, quantity),
 });
 
 export const demoApi: Api = {
@@ -681,6 +701,7 @@ export const demoApi: Api = {
         priceMinor: v.priceMinor, costMinor: v.costMinor ?? 0, taxRateBps: v.taxRateBps ?? 0,
         taxMode: v.taxMode ?? 'exclusive', available: v.trackStock && !v.allowBackorder ? stock(session.storeId, v.id).onHand : 1_000_000,
         trackStock: v.trackStock && !v.allowBackorder, currency: v.currency,
+        priceBasisQuantity: v.priceBasisQuantity, quantityScale: v.quantityScale, quantityStep: v.quantityStep, unit: v.unit,
       });
     }
     let quoted: ReturnType<typeof quoteSale>;
@@ -735,7 +756,7 @@ export const demoApi: Api = {
         orderCostTotal += -m.costDeltaMinor;
         itemCosts[l.id] = -m.costDeltaMinor;
       } else {
-        const c = (hit.v.costMinor ?? 0) * l.quantity;
+        const c = costOf(hit.v.id, l.quantity);
         orderCostTotal += c;
         itemCosts[l.id] = c;
       }
@@ -774,7 +795,7 @@ export const demoApi: Api = {
       line.returnedQuantity = before + rl.quantity;
       for(const id of rl.serialItemIds??[]){const s=db.serialItems!.find(s=>s.id===id)!;s.status=(rl.restock??body.restock)?'in_stock':'returned';const old=line.serials!.find(s=>s.id===id)!;old.status='returned';}
       refund += Math.round(line.totalMinor * rl.quantity / line.quantity);
-      const lineTotalCogs = orderCostRec?.items[line.id] ?? ((findVariant(line.variantId)?.v.costMinor ?? 0) * line.quantity);
+      const lineTotalCogs = orderCostRec?.items[line.id] ?? costOf(line.variantId, line.quantity);
       const rev = allocateReturnCogs(lineTotalCogs, line.quantity, before, rl.quantity);
       if (rl.restock ?? body.restock) {
         cogsReversedTotal += rev;
@@ -802,7 +823,7 @@ export const demoApi: Api = {
     const grossCogsMinor = inRange.reduce((a, o) => {
       const rec = db.orderCogs?.[o.id];
       if (rec) return a + rec.total;
-      return a + o.lines.reduce((s, l) => s + (findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity, 0);
+      return a + o.lines.reduce((s, l) => s + costOf(l.variantId, l.quantity), 0);
     }, 0);
     const restockedCogsMinor = (db.returnCogs?.[p.storeId] ?? [])
       .filter((r) => new Date(r.createdAt).getTime() >= startMs && new Date(r.createdAt).getTime() < endMs)
@@ -820,7 +841,7 @@ export const demoApi: Api = {
     for (const o of inRange) {
       const d = o.createdAt.slice(0, 10);
       const cur = byDayMap.get(d) ?? { amountMinor: 0, cogsMinor: 0, orderCount: 0 };
-      const c = db.orderCogs?.[o.id]?.total ?? o.lines.reduce((s, l) => s + (findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity, 0);
+      const c = db.orderCogs?.[o.id]?.total ?? o.lines.reduce((s, l) => s + costOf(l.variantId, l.quantity), 0);
       cur.amountMinor += o.totalMinor;
       cur.orderCount += 1;
       cur.cogsMinor += c;
@@ -849,7 +870,7 @@ export const demoApi: Api = {
         cur.quantity += l.quantity;
         cur.revenueMinor += l.totalMinor;
         cur.taxMinor += l.taxMinor;
-        cur.cogsMinor += db.orderCogs?.[o.id]?.items[l.id] ?? ((findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity);
+        cur.cogsMinor += db.orderCogs?.[o.id]?.items[l.id] ?? (costOf(l.variantId, l.quantity));
         map.set(l.variantId, cur);
       }
     }
@@ -872,7 +893,7 @@ export const demoApi: Api = {
         const cat = db.categories.find((c) => c.id === found?.p.categoryId);
         const totalCostMinor = s.totalCostMinor ?? 0;
         const priceMinor = found?.v.priceMinor ?? 0;
-        const retailValueMinor = s.onHand * priceMinor;
+        const retailValueMinor = Math.round(s.onHand * priceMinor / basisOf(found?.v));
         return {
           storeId: i.storeId,
           storeName: store?.name ?? 'Store',

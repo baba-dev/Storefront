@@ -113,7 +113,7 @@ export function Orders() {
                 { key: 't', header: 'Total', align: 'right', sortValue: (o) => o.totalMinor, render: (o) => fmt(o.totalMinor) },
               ]} />
             <div className="list-footer">
-              <span>{rows.length} order{rows.length === 1 ? '' : 's'} loaded · {fmt(total)} total{orders.hasNextPage ? ' · more available' : ''}</span>
+              <span>{rows.length} order{rows.length === 1 ? '' : 's'}{orders.hasNextPage ? ' loaded' : ''} · {fmt(total)} total{orders.hasNextPage ? ' · more available' : ''}</span>
               {orders.hasNextPage ? <Button variant="secondary" loading={orders.isFetchingNextPage} onClick={() => void orders.fetchNextPage()}>Load more</Button> : null}
             </div>
           </>
