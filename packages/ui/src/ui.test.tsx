@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  Button, Combobox, DataGrid, Dialog, Dropdown, Field, Input, NumericKeypad, StatusBadge, Tabs, ToastProvider, useToast, applyKey,
+  AnnouncerProvider, useAnnounce, Button, Combobox, DataGrid, Dialog, Dropdown, Field, Input, NumericKeypad, StatusBadge, Tabs, ToastProvider, useToast, applyKey,
 } from './index';
 
 describe('Button', () => {
@@ -202,5 +202,29 @@ describe('Toast action', () => {
       act(() => { vi.advanceTimersByTime(16_000); });
       expect(screen.queryByRole('button', { name: 'Link…' })).toBeNull();
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('AnnouncerProvider', () => {
+  it('delivers both priorities and cancels queued announcements when unmounted', () => {
+    function Actions() {
+      const announce = useAnnounce();
+      return <button onClick={() => { announce('Added'); announce('Stock low', true); }}>Add</button>;
+    }
+    vi.useFakeTimers();
+    try {
+      const view = render(<AnnouncerProvider><Actions /></AnnouncerProvider>);
+      const button = screen.getByRole('button');
+      fireEvent.click(button);
+      act(() => { vi.advanceTimersByTime(30); });
+      expect(screen.getByRole('status')).toHaveTextContent('Added');
+      expect(screen.getByRole('alert')).toHaveTextContent('Stock low');
+      fireEvent.click(button);
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+      view.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
