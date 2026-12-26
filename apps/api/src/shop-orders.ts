@@ -95,15 +95,26 @@ shopOrders.post('/shop/orders',async c=>{
  const body=parseBody(await jsonBody(c),shopOrderRequestSchema);
  if(body.paymentPreference==='pickup'&&body.fulfilment!=='pickup')fail('VALIDATION_ERROR','Pay at pickup needs store pickup.',422);
  if(new Set(body.items.map(i=>i.variantId)).size!==body.items.length)fail('VALIDATION_ERROR','Each item may appear only once.',422);
- let shop=await resolveShop(c);
- const {organizationId}=shop,{website,turnstileToken,...request}=body;
- const hash=await sha256(JSON.stringify(request));
+ const shop=await resolveShop(c),{website:_w,turnstileToken:_t,...request}=body;
+ const hash=await sha256(JSON.stringify(request)),accepted=()=>acceptedOrder(c,shop.organizationId,body.idempotencyKey,hash);
  // Replays come first: a shopper whose connection dropped must get their order back, not a limit or a used bot check.
- const replay=await acceptedOrder(c,organizationId,body.idempotencyKey,hash);
+ const replay=await accepted();
  if(replay)return c.json(asData(replay));
- const ip=c.req.header('cf-connecting-ip')??'unknown';
+ try{return c.json(asData(await placeOrder(c,shop,body,hash)),201);}
+ catch(error){
+  // The same request sent twice can commit at any point after the check above, and is then itself the reason for this
+  // failure (it took the last stock, or the key). No rejection may be reported before looking for that order again.
+  const won=await accepted();
+  if(won)return c.json(asData(won));
+  throw error;
+ }
+});
+/** Places a new order or throws. The caller must look for an accepted order under the same key before reporting a throw. */
+async function placeOrder(c:ApiContext,firstShop:Shop,body:ShopOrderRequest,hash:string):Promise<ShopOrderPlaced>{
+ let shop=firstShop;
+ const {organizationId}=shop,ip=c.req.header('cf-connecting-ip')??'unknown';
  await throttle(c,'shop-order',ip,5);
- await verifyTurnstile(c,turnstileToken,ip);
+ await verifyTurnstile(c,body.turnstileToken,ip);
  const org=await c.env.DB.prepare('SELECT name FROM organizations WHERE id=?').bind(organizationId).first<{name:string}>();
  for(let attempt=1;attempt<=MAX_ATTEMPTS;attempt++){
   if(attempt>1){
@@ -119,22 +130,19 @@ shopOrders.post('/shop/orders',async c=>{
   const code=orderCode();
   const placed={code,totalMinor:priced.totalMinor,deliveryFeeMinor:priced.deliveryFeeMinor,paymentPreference:body.paymentPreference};
   // A filled honeypot gets an ordinary-looking answer and no order. It never carries a payment link: nobody may pay for nothing.
-  if(website)return c.json(asData({...placed,statusToken:randomToken(),upiUri:null} satisfies ShopOrderPlaced),201);
+  if(body.website)return {...placed,statusToken:randomToken(),upiUri:null};
   const shopOrderId=apiId(),token=await shopOrderToken(c,shopOrderId);
   const stored:StoredReply={shopOrderId,placed:{...placed,
    upiUri:body.paymentPreference==='upi'?upiUri(shop,org?.name??'',code,priced.currency,priced.totalMinor):null}};
   try{await c.env.DB.batch(placementStatements(c,shop,body,rows,priced,{shopOrderId,code,tokenHash:await sha256(token),hash,stored}));}
   catch(error){
-   // Either our own twin request won, or this very batch committed and only its answer was lost.
-   const accepted=await acceptedOrder(c,organizationId,body.idempotencyKey,hash);
-   if(accepted)return c.json(asData(accepted));
    if(LOST_RACE.test(String(error instanceof Error?error.message:error)))continue;
    sqlError(error);
   }
-  return c.json(asData({...stored.placed,statusToken:token} satisfies ShopOrderPlaced),201);
+  return {...stored.placed,statusToken:token};
  }
  return fail('SHOP_BUSY','The shop is very busy. No order was placed; try again.',503);
-});
+}
 function placementStatements(c:ApiContext,shop:Shop,body:ShopOrderRequest,rows:readonly ShopLineRow[],priced:ReturnType<typeof priceShopLines>,
  order:{shopOrderId:string;code:string;tokenHash:string;hash:string;stored:StoredReply}):D1PreparedStatement[]{
  const db=c.env.DB,ts=now(),byId=new Map(rows.map(r=>[r.id,r])),s=shop.settings;

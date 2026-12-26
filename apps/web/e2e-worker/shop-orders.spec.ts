@@ -124,6 +124,13 @@ test.describe('shop orders',()=>{
    expect(replies.map(r=>r.status()).sort()).toEqual([200,200,201]);
    expect(new Set(await Promise.all(replies.map(r=>r.text()))).size).toBe(1);
    expect((await balance(request,a.variantId))!.quantity).toBe(2);
+   // The same when the order takes all the stock: its twins must not be told the item is gone.
+   // tests/shop-order-replay.test.mjs forces the exact timing; here it is left to chance.
+   const last=await variant(request,m,2),all=order([{variantId:last.variantId,quantity:2}]);
+   const same=await Promise.all([1,2,3].map(()=>send(all)));
+   expect(same.map(r=>r.status()).sort()).toEqual([200,200,201]);
+   expect(new Set(await Promise.all(same.map(r=>r.text()))).size).toBe(1);
+   expect((await balance(request,last.variantId))!.quantity).toBe(0);
    // A replay is answered even when the shopper has used up the order allowance.
    const ip=shopperIp(),mine=order([{variantId:a.variantId,quantity:1}]);
    expect((await send(mine,ip)).status()).toBe(201);
