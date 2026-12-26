@@ -12,6 +12,7 @@ import offlineRecovery from './offline-recovery';
 import inventoryIntelligence from './inventory-intelligence';
 import {receiptShares,publicReceipts} from './receipt-shares';
 import {displayPairs,publicDisplays} from './display-pairs';
+import {shopAdmin} from './shop-admin';
 import {sweepWoo} from './woo-runner';
 
 const app = new Hono<AppEnv>();
@@ -51,6 +52,7 @@ commerce.route('/',offlineRecovery);
 commerce.route('/',inventoryIntelligence);
 commerce.route('/',receiptShares);
 commerce.route('/',displayPairs);
+commerce.route('/',shopAdmin);
 app.route('/api/v1',commerce);
 
 app.onError((error,c)=>{

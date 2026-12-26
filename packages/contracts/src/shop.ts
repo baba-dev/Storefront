@@ -111,3 +111,20 @@ export const shopOrderStatusSchema = z.object({
   deliveryFeeMinor: z.number().int().nonnegative().safe(),
 });
 export type ShopOrderStatus = z.infer<typeof shopOrderStatusSchema>;
+
+// Merchant-side shop settings (GET/PUT /shop-settings). `upiEnabled` on the public ShopConfig is derived from `upiId`.
+export const shopSettingsInputSchema = z.object({
+  enabled: z.boolean(),
+  storeId: idSchema,
+  deliveryFeeMinor: z.number().int().nonnegative().safe(),
+  freeDeliveryOverMinor: z.number().int().nonnegative().safe().nullable(),
+  pickupEnabled: z.boolean(),
+  codEnabled: z.boolean(),
+  upiId: z.string().trim().regex(/^[\w.\-]{2,256}@[a-zA-Z]{2,64}$/).nullable(),
+  upiPayee: plain(80).nullable(),
+  contactText: plain(2000),
+  policyText: plain(8000),
+  lowStockThreshold: z.number().int().min(0).max(1000),
+}).strict();
+export type ShopSettingsInput = z.infer<typeof shopSettingsInputSchema>;
+export type ShopSettings = ShopSettingsInput & { updatedAt: number | null };
