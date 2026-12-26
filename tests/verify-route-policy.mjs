@@ -3,11 +3,11 @@ import {fileURLToPath} from 'node:url';
 import {dirname,join} from 'node:path';
 import {routePolicy} from './route-policy.mjs';
 const root=join(dirname(fileURLToPath(import.meta.url)),'..');
-const modules=['auth','catalog','sales','purchasing','woocommerce','media','billing','offline-recovery','receipt-shares','display-pairs','inventory-intelligence','shop-admin','shop-public','shop-orders'];
+const modules=['auth','catalog','sales','purchasing','woocommerce','media','billing','offline-recovery','receipt-shares','display-pairs','inventory-intelligence','shop-admin','shop-order-admin','shop-public','shop-orders'];
 const declared=new Set();
 for(const file of modules){
  const source=readFileSync(join(root,'apps/api/src',file+'.ts'),'utf8');
- const regex=/\b(?:auth|catalog|sales|purchasing|woo|webhook|media|billing|recovery|receiptShares|publicReceipts|displayPairs|publicDisplays|inventoryIntelligence|shopAdmin|shopPublic|shopOrders)\.(get|post|patch|put|delete)\('([^']+)'/g;
+ const regex=/\b(?:auth|catalog|sales|purchasing|woo|webhook|media|billing|recovery|receiptShares|publicReceipts|displayPairs|publicDisplays|inventoryIntelligence|shopAdmin|shopOrderAdmin|shopPublic|shopOrders)\.(get|post|patch|put|delete)\('([^']+)'/g;
  const routes=[...source.matchAll(regex)];
  for(const [i,match] of routes.entries()){
   const key=match[1].toUpperCase()+' '+match[2];

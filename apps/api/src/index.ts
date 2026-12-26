@@ -13,6 +13,7 @@ import inventoryIntelligence from './inventory-intelligence';
 import {receiptShares,publicReceipts} from './receipt-shares';
 import {displayPairs,publicDisplays} from './display-pairs';
 import {shopAdmin} from './shop-admin';
+import {shopOrderAdmin} from './shop-order-admin';
 import {shopPublic} from './shop-public';
 import {shopOrders} from './shop-orders';
 import {sweepWoo} from './woo-runner';
@@ -58,6 +59,7 @@ commerce.route('/',inventoryIntelligence);
 commerce.route('/',receiptShares);
 commerce.route('/',displayPairs);
 commerce.route('/',shopAdmin);
+commerce.route('/',shopOrderAdmin);
 app.route('/api/v1',commerce);
 
 app.onError((error,c)=>{

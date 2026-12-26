@@ -130,3 +130,9 @@ export const shopSettingsInputSchema = z.object({
 }).strict();
 export type ShopSettingsInput = z.infer<typeof shopSettingsInputSchema>;
 export type ShopSettings = ShopSettingsInput & { updatedAt: number | null };
+
+// Merchant-side order handling (POST /shop-orders/:id/status and /cancel). Payment is confirmed by a separate action.
+export const shopOrderStatusInputSchema = z.object({ status: shopOrderStatusValueSchema }).strict();
+export const shopOrderCancelInputSchema = z.object({ reason: z.string().trim().min(1).max(500) }).strict();
+export type ShopOrderStatusInput = z.infer<typeof shopOrderStatusInputSchema>;
+export type ShopOrderCancelInput = z.infer<typeof shopOrderCancelInputSchema>;
