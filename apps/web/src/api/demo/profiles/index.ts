@@ -3,6 +3,7 @@ import type { DemoProfile, DemoSlug } from './types';
 /** One dynamic import per outlet: a visitor only downloads the shop they open. */
 const loaders: Partial<Record<DemoSlug, () => Promise<DemoProfile>>> = {
   classic: async () => (await import('./classic')).classicProfile,
+  toys: async () => (await import('./toys')).toysProfile,
 };
 
 const SLUGS: readonly string[] = ['toys', 'grocers', 'mall', 'pharmacy', 'electronics', 'classic'];
