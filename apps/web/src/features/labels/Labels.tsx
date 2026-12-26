@@ -154,7 +154,7 @@ export function Labels() {
     </div>
   );
 
-  return <div className="stack">
+  return <div className="page">
     <PageHead art="tags" eyebrow="Manage" title="Print labels" subtitle="Print shelf and sticker labels. Create and link barcodes on the Barcodes page." />
     {items.some((it) => !it.variant.barcode) ? <Banner tone="info" title="Some variants have no barcode">They can't be printed yet. <Link to="/barcodes">Generate store codes on the Barcodes page.</Link></Banner> : null}
     {printPanel}
