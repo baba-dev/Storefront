@@ -32,6 +32,9 @@ export const shopProductSchema = z.object({
 });
 export type ShopProduct = z.infer<typeof shopProductSchema>;
 
+export const shopCategorySchema = z.object({ id: idSchema, name: z.string() });
+export type ShopCategory = z.infer<typeof shopCategorySchema>;
+
 export const shopConfigSchema = z.object({
   name: z.string(),
   currency: currencySchema,
