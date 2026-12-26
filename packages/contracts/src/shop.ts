@@ -12,6 +12,9 @@ export const shopVariantSchema = z.object({
   id: idSchema,
   name: z.string(),
   priceMinor: z.number().int().nonnegative().safe(),
+  // Lets the cart estimate the tax-inclusive total; the server's total at checkout stays authoritative.
+  taxMode: z.enum(['inclusive', 'exclusive']),
+  taxRateBps: z.number().int().min(0).max(10000),
   stock: shopStockStateSchema,
   sellable: z.boolean(),
 });

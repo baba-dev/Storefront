@@ -26,7 +26,7 @@ export function stockState(trackStock:boolean,onHand:number,lowThreshold:number)
 }
 const publicCache=(c:ApiContext)=>c.header('Cache-Control',CATALOG_CACHE);
 type ProductRow={id:string;name:string;description:string|null;categoryId:string|null;imageId:string|null};
-type VariantRow=SellableRow&{id:string;productId:string;name:string;priceMinor:number;trackStock:number;onHand:number};
+type VariantRow=SellableRow&{id:string;productId:string;name:string;priceMinor:number;taxMode:'inclusive'|'exclusive';taxRateBps:number;trackStock:number;onHand:number};
 async function loadProducts(c:ApiContext,shop:Awaited<ReturnType<typeof resolveShop>>,opts:{id?:string;q?:string;category?:string;limit:number;offset:number}){
  const like='%'+(opts.q??'').replaceAll('\\','\\\\').replaceAll('%','\\%').replaceAll('_','\\_')+'%';
  const rows=await c.env.DB.prepare(`SELECT p.id,p.name,COALESCE(p.shop_description,p.description) AS description,p.category_id AS categoryId,m.id AS imageId
@@ -40,7 +40,7 @@ async function loadProducts(c:ApiContext,shop:Awaited<ReturnType<typeof resolveS
  const variants=new Map<string,VariantRow[]>();
  if(page.length){
   const marks=page.map(()=>'?').join(',');
-  const vr=await c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.price_minor AS priceMinor,v.track_stock AS trackStock,
+  const vr=await c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.price_minor AS priceMinor,v.tax_mode AS taxMode,v.tax_rate_bps AS taxRateBps,v.track_stock AS trackStock,
    v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,v.is_bundle AS isBundle,v.measurement_mode AS measurementMode,v.quantity_scale AS quantityScale,
    COALESCE((SELECT SUM(sb.quantity) FROM stock_balances sb WHERE sb.organization_id=v.organization_id AND sb.store_id=? AND sb.variant_id=v.id),0) AS onHand
    FROM variants v WHERE v.organization_id=? AND v.product_id IN (${marks}) ORDER BY v.price_minor,v.name,v.id`)
@@ -50,7 +50,7 @@ async function loadProducts(c:ApiContext,shop:Awaited<ReturnType<typeof resolveS
  const org=await c.env.DB.prepare('SELECT currency FROM organizations WHERE id=?').bind(shop.organizationId).first<{currency:string}>();
  const currency=org?.currency??'INR';
  const products:ShopProduct[]=page.map(p=>{
-  const vs=(variants.get(p.id)??[]).map(v=>({id:v.id,name:v.name,priceMinor:v.priceMinor,
+  const vs=(variants.get(p.id)??[]).map(v=>({id:v.id,name:v.name,priceMinor:v.priceMinor,taxMode:v.taxMode,taxRateBps:v.taxRateBps,
    stock:stockState(v.trackStock===1,v.onHand,shop.settings.lowStockThreshold),sellable:sellableVariant(v)}));
   return {id:p.id,name:p.name,description:p.description,categoryId:p.categoryId,
    imageUrl:p.imageId?'/api/v1/shop/media/'+p.imageId:null,currency,

@@ -4,7 +4,7 @@ import type {APIRequestContext} from '@playwright/test';
 const settings=(m:Merchant,over:Record<string,unknown>={})=>({
  enabled:true,storeId:m.storeId,deliveryFeeMinor:4000,freeDeliveryOverMinor:null,pickupEnabled:true,codEnabled:true,
  upiId:null,upiPayee:null,contactText:'Call us',policyText:'',lowStockThreshold:3,...over});
-type P={id:string;name:string;description:string|null;imageUrl:string|null;fromPriceMinor:number;variants:{id:string;stock:string;sellable:boolean;priceMinor:number}[]};
+type P={id:string;name:string;description:string|null;imageUrl:string|null;fromPriceMinor:number;variants:{id:string;stock:string;sellable:boolean;priceMinor:number;taxMode:string;taxRateBps:number}[]};
 async function product(api:APIRequestContext,m:Merchant,name:string,qty:number,extra:Record<string,unknown>={}){
  const sku='SHOP-'+crypto.randomUUID().slice(0,8);
  const r=await post<{data:{id:string;variantId:string}}>(api,'/products',{name,sku,priceMinor:2500,currency:'INR',taxRateBps:0,...extra},m,201);
@@ -36,6 +36,13 @@ test('public shop catalogue: gating, visibility, privacy, sellability, search an
  expect(byName('Plush Bear').variants[0].stock).toBe('low');
  expect(byName('Sold Out Kite').variants[0].stock).toBe('out');
  expect(byName('Wooden Train Set').fromPriceMinor).toBe(2500);
+ // Tax fields let the cart estimate totals: default products are exclusive at 0 bps; a taxed product reports its own mode and rate.
+ expect(byName('Wooden Train Set').variants[0]).toMatchObject({taxMode:'exclusive',taxRateBps:0});
+ const taxed=await product(request,m,'Taxed Puzzle',5,{priceMinor:10000,taxRateBps:1800,taxMode:'exclusive'});
+ const taxedView=(await (await request.get('/api/v1/shop/products/'+taxed.id)).json()).data as P;
+ expect(taxedView.variants[0]).toMatchObject({priceMinor:10000,taxMode:'exclusive',taxRateBps:1800});
+ const incl=await product(request,m,'Inclusive Doll',5,{priceMinor:11800,taxRateBps:1800,taxMode:'inclusive'});
+ expect(((await (await request.get('/api/v1/shop/products/'+incl.id)).json()).data as P).variants[0]).toMatchObject({priceMinor:11800,taxMode:'inclusive',taxRateBps:1800});
  // (d) nothing private leaks.
  const raw=JSON.stringify(listBody);
  for(const bad of ['cost','organizationId','organization_id','storeId','sku','barcode','supplier','SHOP-','"quantity"','onHand'])expect(raw).not.toContain(bad);
