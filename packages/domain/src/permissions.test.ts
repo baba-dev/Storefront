@@ -7,6 +7,12 @@ describe('complete canonical role-permission matrix',()=>{
   cashier:['catalog:read','inventory:read','sales:create','register:open','register:close'],
   inventory:['catalog:read','catalog:write','inventory:read','inventory:write','purchasing:read'],
  };
+ it('grants shop:manage to owner and manager only',()=>{
+  expect(can('owner','shop:manage')).toBe(true);
+  expect(can('manager','shop:manage')).toBe(true);
+  expect(can('cashier','shop:manage')).toBe(false);
+  expect(can('inventory','shop:manage')).toBe(false);
+ });
  it('has unique roles and permission definitions',()=>{
   expect(new Set(roles).size).toBe(roles.length);
   expect(new Set(permissions).size).toBe(permissions.length);

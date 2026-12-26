@@ -26,10 +26,8 @@ const smtpConfigured=(e:ApiContext['env'])=>Boolean(e.SMTP_HOST&&e.SMTP_USER&&e.
 export function mailConfigured(e:ApiContext['env']):boolean{
  return Boolean(e.EMAIL_FROM&&e.APP_BASE_URL?.startsWith('https://')&&(smtpConfigured(e)||e.RESEND_API_KEY));
 }
-export async function sendEmail(c:ApiContext,to:string,subject:string,link:string):Promise<void>{
- if(!mailConfigured(c.env)||!c.env.APP_BASE_URL)
-  fail('MAIL_NOT_CONFIGURED','Transactional email provider has not been configured.',503);
- const text='Storefront account security\n\nOpen the following link to continue:\n'+link+'\n\nIf you did not request this email, ignore it.\n';
+/** Delivers one plain-text message through SMTP (implicit TLS) or Resend, whichever is configured. Failures surface as MAIL_UNAVAILABLE with `failure` as text. */
+async function deliver(c:ApiContext,to:string,subject:string,text:string,failure:string):Promise<void>{
  if(smtpConfigured(c.env)){
   // Implicit-TLS submission (default mx.bababuilds.com:465). Workers cannot use port 25; no provider fallback after a failure.
   const port=Number(c.env.SMTP_PORT??'465');
@@ -40,7 +38,7 @@ export async function sendEmail(c:ApiContext,to:string,subject:string,link:strin
   }catch(err){
    // Log only the stage and numeric reply code: never server text, recipients or credentials.
    if(err instanceof SmtpError)console.warn('smtp_failed stage='+err.stage+(err.reply?' code='+err.reply:''));
-   return fail('MAIL_UNAVAILABLE','Unable to send a verification email. Retry later.',503);
+   return fail('MAIL_UNAVAILABLE',failure,503);
   }
   return;
  }
@@ -56,8 +54,14 @@ export async function sendEmail(c:ApiContext,to:string,subject:string,link:strin
    }),
    signal:AbortSignal.timeout(10000),
   });
- }catch{return fail('MAIL_UNAVAILABLE','Unable to send a verification email. Retry later.',503);}
- if(!response.ok)fail('MAIL_UNAVAILABLE','Unable to send a verification email. Retry later.',503);
+ }catch{return fail('MAIL_UNAVAILABLE',failure,503);}
+ if(!response.ok)fail('MAIL_UNAVAILABLE',failure,503);
+}
+export async function sendEmail(c:ApiContext,to:string,subject:string,link:string):Promise<void>{
+ if(!mailConfigured(c.env)||!c.env.APP_BASE_URL)
+  fail('MAIL_NOT_CONFIGURED','Transactional email provider has not been configured.',503);
+ const text='Storefront account security\n\nOpen the following link to continue:\n'+link+'\n\nIf you did not request this email, ignore it.\n';
+ await deliver(c,to,subject,text,'Unable to send a verification email. Retry later.');
 }
 export function frontendLink(c:ApiContext,kind:TokenKind,token:string,email:string):string{
  const base=c.env.APP_BASE_URL;
@@ -70,6 +74,15 @@ export function frontendLink(c:ApiContext,kind:TokenKind,token:string,email:stri
 /** Fire-and-forget delivery: the caller's response never depends on the mail server. Failures are logged by stage only (no addresses). */
 export function sendEmailInBackground(c:ApiContext,to:string,subject:string,link:string):void{
  const job=sendEmail(c,to,subject,link).catch(err=>{console.warn('mail_background_failed code='+(err&&typeof err==='object'&&'code' in err?String((err as {code:unknown}).code):'unknown'));});
+ try{c.executionCtx.waitUntil(job);}catch{ /* no execution context (tests): the promise still runs to completion */ }
+}
+/** Header values are one line: CR/LF can never start a new header, whatever the caller passed. */
+const oneLine=(v:string)=>v.replace(/[\r\n]+/g,'');
+/** Fire-and-forget plain-text notice (order updates). Does nothing unless mail is configured; failure is logged by code only and never reaches the caller. */
+export function sendNoticeEmailInBackground(c:ApiContext,to:string,subject:string,text:string):void{
+ if(!mailConfigured(c.env))return;
+ const job=deliver(c,oneLine(to),oneLine(subject),text,'Unable to send the notice.')
+  .catch(err=>{console.warn('mail_background_failed code='+(err&&typeof err==='object'&&'code' in err?String((err as {code:unknown}).code):'unknown'));});
  try{c.executionCtx.waitUntil(job);}catch{ /* no execution context (tests): the promise still runs to completion */ }
 }
 /** Unverified accounts may sign in and sell, but must not send mail from our domain (invitations, emailed receipts). */

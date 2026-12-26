@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 type Announce = (message: string, assertive?: boolean) => void;
 const AnnouncerContext = createContext<Announce>(() => undefined);
@@ -7,10 +7,17 @@ const AnnouncerContext = createContext<Announce>(() => undefined);
 export function AnnouncerProvider({ children }: { children: ReactNode }) {
   const [polite, setPolite] = useState('');
   const [assertive, setAssertive] = useState('');
+  const timers = useRef(new Set<number>());
+  // A pending announcement must not fire after the provider unmounts (it would touch a torn-down window in tests).
+  useEffect(() => {
+    const pending = timers.current;
+    return () => { for (const t of pending) window.clearTimeout(t); pending.clear(); };
+  }, []);
   const announce = useCallback<Announce>((message, isAssertive) => {
     const set = isAssertive ? setAssertive : setPolite;
     set('');
-    window.setTimeout(() => set(message), 30);
+    const id = window.setTimeout(() => { timers.current.delete(id); set(message); }, 30);
+    timers.current.add(id);
   }, []);
   const value = useMemo(() => announce, [announce]);
   return (

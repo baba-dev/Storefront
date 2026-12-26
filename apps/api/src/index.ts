@@ -12,13 +12,18 @@ import offlineRecovery from './offline-recovery';
 import inventoryIntelligence from './inventory-intelligence';
 import {receiptShares,publicReceipts} from './receipt-shares';
 import {displayPairs,publicDisplays} from './display-pairs';
+import {shopAdmin} from './shop-admin';
+import {shopOrderAdmin} from './shop-order-admin';
+import {shopPublic} from './shop-public';
+import {shopOrders} from './shop-orders';
 import {sweepWoo} from './woo-runner';
 
 const app = new Hono<AppEnv>();
 
 app.use('/api/*', async (c,next) => {
  await next();
- c.header('Cache-Control','no-store');
+ // Only the public shop catalogue may opt in to caching; everything else stays no-store.
+ if(!c.res.headers.get('Cache-Control')?.startsWith('public,'))c.header('Cache-Control','no-store');
  c.header('X-Content-Type-Options','nosniff');
  c.header('Referrer-Policy','strict-origin-when-cross-origin');
  c.header('X-Frame-Options','DENY');
@@ -38,6 +43,8 @@ app.route('/api/v1',auth);
 app.route('/api/v1',webhook);
 app.route('/api/v1',publicReceipts);
 app.route('/api/v1',publicDisplays);
+app.route('/api/v1',shopPublic);
+app.route('/api/v1',shopOrders);
 // Protect catalog and commerce routes independently, even if auth module changes.
 const commerce=new Hono<AppEnv>();
 commerce.use('*',authenticated);
@@ -51,10 +58,12 @@ commerce.route('/',offlineRecovery);
 commerce.route('/',inventoryIntelligence);
 commerce.route('/',receiptShares);
 commerce.route('/',displayPairs);
+commerce.route('/',shopAdmin);
+commerce.route('/',shopOrderAdmin);
 app.route('/api/v1',commerce);
 
 app.onError((error,c)=>{
- if(error instanceof ApiFailure)return c.json({error:{code:error.code,message:error.message,details:[]}},error.status);
+ if(error instanceof ApiFailure)return c.json({error:{code:error.code,message:error.message,details:error.details}},error.status);
  // Do not leak SQL, session hashes or integration secrets.
  console.error('api_error',error instanceof Error?error.name:'unknown');
  return c.json({error:{code:'INTERNAL_ERROR',message:'Unexpected server error.',details:[]}},500);

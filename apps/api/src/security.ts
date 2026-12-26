@@ -72,6 +72,13 @@ export async function verifyCredential(c:ApiContext,input:CredentialInput,stored
  if(scheme==='pbkdf2'&&input.password&&c.env.APP_ENV==='development')return passwordVerify(input.password,stored);
  return false;
 }
+/** Private status token of a shop order. Derived, not stored, so an idempotent replay can return the original token
+ * while the database holds only its SHA-256. Unguessable without the pepper. */
+export async function shopOrderToken(c:ApiContext,shopOrderId:string):Promise<string>{
+ const key=await crypto.subtle.importKey('raw',utf8.encode(pepper(c)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ const mac=await crypto.subtle.sign('HMAC',key,utf8.encode('storefront:shop-order:v1:'+shopOrderId));
+ return base64(new Uint8Array(mac)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+}
 const PIN_SCHEME='pin1';
 async function pinMac(c:ApiContext,salt:Uint8Array,userId:string,organizationId:string,pin:string):Promise<Uint8Array>{
  const key=await crypto.subtle.importKey('raw',utf8.encode(pepper(c)),{name:'HMAC',hash:'SHA-256'},false,['sign']);

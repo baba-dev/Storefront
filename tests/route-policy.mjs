@@ -9,7 +9,8 @@ export const routePolicy=Object.fromEntries(Object.entries({
  public:[
   'POST /auth/register','POST /auth/login','POST /auth/verification/resend',
   'POST /auth/verify-email','POST /auth/forgot-password','POST /auth/reset-password',
-  'POST /auth/invitations/accept','POST /webhooks/woocommerce/:connectionId','POST /receipt-shares/redeem','POST /display-pairs/view'
+  'POST /auth/invitations/accept','POST /webhooks/woocommerce/:connectionId','POST /receipt-shares/redeem','POST /display-pairs/view',
+  'GET /shop/config','GET /shop/categories','GET /shop/products','GET /shop/products/:id','GET /shop/media/:id','POST /shop/orders','GET /shop/orders/:code'
  ],
  session:[
   'GET /auth/me','POST /auth/logout','POST /auth/select-organization',
@@ -43,6 +44,10 @@ export const routePolicy=Object.fromEntries(Object.entries({
  ],
  'reports:read':['GET /reports/summary','GET /reports/products','GET /reports/cashiers','GET /reports/valuation'],
  'billing:manage':['GET /billing/plan'],
+ 'shop:manage':[
+  'GET /shop-orders','GET /shop-orders/:id','POST /shop-orders/:id/status','POST /shop-orders/:id/confirm-payment','POST /shop-orders/:id/cancel',
+  'GET /shop-settings','PUT /shop-settings'
+ ],
  'integrations:manage':[
   'POST /integrations/woocommerce/connect','GET /integrations/woocommerce/status',
   'POST /integrations/woocommerce/sync','GET /integrations/woocommerce/events',
