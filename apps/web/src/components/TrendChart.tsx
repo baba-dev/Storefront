@@ -70,11 +70,11 @@ export function TrendChart({ points, format, axis, measure, compareLabel = 'Prev
         <span><i className="trend-key trend-key-bar" />{measure}</span>
         {hasCompare ? <span><i className="trend-key trend-key-line" />{compareLabel}</span> : null}
       </figcaption>
-      <table className="sf-sr-only" aria-labelledby={id}>
+      <div className="sf-sr-only"><table aria-labelledby={id}>
         <caption id={id}>{measure} by day</caption>
         <thead><tr><th scope="col">Day</th><th scope="col">{measure}</th>{hasCompare ? <th scope="col">{compareLabel}</th> : null}</tr></thead>
         <tbody>{points.map((p) => <tr key={p.key}><th scope="row">{p.label}</th><td>{format(p.value)}</td>{hasCompare ? <td>{p.compare != null ? format(p.compare) : '—'}</td> : null}</tr>)}</tbody>
-      </table>
+      </table></div>
     </figure>
   );
 }

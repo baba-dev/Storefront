@@ -17,6 +17,7 @@ import type {
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
 import * as R from './reports';
+import { seedHistory } from './history';
 import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoReceiptExtras, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
 
 type DB = {
@@ -43,6 +44,11 @@ const uid = () => crypto.randomUUID();
 const fail = (status: number, code: string, message: string, details: unknown = []): never => { throw new StorefrontApiError(code, message, status, details); };
 
 function fresh(): DB {
+  const base = freshEmpty();
+  const hist = seedHistory(base.products, base.customers, new Map(base.categories.map((c) => [c.id, c.name])), 60);
+  return { ...base, orders: hist.orders, sessions: hist.sessions, orderCogs: hist.orderCogs, seq: hist.seq };
+}
+function freshEmpty(): DB {
   return {
     org: structuredClone(demoOrg), stores: structuredClone(demoStores), registers: structuredClone(demoRegisters), team: structuredClone(demoTeam),
     categories: structuredClone(demoCategories), products: structuredClone(demoProducts), inventory: seedInventory(), movements: [], sessions: [], orders: [],
@@ -802,7 +808,9 @@ export const demoApi: Api = {
       .filter((r) => new Date(r.createdAt).getTime() >= startMs && new Date(r.createdAt).getTime() < endMs)
       .reduce((a, r) => a + r.amountReversed, 0);
     const netCogsMinor = Math.max(0, grossCogsMinor - restockedCogsMinor);
-    const netRevenueExclTaxMinor = netSalesMinor - taxMinor;
+    const refundedTaxMinor = inRange.reduce((a, o) => a + o.lines.reduce((x, l) => x + (l.quantity ? Math.round(l.taxMinor * (l.returnedQuantity ?? 0) / l.quantity) : 0), 0), 0);
+    const netTaxMinor = taxMinor - refundedTaxMinor;
+    const netRevenueExclTaxMinor = netSalesMinor - netTaxMinor;
     const grossProfitMinor = netRevenueExclTaxMinor - netCogsMinor;
     const shrinkageReasons = new Set(['damaged', 'lost', 'stocktake', 'correction', 'revaluation']);
     const shrinkageMinor = db.movements
@@ -822,7 +830,7 @@ export const demoApi: Api = {
     return {
       currency: db.org.currency, grossSalesMinor: gross, netSalesMinor, orderCount: inRange.length,
       averageOrderMinor: inRange.length ? Math.round(gross / inRange.length) : 0, refundsMinor: refunds,
-      taxMinor, netTaxMinor: taxMinor, netRevenueExclTaxMinor,
+      taxMinor, netTaxMinor, netRevenueExclTaxMinor,
       grossCogsMinor, restockedCogsMinor, netCogsMinor, cogsMinor: netCogsMinor,
       grossProfitMinor, grossMarginMinor: grossProfitMinor,
       grossMarginBps: calculateMarginBps(netRevenueExclTaxMinor, netCogsMinor),

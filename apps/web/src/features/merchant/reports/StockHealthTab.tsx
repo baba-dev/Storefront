@@ -42,7 +42,7 @@ export function StockHealthTab({ ctx }: { ctx: ReportCtx }) {
         actions={<Button variant="secondary" icon={<Download size={18} aria-hidden />} disabled={!rows.length} onClick={exportCsv}>Export CSV</Button>} />
       <div className="grid-stats">{card('out', PackageX)}{card('low', PackageMinus)}{card('dead', Hourglass)}{card('healthy', PackageCheck)}</div>
       <Panel>
-        <div className="sf-toolbar">
+        <div className="sf-toolbar sf-toolbar-top">
           <Field label="Show"><Segmented label="Stock status" value={filter} onChange={setFilter} options={[{ id: 'all', label: 'All' }, { id: 'out', label: 'Out' }, { id: 'low', label: 'Low' }, { id: 'dead', label: 'Not selling' }]} /></Field>
           <Field label="Category"><Select value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{categories.map((c) => <option key={c}>{c}</option>)}</Select></Field>
           <Field label="Sales look-back" hint="Used for “not selling” and days of cover."><Select value={days} onChange={(e) => setDays(e.target.value)}>{['14', '30', '60', '90'].map((x) => <option key={x} value={x}>Last {x} days</option>)}</Select></Field>

@@ -18,7 +18,7 @@ export function FilterBar({ searchLabel, placeholder, search, onSearch, searchRe
         </Field>
         {actions ? <div className="sf-toolbar-end">{actions}</div> : null}
       </div>
-      {filters ? <div className="sf-toolbar">{filters}</div> : null}
+      {filters ? <div className="sf-toolbar sf-toolbar-top">{filters}</div> : null}
       <FilterChips chips={chips} onClear={onClear} />
     </div>
   );

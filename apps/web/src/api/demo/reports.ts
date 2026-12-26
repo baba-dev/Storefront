@@ -123,7 +123,7 @@ export function stockHealth(ctx: DemoReportCtx, p: { storeId?: string; days?: nu
     const soldUnits = sold.get(`${i.storeId}:${i.variantId}`) ?? 0;
     const threshold = i.lowStockThreshold ?? 5;
     const status: StockHealthStatus = i.onHand <= 0 ? 'out' : i.onHand <= threshold ? 'low' : soldUnits === 0 ? 'dead' : 'healthy';
-    const costMinor = i.totalCostMinor ?? Math.max(0, i.onHand) * (found.v.costMinor ?? 0);
+    const costMinor = i.totalCostMinor ?? Math.max(0, i.onHand) * (found.v.costMinor ?? Math.round(found.v.priceMinor * 0.55));
     const b = buckets[status]; b.items += 1; b.units += Math.max(0, i.onHand); b.costMinor += i.onHand > 0 ? costMinor : 0;
     if (status !== 'healthy') rows.push({
       status, storeId: i.storeId, storeName: ctx.stores.find((s) => s.id === i.storeId)?.name ?? 'Store', variantId: i.variantId, productName: found.p.name, variantName: found.v.name,

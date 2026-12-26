@@ -52,7 +52,7 @@ export function OverviewTab({ ctx }: { ctx: ReportCtx }) {
       </div>
       <div className="grid-2">
         <Panel title="Daily sales" description="Gross sales per day" help="Each bar is one day's sales including tax. The line shows the same day of the previous period, so you can see whether you are ahead or behind.">
-          {!s ? <div className="sf-skeleton" style={{ height: 220 }} /> : points.every((x) => x.value === 0 && !x.compare) ? <p className="muted">No sales in this period yet.</p> : <TrendChart points={points} format={fmt} axis={axis} measure="Gross sales" compareLabel={ctx.prev ? `Previous period (${prevText(ctx)})` : 'Previous period'} />}
+          {!s ? <div className="sf-skeleton" style={{ height: 220 }} /> : points.every((x) => x.value === 0 && !x.compare) ? <p className="muted">No sales in this period yet.</p> : <TrendChart points={points} format={fmt} axis={axis} measure="Gross sales" height={300} compareLabel={ctx.prev ? `Previous period (${prevText(ctx)})` : 'Previous period'} />}
         </Panel>
         <div className="tab-stack">
           <Panel title="Payment mix" description="How customers paid" help="Card and UPI amounts are recorded by the cashier at the till, not confirmed by a payment gateway.">

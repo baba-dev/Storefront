@@ -36,7 +36,11 @@ export function CashUpTab({ ctx }: { ctx: ReportCtx }) {
           <DataGrid<CashUpRow> caption="Register shifts" rows={r.sessions} rowKey={(x) => x.id} initialSort={{ key: 't', dir: 'desc' }} emptyTitle="No shifts in this period" emptyBody="Closed and open register sessions will appear here."
             columns={[
               { key: 'n', header: 'Register', sortValue: (x) => x.registerName, render: (x) => <><span className="cell-strong">{x.registerName}</span><span className="cell-sub">{x.storeName}{x.openedByEmail ? ` · ${x.openedByEmail}` : ''}</span></> },
-              { key: 't', header: 'Shift', sortValue: (x) => x.closedAt ?? x.openedAt, render: (x) => <><span>{formatDateTime(x.openedAt, ctx.locale)}</span><span className="cell-sub">{x.closedAt ? `to ${formatDateTime(x.closedAt, ctx.locale)}` : <StatusBadge tone="warn">Open</StatusBadge>}</span></> },
+              { key: 't', header: 'Shift', sortValue: (x) => x.closedAt ?? x.openedAt, render: (x) => {
+                const day = (iso: string) => new Date(iso).toLocaleDateString(ctx.locale, { dateStyle: 'medium' });
+                const time = (iso: string) => new Date(iso).toLocaleTimeString(ctx.locale, { timeStyle: 'short' });
+                return <><span className="cell-strong">{day(x.openedAt)}</span><span className="cell-sub">{x.closedAt ? (day(x.closedAt) === day(x.openedAt) ? `${time(x.openedAt)} – ${time(x.closedAt)}` : `${formatDateTime(x.openedAt, ctx.locale)} – ${formatDateTime(x.closedAt, ctx.locale)}`) : <><StatusBadge tone="warn">Open</StatusBadge> since {time(x.openedAt)}</>}</span></>;
+              } },
               { key: 'o', header: 'Opening', align: 'right', sortValue: (x) => x.openingCashMinor, render: (x) => fmt(x.openingCashMinor) },
               { key: 'e', header: 'Expected', align: 'right', help: 'Opening cash plus cash sales, minus refunds and payouts.', sortValue: (x) => x.expectedCashMinor ?? 0, render: (x) => (x.expectedCashMinor === null ? <span className="muted">—</span> : fmt(x.expectedCashMinor)) },
               { key: 'c', header: 'Counted', align: 'right', sortValue: (x) => x.countedCashMinor ?? 0, render: (x) => (x.countedCashMinor === null ? <span className="muted">—</span> : fmt(x.countedCashMinor)) },

@@ -140,4 +140,18 @@ assert.equal(off.data.data.enabled, false);
 await req('DELETE', '/report-schedules/' + sched.data.data.id, undefined, owner, 200);
 assert.equal((await req('GET', '/report-schedules', undefined, owner)).data.data.length, 0);
 
+// ---- emailed digest: only when the Worker was started with --test-scheduled and a (dummy) mail provider ----
+// The send itself cannot succeed offline, but a failure must be a mail failure: it proves the digest was built from real data first.
+if (process.env.STOREFRONT_TEST_SCHEDULED === '1') {
+  const daily = await req('POST', '/report-schedules', { recipientEmail: 'digest-' + trace + '@storefront.test', frequency: 'daily', sendHour: 0 }, owner, 201);
+  const fired = await fetch(host + '/cdn-cgi/handler/scheduled?cron=*/15+*+*+*+*');
+  assert.equal(fired.status, 200, 'scheduled handler should run');
+  const row = (await req('GET', '/report-schedules', undefined, owner)).data.data.find((x) => x.id === daily.data.data.id);
+  assert.ok(row.lastRunAt, 'the schedule should have been picked up');
+  assert.ok(row.lastStatus === 'sent' || /MAIL|EMAIL|SEND|fetch|provider/i.test(row.lastStatus ?? ''), 'unexpected digest status: ' + row.lastStatus);
+  assert.ok(!/SQLITE|D1_ERROR/i.test(row.lastStatus ?? ''), 'digest query failed: ' + row.lastStatus);
+  console.log('Digest run status:', row.lastStatus);
+  await req('DELETE', '/report-schedules/' + daily.data.data.id, undefined, owner, 200);
+}
+
 console.log('Reporting smoke tests passed.');
