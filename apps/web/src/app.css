@@ -219,3 +219,50 @@
   .sf-l2-page:last-child { break-after:auto; }
   .sf-l2-label { border:0; break-inside:avoid; print-color-adjust:exact; }
 }
+
+/* ---------- Reports and management ---------- */
+.trend-plot { position: relative; border-radius: 12px; outline-offset: 4px; }
+.trend-plot svg { display: block; overflow: visible; }
+.trend-grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
+.trend-axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.trend-bar { fill: var(--brand); opacity: .78; transition: opacity var(--dur) var(--ease); }
+.trend-bar-on { opacity: 1; }
+.trend-compare { stroke: var(--info); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; opacity: .9; }
+.trend-dot { fill: var(--surface); stroke: var(--info); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.trend-tip { position: absolute; top: 8px; transform: translateX(-50%); display: grid; gap: 2px; min-width: 120px; padding: 8px 12px; border-radius: 10px; background: var(--ink); color: var(--surface); font-size: 12.5px; box-shadow: var(--shadow-pop); pointer-events: none; z-index: 5; white-space: nowrap; }
+.trend-tip small { color: inherit; opacity: .78; }
+.trend-legend { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+.trend-legend span { display: inline-flex; align-items: center; gap: 8px; }
+.trend-key { display: inline-block; }
+.trend-key-bar { width: 12px; height: 12px; border-radius: 3px; background: var(--brand); opacity: .78; }
+.trend-key-line { width: 16px; height: 0; border-top: 2px solid var(--info); }
+
+.report-bar { position: sticky; top: 0; z-index: 20; padding: 14px 0; background: color-mix(in srgb, var(--canvas) 92%, transparent); backdrop-filter: blur(8px); }
+.report-bar-inner { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.report-bar .sf-field { min-width: 150px; }
+.report-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; color: var(--muted); font-size: 13px; }
+.report-note b { color: var(--ink); font-weight: 650; }
+.tab-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px 24px; margin-bottom: 16px; }
+.tab-head h2 { font-size: 18px; }
+.tab-head p { color: var(--muted); font-size: 13px; margin-top: 4px; max-width: 70ch; }
+.tab-stack { display: flex; flex-direction: column; gap: 20px; }
+.grid-3 { display: grid; gap: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.share-cell { display: flex; align-items: center; gap: 10px; min-width: 120px; }
+.share-cell .hbar { flex: 1; min-width: 56px; }
+.share-cell span { min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.variance-short { color: var(--danger); font-weight: 700; } .variance-over { color: var(--warn); font-weight: 700; } .variance-ok { color: var(--success); font-weight: 700; }
+.table-total td { background: var(--surface-soft); font-weight: 700; border-top: 2px solid var(--line-strong); }
+.insight-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.insight-list li { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.insight-list li:first-child { border-top: 0; }
+.insight-list span { color: var(--muted); }
+.insight-list strong { text-align: right; font-variant-numeric: tabular-nums; }
+.filter-panel { display: flex; flex-direction: column; gap: 14px; }
+.list-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; flex-wrap: wrap; }
+@media (max-width: 1100px) { .grid-3 { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .report-bar { position: static; padding: 0; } .report-bar .sf-field { min-width: 100%; } .tab-head { align-items: flex-start; } }
+@media print {
+  .report-bar, .page-actions, .sf-tabs-list, .sf-no-print, .sidebar, nav { display: none !important; }
+  .page { padding: 0; max-width: none; }
+  .sf-panel, .sf-stat { box-shadow: none; break-inside: avoid; }
+}
