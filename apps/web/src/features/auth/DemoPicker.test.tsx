@@ -24,10 +24,10 @@ afterEach(cleanup);
 describe('DemoPicker', () => {
   it('lists the five shops as keyboard-reachable links with their highlights and order counts', () => {
     renderAt('/demo');
-    const links = screen.getAllByRole('link', { name: /^Open / });
+    const links = screen.getAllByRole('link');
     expect(links.map((l) => l.getAttribute('href'))).toEqual(DEMO_META.map((m) => `/demo/${m.slug}`));
     for (const m of DEMO_META) {
-      expect(screen.getByRole('link', { name: `Open ${m.name}` })).toBeTruthy();
+      expect(screen.getByRole('link', { name: m.name })).toBeTruthy();
       expect(screen.getByText(`${m.orders} orders`)).toBeTruthy();
       for (const h of m.highlights) expect(screen.getAllByText(h).length).toBeGreaterThan(0);
     }
@@ -37,7 +37,7 @@ describe('DemoPicker', () => {
     session.status = 'ready'; session.mode = 'live';
     renderAt('/demo');
     expect(screen.getByText(/Sign out of your account to try the demo/)).toBeTruthy();
-    expect(screen.queryAllByRole('link', { name: /^Open / })).toHaveLength(0);
+    expect(screen.queryByRole('link', { name: DEMO_META[0]!.name })).toBeNull();
   });
   it('sends someone already in a demo straight back to the register', () => {
     session.status = 'ready'; session.mode = 'demo';

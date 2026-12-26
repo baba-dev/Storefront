@@ -35,14 +35,12 @@ export function DemoPicker() {
     <Frame title="Try a demo shop" lead="Pick the kind of shop that looks most like yours. Each one opens ready to sell.">
       <ul className="demo-grid" aria-label="Demo shops">
         {DEMO_META.map((m) => (
-          <li key={m.slug}>
-            <Link className="demo-card" to={`/demo/${m.slug}`} aria-label={`Open ${m.name}`} aria-describedby={`demo-${m.slug}-d`}>
-              <span className="demo-card-icon" aria-hidden><FlaskConical size={20} /></span>
-              <strong>{m.name}</strong>
-              <span id={`demo-${m.slug}-d`} className="muted">{m.tagline}</span>
-              <span className="demo-chips">{m.highlights.map((h) => <span key={h} className="demo-chip">{h}</span>)}</span>
-              <span className="demo-card-foot"><span>{m.orders} orders</span><span className="demo-open">Open shop <ArrowRight size={16} aria-hidden /></span></span>
-            </Link>
+          <li key={m.slug} className="demo-card">
+            <span className="demo-card-icon" aria-hidden><FlaskConical size={20} /></span>
+            <h2 className="demo-card-title"><Link className="demo-card-link" to={`/demo/${m.slug}`} aria-describedby={`demo-${m.slug}-d`}>{m.name}</Link></h2>
+            <span id={`demo-${m.slug}-d`} className="muted">{m.tagline}</span>
+            <span className="demo-chips">{m.highlights.map((h) => <span key={h} className="demo-chip">{h}</span>)}</span>
+            <span className="demo-card-foot"><span>{m.orders} orders</span><span className="demo-open" aria-hidden>Open shop <ArrowRight size={16} /></span></span>
           </li>
         ))}
       </ul>
