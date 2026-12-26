@@ -1,6 +1,6 @@
 import {Hono} from 'hono';
 import {shopOrderRequestSchema,type ShopFulfilment,type ShopOrderPlaced,type ShopOrderRequest,type ShopOrderStatus} from '@storefront/contracts';
-import {allocateCogsOutflow,quoteSale,type SaleVariant} from '@storefront/domain';
+import {allocateCogsOutflow,quoteSale,untrackedCogs,type SaleVariant} from '@storefront/domain';
 import type {ApiContext,AppEnv} from './types';
 import {apiId,asData,fail,jsonBody,now,parseBody,sqlError} from './types';
 import {randomToken,requireOrigin,sha256,shopOrderToken,throttle} from './security';
@@ -10,7 +10,8 @@ type Shop=Awaited<ReturnType<typeof resolveShop>>;
 type Item=ShopOrderRequest['items'][number];
 type ShopLineRow=SellableRow&{id:string;name:string;sku:string|null;priceMinor:number;costMinor:number;taxRateBps:number;taxMode:'exclusive'|'inclusive';
  currency:string;trackStock:number;priceBasisQuantity:number;quantityStep:number;unit:string;onHand:number;totalCostMinor:number;avgCostMinor:number};
-export type PricedLine={variantId:string;name:string;sku:string|null;quantity:number;unitPriceMinor:number;lineTotalMinor:number};
+export type PricedLine={variantId:string;name:string;sku:string|null;quantity:number;unitPriceMinor:number;lineTotalMinor:number;
+ taxMode:'exclusive'|'inclusive';taxableMinor:number;taxMinor:number};
 /** Same tax and rounding rules as the register. Line totals, and so the subtotal, are what the shopper pays: tax included. */
 export function priceShopLines(rows:readonly ShopLineRow[],items:readonly Item[],
  settings:Pick<ShopSettingsRow,'deliveryFeeMinor'|'freeDeliveryOverMinor'>,fulfilment:ShopFulfilment):
@@ -25,7 +26,8 @@ export function priceShopLines(rows:readonly ShopLineRow[],items:readonly Item[]
  const totalMinor=subtotalMinor+deliveryFeeMinor;
  if(!Number.isSafeInteger(totalMinor))throw new RangeError('money overflow');
  return {currency:quote.currency,subtotalMinor,deliveryFeeMinor,totalMinor,lines:quote.lines.map(l=>({variantId:l.variantId,name:l.nameSnapshot,
-  sku:l.skuSnapshot,quantity:l.quantity,unitPriceMinor:l.unitPriceMinor,lineTotalMinor:l.totalMinor}))};
+  sku:l.skuSnapshot,quantity:l.quantity,unitPriceMinor:l.unitPriceMinor,lineTotalMinor:l.totalMinor,
+  taxMode:l.taxMode,taxableMinor:l.taxableMinor,taxMinor:l.taxMinor}))};
 }
 const VISIBLE=`p.status='active' AND p.shop_visible=1`;
 async function loadLines(c:ApiContext,shop:Shop,items:readonly Item[]):Promise<ShopLineRow[]>{
@@ -165,9 +167,11 @@ function placementStatements(c:ApiContext,shop:Shop,body:ShopOrderRequest,rows:r
    priced.totalMinor,order.tokenHash,body.idempotencyKey,order.hash,ts,ts,
    shop.organizationId,shop.storeId,s.deliveryFeeMinor,s.freeDeliveryOverMinor,s.pickupEnabled,s.codEnabled,s.upiId,snapshot,shop.organizationId)];
  for(const line of priced.lines){
-  statements.push(db.prepare('INSERT INTO shop_order_items(id,shop_order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,line_total_minor) VALUES(?,?,?,?,?,?,?,?)')
-   .bind(apiId(),order.shopOrderId,line.variantId,line.name,line.sku,line.quantity,line.unitPriceMinor,line.lineTotalMinor));
-  const row=byId.get(line.variantId)!;
+  const row=byId.get(line.variantId)!,untracked=row.trackStock===1?null:untrackedCogs(row.costMinor,line.quantity,row.priceBasisQuantity);
+  statements.push(db.prepare(`INSERT INTO shop_order_items(id,shop_order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,line_total_minor,
+    tax_mode,tax_rate_bps,taxable_minor,tax_minor,price_basis_quantity,unit,untracked_unit_cost_minor,untracked_cogs_minor) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+   .bind(apiId(),order.shopOrderId,line.variantId,line.name,line.sku,line.quantity,line.unitPriceMinor,line.lineTotalMinor,
+    line.taxMode,row.taxRateBps,line.taxableMinor,line.taxMinor,row.priceBasisQuantity,row.unit,untracked===null?null:row.costMinor,untracked));
   if(row.trackStock!==1)continue;
   const fallback=row.avgCostMinor>0?row.avgCostMinor:Math.round(row.costMinor/row.priceBasisQuantity);
   const cogs=allocateCogsOutflow(row.onHand,row.totalCostMinor,line.quantity,fallback);
