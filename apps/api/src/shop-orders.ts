@@ -4,6 +4,7 @@ import {allocateCogsOutflow,quoteSale,untrackedCogs,type SaleVariant} from '@sto
 import type {ApiContext,AppEnv} from './types';
 import {apiId,asData,fail,jsonBody,now,parseBody,sqlError} from './types';
 import {randomToken,requireOrigin,sha256,shopOrderToken,throttle} from './security';
+import {noticeOrderPlaced} from './shop-notify';
 import {resolveShop,sellableVariant,type SellableRow,type ShopSettingsRow} from './shop-public';
 export const shopOrders=new Hono<AppEnv>();
 type Shop=Awaited<ReturnType<typeof resolveShop>>;
@@ -141,6 +142,9 @@ async function placeOrder(c:ApiContext,firstShop:Shop,body:ShopOrderRequest,hash
    if(LOST_RACE.test(String(error instanceof Error?error.message:error)))continue;
    sqlError(error);
   }
+  if(body.customer.email)await noticeOrderPlaced(c,{orderId:shopOrderId,code,email:body.customer.email,currency:priced.currency,fulfilment:body.fulfilment,
+   paymentPreference:body.paymentPreference,items:priced.lines,deliveryFeeMinor:priced.deliveryFeeMinor,totalMinor:priced.totalMinor,
+   upiUri:stored.placed.upiUri,upiId:shop.settings.upiId});
   return {...stored.placed,statusToken:token};
  }
  return fail('SHOP_BUSY','The shop is very busy. No order was placed; try again.',503);

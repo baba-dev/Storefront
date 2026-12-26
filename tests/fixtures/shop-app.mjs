@@ -8,12 +8,17 @@ import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../..',import.meta.url)),migrations=root+'apps/api/migrations/';
 // esbuild ships with wrangler; it is not a direct dependency of this repository.
 const {build}=createRequire(createRequire(root+'apps/api/package.json').resolve('wrangler'))('esbuild');
-const bundle=await build({entryPoints:[root+'apps/api/src/index.ts'],bundle:true,write:false,format:'esm',platform:'neutral',
+const load=async entry=>{
+ const bundle=await build({entryPoints:[root+entry],bundle:true,write:false,format:'esm',platform:'neutral',
  mainFields:['module','main'],conditions:['workerd','worker','import'],external:['cloudflare:*','node:*'],
  // Raw sockets exist only in workerd and are never opened here.
  plugins:[{name:'sockets',setup(b){b.onResolve({filter:/^cloudflare:sockets$/},a=>({path:a.path,namespace:'stub'}));
   b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const connect=()=>{throw new Error("no sockets")}'}));}}]});
-const app=(await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))).default;
+ return import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+};
+const app=(await load('apps/api/src/index.ts')).default;
+/** The mail module on its own, for tests that need to call it with hostile input. */
+export const mail=await load('apps/api/src/email.ts');
 export const variantId=crypto.randomUUID();
 export function shop({stock=1}={}){
  const sql=new DatabaseSync(':memory:');
@@ -35,10 +40,10 @@ export function shop({stock=1}={}){
   await reach('BATCH');sql.exec('BEGIN');
   try{const out=list.map(s=>({meta:{changes:Number(sql.prepare(s.text).run(...s.args).changes)}}));sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}
  }};
- const env={DB,APP_ENV:'development',SESSION_PEPPER:'unit-test-pepper-0123456789abcdef0123'};
+ const jobs=[],env={DB,APP_ENV:'development',SESSION_PEPPER:'unit-test-pepper-0123456789abcdef0123'};
  const post=async(body,ip='shopper')=>{
   const r=await app.fetch(new Request('http://shop.test/api/v1/shop/orders',{method:'POST',body:JSON.stringify(body),
-   headers:{'content-type':'application/json','cf-connecting-ip':ip}}),env,{waitUntil(){},passThroughOnException(){}});
+   headers:{'content-type':'application/json','cf-connecting-ip':ip}}),env,{waitUntil:p=>jobs.push(p),passThroughOnException(){}});
   return {status:r.status,...await r.json()};
  };
  // A signed-in merchant request; the session row is written directly because signing in is not under test.
@@ -49,9 +54,9 @@ export function shop({stock=1}={}){
   .run('session',createHash('sha256').update(env.SESSION_PEPPER+':'+token).digest('hex'),'owner','org',csrf,1,4102444800);
  const merchant=async(path,body,headers={})=>{
   const r=await app.fetch(new Request('http://shop.test/api/v1'+path,{method:body?'POST':'GET',body:body&&JSON.stringify(body),
-   headers:{'content-type':'application/json',cookie:'storefront_session='+token,'x-csrf-token':csrf,...headers}}),env,{waitUntil(){},passThroughOnException(){}});
+   headers:{'content-type':'application/json',cookie:'storefront_session='+token,'x-csrf-token':csrf,...headers}}),env,{waitUntil:p=>jobs.push(p),passThroughOnException(){}});
   return {status:r.status,...await r.json()};
  };
- return {sql,post,merchant,before:(at,run)=>hooks.push({at,run}),pending:()=>hooks.length,
+ return {sql,env,post,merchant,flush:async()=>{await Promise.all(jobs.splice(0));},before:(at,run)=>hooks.push({at,run}),pending:()=>hooks.length,
   stock:()=>sql.prepare('SELECT quantity FROM stock_balances').get().quantity,orders:()=>sql.prepare('SELECT COUNT(*) AS n FROM shop_orders').get().n};
 }

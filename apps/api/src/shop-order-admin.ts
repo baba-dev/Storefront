@@ -4,6 +4,7 @@ import {fiscalYearCode,normalizeStoreCode} from '@storefront/domain';
 import type {ApiContext,AppEnv} from './types';
 import {apiId,asData,fail,jsonBody,now,pageLimit,parseBody,requirePermission,sqlError} from './types';
 import {sha256} from './security';
+import {noticeOrderUpdate} from './shop-notify';
 import {orderItemStatement,orderNumberStatement,orderPaymentStatement,orderStatement,saleCompletedStatement,type Guard} from './sale-statements';
 // Merchant side of shop orders: the queue, status changes, cancel, and payment confirmation, which turns the order into a normal sale.
 export const shopOrderAdmin=new Hono<AppEnv>();
@@ -58,6 +59,7 @@ shopOrderAdmin.post('/shop-orders/:id/status',async c=>{
    SELECT ?,?,?,?,?,?,? WHERE changes()>0`)
    .bind(apiId(),p.organizationId,p.userId,'shop.order_status',id,JSON.stringify({code:order.code,from:order.status,to:body.status}),ts)]);
  if(!moved?.meta.changes)invalid();
+ if(body.status==='shipped'||body.status==='ready')await noticeOrderUpdate(c,{orderId:id,code:order.code,email:order.customerEmail},body.status);
  return c.json(asData(await detail(c,p.organizationId,id)));
 });
 shopOrderAdmin.post('/shop-orders/:id/cancel',async c=>{
@@ -81,7 +83,7 @@ shopOrderAdmin.post('/shop-orders/:id/cancel',async c=>{
  if(!moved?.meta.changes){
   const now_=await load(c,p.organizationId,id);
   if(now_?.status!=='cancelled')fail('ALREADY_PAID','Payment is already confirmed. Use the returns flow instead.',409);
- }
+ }else await noticeOrderUpdate(c,{orderId:id,code:order.code,email:order.customerEmail},'cancelled');
  return c.json(asData(await detail(c,p.organizationId,id)));
 });
 
@@ -164,7 +166,7 @@ shopOrderAdmin.post('/shop-orders/:id/confirm-payment',async c=>{
   if(await accepted())return done(200);
   sqlError(error);
  }
- if(claimed)return done(201);
+ if(claimed){await noticeOrderUpdate(c,{orderId:id,code:order.code,email:order.customerEmail},'payment');return done(201);}
  if(await accepted())return done(200);
  await payable();
  return fail('CONFLICT','The order changed while payment was being confirmed. Nothing was recorded; try again.',409);
