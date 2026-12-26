@@ -45,5 +45,8 @@ test('shop settings: permissions, validation, upsert, audit and single enabled s
   // Audit entry.
   const audit=await get<{data:{action:string;targetId:string|null}[]}>(request,'/audit-log?limit=50');
   expect(audit.data.some(a=>a.action==='shop.settings_updated'&&a.targetId===m.organizationId)).toBe(true);
- }finally{await cashier.client.dispose();await manager.client.dispose();await otherApi.dispose();}
+ }finally{
+  // Only one shop may be enabled per deployment; leave none enabled for other specs.
+  await put(request,'/shop-settings',settings(m,{enabled:false}),m,200);
+  await cashier.client.dispose();await manager.client.dispose();await otherApi.dispose();}
 });

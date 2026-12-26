@@ -16,3 +16,4 @@ node_modules
 dist
 test-results
 playwright-report
+apps/web/playwright-worker-report/

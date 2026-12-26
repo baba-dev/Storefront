@@ -13,13 +13,15 @@ import inventoryIntelligence from './inventory-intelligence';
 import {receiptShares,publicReceipts} from './receipt-shares';
 import {displayPairs,publicDisplays} from './display-pairs';
 import {shopAdmin} from './shop-admin';
+import {shopPublic} from './shop-public';
 import {sweepWoo} from './woo-runner';
 
 const app = new Hono<AppEnv>();
 
 app.use('/api/*', async (c,next) => {
  await next();
- c.header('Cache-Control','no-store');
+ // Only the public shop catalogue may opt in to caching; everything else stays no-store.
+ if(!c.res.headers.get('Cache-Control')?.startsWith('public,'))c.header('Cache-Control','no-store');
  c.header('X-Content-Type-Options','nosniff');
  c.header('Referrer-Policy','strict-origin-when-cross-origin');
  c.header('X-Frame-Options','DENY');
@@ -39,6 +41,7 @@ app.route('/api/v1',auth);
 app.route('/api/v1',webhook);
 app.route('/api/v1',publicReceipts);
 app.route('/api/v1',publicDisplays);
+app.route('/api/v1',shopPublic);
 // Protect catalog and commerce routes independently, even if auth module changes.
 const commerce=new Hono<AppEnv>();
 commerce.use('*',authenticated);

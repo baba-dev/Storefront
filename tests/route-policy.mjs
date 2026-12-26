@@ -10,7 +10,7 @@ export const routePolicy=Object.fromEntries(Object.entries({
   'POST /auth/register','POST /auth/login','POST /auth/verification/resend',
   'POST /auth/verify-email','POST /auth/forgot-password','POST /auth/reset-password',
   'POST /auth/invitations/accept','POST /webhooks/woocommerce/:connectionId','POST /receipt-shares/redeem','POST /display-pairs/view',
-  'GET /shop/config','GET /shop/categories','GET /shop/products','GET /shop/products/:id','POST /shop/orders','GET /shop/orders/:code'
+  'GET /shop/config','GET /shop/categories','GET /shop/products','GET /shop/products/:id','GET /shop/media/:id','POST /shop/orders','GET /shop/orders/:code'
  ],
  session:[
   'GET /auth/me','POST /auth/logout','POST /auth/select-organization',
