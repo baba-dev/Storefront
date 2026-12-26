@@ -56,4 +56,11 @@ describe('generateOrders', () => {
     const orders = generateOrders(base({ count: 60, basket: (_r, store) => [{ variantId: store.id === 's1' ? 'v1' : 'v2', quantity: 1 }] }));
     for (const o of orders) expect(o.lines.map((l) => l.variantId)).toEqual([o.storeId === 's1' ? 'v1' : 'v2']);
   });
+  it('snapshots serial units on the line with warranty counted from the sale date', () => {
+    const serialItems = [{ id: 'sn1', storeId: 's1', variantId: 'v1', kind: 'imei' as const, identifier: '350000000000008', status: 'in_stock' as const, warrantyMonths: 12, note: null, receivedAt: '2026-01-01T00:00:00Z', soldOrderId: null, soldAt: null, warrantyExpiresAt: null }];
+    const [order] = generateOrders(base({ count: 1, serialItems, basket: () => [{ variantId: 'v1', quantity: 1, serialItemIds: ['sn1'] }] }));
+    const unit = order!.lines[0]!.serials![0]!;
+    expect(unit).toMatchObject({ id: 'sn1', identifier: '350000000000008', kind: 'imei', status: 'sold' });
+    expect(Date.parse(unit.warrantyExpiresAt!)).toBe(Date.parse(order!.createdAt) + 12 * 30 * 86_400_000);
+  });
 });

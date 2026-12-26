@@ -71,7 +71,7 @@ export function generateOrders(o: GenerateOrdersOptions): Order[] {
         ...(bundle ? { bundleComponents: bundle.components.map((c) => ({ ...c, quantityPerBundle: c.quantity, totalQuantity: c.quantity * l.quantity })) } : {}),
         ...(serialIds.length ? { serials: serialIds.map((sid) => {
           const s = o.serialItems?.find((x) => x.id === sid);
-          return { id: sid, identifier: s?.identifier ?? sid, kind: s?.kind ?? 'serial', status: 'sold' as const, warrantyExpiresAt: s?.warrantyExpiresAt ?? null };
+          return { id: sid, identifier: s?.identifier ?? sid, kind: s?.kind ?? 'serial', status: 'sold' as const, warrantyExpiresAt: s?.warrantyMonths ? new Date(d.t + s.warrantyMonths * 30 * DAY).toISOString() : null };
         }) } : {}),
       };
     });
