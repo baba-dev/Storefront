@@ -2,14 +2,14 @@ import { useId, useState } from 'react';
 import type { ShopVariant } from '@storefront/contracts';
 import { MAX_QTY, useCart } from '../cart';
 
-type Props = { variant: ShopVariant; productName: string; quantity?: number; label?: string; nameSuffix?: string; className?: string };
+type Props = { variant: ShopVariant; productName: string; productId?: string; quantity?: number; label?: string; nameSuffix?: string; className?: string };
 
 /**
  * The one place that decides what a shopper can do with a variant:
  * not sold online -> "Available in store" (no button); out of stock -> aria-disabled button with a visible reason;
  * otherwise adds to the cart and announces it in a polite live region.
  */
-export function AddToCart({ variant, productName, quantity = 1, label = 'Add to cart', nameSuffix, className = '' }: Props) {
+export function AddToCart({ variant, productName, productId, quantity = 1, label = 'Add to cart', nameSuffix, className = '' }: Props) {
   const add = useCart((s) => s.add);
   const inCart = useCart((s) => s.lines.find((l) => l.variantId === variant.id)?.quantity ?? 0);
   const [message, setMessage] = useState('');
@@ -22,7 +22,7 @@ export function AddToCart({ variant, productName, quantity = 1, label = 'Add to 
   const out = variant.stock === 'out';
   const click = () => {
     if (out) return;
-    if (add(variant.id, quantity)) { setFailed(false); setMessage(`Added ${productName} to cart`); return; }
+    if (add(variant.id, quantity, productId)) { setFailed(false); setMessage(`Added ${productName} to cart`); return; }
     setFailed(true);
     setMessage(inCart >= MAX_QTY
       ? `Your cart already has the most you can order of ${productName} (${MAX_QTY}).`

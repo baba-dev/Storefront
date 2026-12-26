@@ -51,7 +51,7 @@ export function ProductCard({ product }: { product: ShopProduct }) {
           <>
             {stock && <StockBadge stock={stock} />}
             {single
-              ? <AddToCart variant={single} productName={product.name} nameSuffix={product.name} className="shop-btn-sm" />
+              ? <AddToCart variant={single} productName={product.name} productId={product.id} nameSuffix={product.name} className="shop-btn-sm" />
               : <Link to={href} className="shop-btn shop-btn-ghost shop-btn-sm" aria-label={`Choose options for ${product.name}`}>Choose options</Link>}
           </>
         )}

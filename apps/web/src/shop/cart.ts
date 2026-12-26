@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 /** The cart holds only variant ids and quantities. Prices, tax and stock are always the server's. */
-export type CartLine = { variantId: string; quantity: number };
+export type CartLine = { variantId: string; quantity: number; /** Lets the cart page load the product in one request; optional for carts saved before it existed. */ productId?: string };
 export const CART_KEY = 'shop-cart-v1';
 export const MAX_QTY = 20;
 export const MAX_LINES = 30; // matches the order request limit
@@ -16,14 +16,19 @@ export function parseCart(raw: string | null): CartLine[] {
   try { parsed = JSON.parse(raw); } catch { return []; }
   if (!Array.isArray(parsed)) return [];
   const merged = new Map<string, number>();
+  const products = new Map<string, string>();
   for (const item of parsed) {
     if (!item || typeof item !== 'object') continue;
-    const { variantId, quantity } = item as Record<string, unknown>;
+    const { variantId, quantity, productId } = item as Record<string, unknown>;
     if (typeof variantId !== 'string' || !variantId || variantId.length > 64 || !isQty(quantity)) continue;
     merged.set(variantId, clamp((merged.get(variantId) ?? 0) + quantity));
+    if (typeof productId === 'string' && productId && productId.length <= 64) products.set(variantId, productId);
     if (merged.size >= MAX_LINES) break;
   }
-  return [...merged].map(([variantId, quantity]) => ({ variantId, quantity }));
+  return [...merged].map(([variantId, quantity]) => {
+    const productId = products.get(variantId);
+    return productId ? { variantId, quantity, productId } : { variantId, quantity };
+  });
 }
 
 function load(): CartLine[] { try { return parseCart(localStorage.getItem(CART_KEY)); } catch { return []; } }
@@ -32,7 +37,7 @@ function save(lines: CartLine[]) { try { localStorage.setItem(CART_KEY, JSON.str
 type CartState = {
   lines: CartLine[];
   /** Returns true only when the cart actually changed (false when the line limit or the per-item cap blocked it). */
-  add: (variantId: string, qty?: number) => boolean;
+  add: (variantId: string, qty?: number, productId?: string) => boolean;
   setQty: (variantId: string, qty: number) => void;
   remove: (variantId: string) => void;
   clear: () => void;
@@ -42,7 +47,7 @@ export const useCart = create<CartState>((set, get) => {
   const commit = (lines: CartLine[]) => { save(lines); set({ lines }); };
   return {
     lines: load(),
-    add: (variantId, qty = 1) => {
+    add: (variantId, qty = 1, productId) => {
       if (!isQty(qty)) return false;
       const { lines } = get();
       const existing = lines.find((l) => l.variantId === variantId);
@@ -53,7 +58,7 @@ export const useCart = create<CartState>((set, get) => {
         return true;
       }
       if (lines.length >= MAX_LINES) return false;
-      commit([...lines, { variantId, quantity: clamp(qty) }]);
+      commit([...lines, productId ? { variantId, quantity: clamp(qty), productId } : { variantId, quantity: clamp(qty) }]);
       return true;
     },
     setQty: (variantId, qty) => {

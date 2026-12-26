@@ -61,7 +61,7 @@ describe('ProductCard', () => {
   it('adds the variant to the cart and announces it politely', async () => {
     show(product());
     await userEvent.click(screen.getByRole('button', { name: 'Add to cart Wooden train' }));
-    expect(useCart.getState().lines).toEqual([{ variantId: V1, quantity: 1 }]);
+    expect(useCart.getState().lines).toEqual([{ variantId: V1, quantity: 1, productId: P1 }]);
     expect(screen.getByRole('status')).toHaveTextContent('Added Wooden train to cart');
   });
 

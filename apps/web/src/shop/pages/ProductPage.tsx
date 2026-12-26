@@ -99,7 +99,7 @@ function ProductDetail({ product, categoryName }: { product: ShopProduct; catego
           {variant.sellable && <StockBadge stock={variant.stock} />}
           {product.variants.length > 1 && <VariantPicker variants={product.variants} value={variant.id} onChange={(id) => { setVariantId(id); setQty(1); }} />}
           {variant.sellable && variant.stock !== 'out' && <Quantity value={qty} onChange={setQty} />}
-          <AddToCart variant={variant} productName={product.name} quantity={qty} />
+          <AddToCart variant={variant} productName={product.name} productId={product.id} quantity={qty} />
           {product.description && <div className="shop-desc"><h2>About this item</h2><p className="shop-prose">{product.description}</p></div>}
         </div>
       </div>

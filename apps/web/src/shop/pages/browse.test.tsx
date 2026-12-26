@@ -130,7 +130,7 @@ describe('ProductPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Increase quantity' }));
     await userEvent.click(screen.getByRole('button', { name: 'Increase quantity' }));
     await userEvent.click(screen.getByRole('button', { name: 'Add to cart' }));
-    expect(useCart.getState().lines).toEqual([{ variantId: uuid(72), quantity: 3 }]);
+    expect(useCart.getState().lines).toEqual([{ variantId: uuid(72), quantity: 3, productId: uuid(7) }]);
   });
 
   it('caps the quantity stepper at 20 and floors it at 1', async () => {

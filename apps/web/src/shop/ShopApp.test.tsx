@@ -81,9 +81,9 @@ describe('ShopApp shell', () => {
   it('submitting search navigates to /products?q=', async () => {
     open('/shop', json(200, { data: config }));
     render(<ShopApp />);
-    await userEvent.type(await screen.findByRole('searchbox', { name: 'Search toys' }), 'red train{Enter}');
+    await userEvent.type(await screen.findByRole('searchbox', { name: 'Search products' }), 'red train{Enter}');
     await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/shop/products?q=red%20train'));
-    expect(screen.getByRole('searchbox', { name: 'Search toys' })).toHaveValue('red train');
+    expect(screen.getByRole('searchbox', { name: 'Search products' })).toHaveValue('red train');
   });
 
   it('cart link announces the count in a live region', async () => {

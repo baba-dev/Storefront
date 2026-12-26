@@ -1,0 +1,292 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ShopOrderStatus, ShopProduct } from '@storefront/contracts';
+import { ShopApp } from '../ShopApp';
+import { useCart } from '../cart';
+
+const config = { name: 'Corner Shop', currency: 'INR', deliveryFeeMinor: 4000, freeDeliveryOverMinor: 100000, pickupEnabled: true, codEnabled: true, upiEnabled: true, contactText: 'Call 98765', policyText: '' };
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const P1 = uuid(1), V1 = uuid(11), P2 = uuid(2), V2 = uuid(12);
+const product = (id: string, vid: string, name: string, price: number, over: Partial<ShopProduct['variants'][number]> = {}): ShopProduct => ({
+  id, name, description: null, categoryId: null, imageUrl: null, currency: 'INR', fromPriceMinor: price,
+  variants: [{ id: vid, name: 'Default', priceMinor: price, taxMode: 'inclusive', taxRateBps: 0, stock: 'in_stock', sellable: true, ...over }],
+});
+const catalogue = [product(P1, V1, 'Wooden train', 25000), product(P2, V2, 'Puzzle', 12000)];
+const placedOk = { code: 'SO-ABCD2345', statusToken: 'tok_123', totalMinor: 66000, deliveryFeeMinor: 4000, paymentPreference: 'upi', upiUri: 'upi://pay?pa=shop@upi&pn=Corner%20Shop&am=660.00&cu=INR&tn=SO-ABCD2345' };
+
+type Order = (init: RequestInit & { body?: string }, url: URL) => Response;
+function serve(opts: { order?: Order; status?: (token: string, code: string) => Response; products?: ShopProduct[]; cfg?: Partial<typeof config> } = {}) {
+  const products = opts.products ?? catalogue;
+  const fn = vi.fn(async (input: string, init: RequestInit & { body?: string } = {}) => {
+    const url = new URL(input, 'http://localhost');
+    if (url.pathname === '/api/v1/shop/config') return json(200, { data: { ...config, ...opts.cfg } });
+    if (url.pathname === '/api/v1/shop/categories') return json(200, { data: [] });
+    if (url.pathname === '/api/v1/shop/products') return json(200, { data: products, page: { cursor: null } });
+    const one = /^\/api\/v1\/shop\/products\/(.+)$/.exec(url.pathname);
+    if (one) { const p = products.find((x) => x.id === one[1]); return p ? json(200, { data: p }) : json(404, { error: { code: 'NOT_FOUND', message: 'Product not found.' } }); }
+    if (url.pathname === '/api/v1/shop/orders' && init.method === 'POST') return (opts.order ?? (() => json(201, { data: placedOk })))(init, url);
+    const st = /^\/api\/v1\/shop\/orders\/(.+)$/.exec(url.pathname);
+    if (st && opts.status) return opts.status((init.headers as Record<string, string> | undefined)?.['X-Order-Token'] ?? '', st[1]!);
+    return json(404, {});
+  });
+  vi.stubGlobal('fetch', fn);
+  return fn;
+}
+const posts = (fn: ReturnType<typeof serve>) => fn.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'POST');
+const go = (path: string) => window.history.pushState({}, '', path);
+
+beforeEach(() => {
+  useCart.setState({ lines: [{ variantId: V1, quantity: 2, productId: P1 }, { variantId: V2, quantity: 1, productId: P2 }] });
+  sessionStorage.clear(); window.scrollTo = vi.fn();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('CartPage', () => {
+  it('shows hydrated lines with an estimated total and a checkout link', async () => {
+    serve(); go('/shop/cart'); render(<ShopApp />);
+    expect(await screen.findByRole('link', { name: 'Wooden train' })).toBeVisible();
+    expect(screen.getAllByText('Estimated total').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Estimate only/)).toBeVisible();
+    // 2 x 250 + 120 = 620 items, plus 40 delivery (below the free threshold of 1000)
+    expect(await screen.findByRole('link', { name: 'Checkout' })).toHaveAttribute('href', '/shop/checkout');
+    expect(screen.getAllByText('₹660.00').length).toBeGreaterThan(0);
+  });
+
+  it('changes quantity and removes a line', async () => {
+    serve(); go('/shop/cart'); render(<ShopApp />);
+    await screen.findByRole('link', { name: 'Wooden train' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase quantity of Wooden train' }));
+    expect(useCart.getState().lines.find((l) => l.variantId === V1)?.quantity).toBe(3);
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Puzzle from cart' }));
+    expect(useCart.getState().lines.map((l) => l.variantId)).toEqual([V1]);
+  });
+
+  it('shows an honest row for a hidden item and blocks checkout until it is removed', async () => {
+    serve({ products: [catalogue[1]!] }); go('/shop/cart'); render(<ShopApp />);
+    expect(await screen.findByText('No longer available. Remove it to continue.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Checkout' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('link', { name: 'Checkout' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /Remove Item from cart/ }));
+    expect(await screen.findByRole('link', { name: 'Checkout' })).toBeVisible();
+  });
+
+  it('shows an empty state with a way back', async () => {
+    useCart.setState({ lines: [] }); serve(); go('/shop/cart'); render(<ShopApp />);
+    expect(await screen.findByText('Your cart is empty.')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Browse products' })).toHaveAttribute('href', '/shop/products');
+  });
+
+  it('finds the product for a line saved without a product id', async () => {
+    useCart.setState({ lines: [{ variantId: V1, quantity: 1 }] }); serve(); go('/shop/cart'); render(<ShopApp />);
+    expect(await screen.findByRole('link', { name: 'Wooden train' })).toBeVisible();
+  });
+});
+
+async function fillValid(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(await screen.findByLabelText('Full name'), 'Asha Rao');
+  await user.type(screen.getByLabelText('Phone number'), '9876543210');
+  await user.type(screen.getByLabelText('Address line 1'), '12 MG Road');
+  await user.type(screen.getByLabelText('City or town'), 'Pune');
+  await user.type(screen.getByLabelText('Pincode'), '411001');
+}
+
+describe('CheckoutPage', () => {
+  it('has labelled fields with autocomplete hints and an inert honeypot', async () => {
+    serve(); go('/shop/checkout'); render(<ShopApp />);
+    expect(await screen.findByLabelText('Full name')).toHaveAttribute('autocomplete', 'name');
+    expect(screen.getByLabelText('Phone number')).toHaveAttribute('autocomplete', 'tel');
+    expect(screen.getByLabelText('Phone number')).toHaveAttribute('inputmode', 'tel');
+    expect(screen.getByLabelText('Address line 1')).toHaveAttribute('autocomplete', 'address-line1');
+    expect(screen.getByLabelText('Pincode')).toHaveAttribute('autocomplete', 'postal-code');
+    expect(screen.getByLabelText('Pincode')).toHaveAttribute('inputmode', 'numeric');
+    const honeypot = document.querySelector<HTMLInputElement>('input[name="website"]')!;
+    expect(honeypot).toHaveAttribute('tabindex', '-1');
+    expect(honeypot).toHaveAttribute('autocomplete', 'off');
+    expect(honeypot.closest('[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it('offers only the enabled payment options and swaps address for pickup', async () => {
+    serve({ cfg: { codEnabled: false } }); go('/shop/checkout'); render(<ShopApp />);
+    await screen.findByLabelText('Full name');
+    expect(screen.getByRole('radio', { name: /UPI/ })).toBeChecked();
+    expect(screen.queryByRole('radio', { name: /Cash on delivery/ })).toBeNull();
+    expect(screen.queryByRole('radio', { name: /Pay at pickup/ })).toBeNull();
+    await userEvent.click(screen.getByRole('radio', { name: /Store pickup/ }));
+    expect(screen.queryByLabelText('Address line 1')).toBeNull();
+    expect(screen.getByRole('radio', { name: /Pay at pickup/ })).toBeVisible();
+  });
+
+  it('shows inline errors linked to their inputs, an error summary with focus, and sends nothing', async () => {
+    const fn = serve(); go('/shop/checkout'); render(<ShopApp />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Place order' }));
+    const name = screen.getByLabelText('Full name');
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name).toHaveAccessibleDescription('Enter your name.');
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
+    expect(within(screen.getByRole('alert')).getByText(/Please fix/)).toBeVisible();
+    expect(posts(fn)).toHaveLength(0);
+  });
+
+  it('places the order, sends no prices, clears the cart only on success and goes to the order page with the token in the fragment', async () => {
+    const fn = serve(); go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await screen.findByRole('heading', { level: 1, name: 'Order received' }).catch(() => undefined);
+    expect(posts(fn)).toHaveLength(1);
+    const body = JSON.parse(posts(fn)[0]![1]!.body as string);
+    expect(body.items).toEqual([{ variantId: V1, quantity: 2 }, { variantId: V2, quantity: 1 }]);
+    expect(JSON.stringify(body)).not.toMatch(/price|total|fee/i);
+    expect(body.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+    expect(useCart.getState().lines).toEqual([]);
+    expect(window.location.pathname).toBe('/shop/order/SO-ABCD2345');
+    expect(window.location.hash).toBe('#tok_123');
+    expect(window.location.search).toBe('');
+  });
+
+  it('keeps the cart and reuses the same idempotency key after a network failure, then clears on success', async () => {
+    let attempt = 0;
+    const fn = serve({ order: () => (++attempt === 1 ? json(503, { error: { code: 'SHOP_BUSY', message: 'busy' } }) : json(200, { data: placedOk })) });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByText(/The shop is very busy/)).toBeVisible();
+    expect(useCart.getState().lines).toHaveLength(2);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Place order' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await waitFor(() => expect(useCart.getState().lines).toEqual([]));
+    const keys = posts(fn).map((c) => JSON.parse(c[1]!.body as string).idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('highlights the lines the server names on STOCK_CONFLICT and lets the shopper adjust', async () => {
+    serve({ order: () => json(409, { error: { code: 'STOCK_CONFLICT', message: 'x', details: [V1] } }) });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    const review = await screen.findByRole('region', { name: 'Items to review' });
+    expect(within(review).getByText(/not enough stock/)).toBeVisible();
+    expect(within(review).getByRole('link', { name: 'Wooden train' })).toBeVisible();
+    expect(within(review).queryByText('Puzzle')).toBeNull();
+    expect(useCart.getState().lines).toHaveLength(2);
+    await user.click(within(review).getByRole('button', { name: 'Decrease quantity of Wooden train' }));
+    expect(useCart.getState().lines.find((l) => l.variantId === V1)?.quantity).toBe(1);
+  });
+
+  it('asks for another payment option on PAYMENT_UNAVAILABLE and shows a retry message on RATE_LIMITED', async () => {
+    let code = 'PAYMENT_UNAVAILABLE';
+    serve({ order: () => json(code === 'RATE_LIMITED' ? 429 : 422, { error: { code, message: 'm' } }) });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByText(/Choose another way to pay/)).toBeVisible();
+    code = 'RATE_LIMITED';
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByText(/Too many attempts/)).toBeVisible();
+    expect(useCart.getState().lines).toHaveLength(2);
+  });
+
+  it('disables the button while the order is in flight', async () => {
+    let release: (r: Response) => void = () => undefined;
+    serve({ order: () => new Promise<Response>((r) => { release = r; }) as unknown as Response });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByRole('button', { name: /Placing your order/ })).toBeDisabled();
+    release(json(201, { data: placedOk }));
+    await waitFor(() => expect(window.location.pathname).toBe('/shop/order/SO-ABCD2345'));
+  });
+});
+
+const status = (over: Partial<ShopOrderStatus> = {}): ShopOrderStatus => ({
+  code: 'SO-ABCD2345', status: 'new', paymentState: 'awaiting', fulfilment: 'delivery', items: [{ name: 'Wooden train', quantity: 2, lineTotalMinor: 50000 }, { name: 'Puzzle', quantity: 1, lineTotalMinor: 12000 }],
+  totalMinor: 66000, deliveryFeeMinor: 4000, ...over,
+});
+const claim = /\bpaid\b|payment received/i;
+
+describe('OrderPage', () => {
+  beforeEach(() => { useCart.setState({ lines: [] }); });
+
+  it('says it is waiting for the shop to confirm payment, never "paid", and offers UPI link and copy', async () => {
+    sessionStorage.setItem('shop-order-v1:SO-ABCD2345', JSON.stringify({ upiUri: placedOk.upiUri, paymentPreference: 'upi', totalMinor: 66000, deliveryFeeMinor: 4000 }));
+    const fn = serve({ status: (token) => (token === 'tok_123' ? json(200, { data: status() }) : json(404, { error: { code: 'NOT_FOUND', message: 'x' } })) });
+    go('/shop/order/SO-ABCD2345#tok_123'); render(<ShopApp />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Order received' })).toBeVisible();
+    expect(screen.getByText(/Waiting for the shop to confirm your payment/)).toBeVisible();
+    expect(document.querySelector('main')!.textContent).not.toMatch(claim);
+    expect(screen.getByRole('link', { name: 'Open my UPI app' })).toHaveAttribute('href', placedOk.upiUri);
+    expect(screen.getByText('shop@upi')).toBeVisible();
+    const call = fn.mock.calls.find((c) => String(c[0]).includes('/shop/orders/SO-'))!;
+    expect((call[1] as RequestInit).headers).toMatchObject({ 'X-Order-Token': 'tok_123' });
+    expect(String(call[0])).not.toContain('tok_123');
+    expect(screen.getByText('₹620.00')).toBeVisible();
+  });
+
+  it('copies the UPI id and confirms politely', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    sessionStorage.setItem('shop-order-v1:SO-ABCD2345', JSON.stringify({ upiUri: placedOk.upiUri, paymentPreference: 'upi', totalMinor: 66000, deliveryFeeMinor: 4000 }));
+    serve({ status: () => json(200, { data: status() }) });
+    go('/shop/order/SO-ABCD2345#tok_123'); render(<ShopApp />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy UPI ID' }));
+    expect(writeText).toHaveBeenCalledWith('shop@upi');
+    expect(await screen.findByText('UPI ID copied')).toBeVisible();
+  });
+
+  it('falls back to instructions when the payment link was not kept', async () => {
+    serve({ status: () => json(200, { data: status() }) });
+    go('/shop/order/SO-ABCD2345#tok_123'); render(<ShopApp />);
+    await screen.findByRole('heading', { level: 1, name: 'Order received' });
+    expect(screen.queryByRole('link', { name: 'Open my UPI app' })).toBeNull();
+    expect(screen.getByText(/Pay the way you chose when you ordered/)).toBeVisible();
+  });
+
+  it('shows cash instructions for cod and pickup', async () => {
+    sessionStorage.setItem('shop-order-v1:SO-ABCD2345', JSON.stringify({ upiUri: null, paymentPreference: 'cod', totalMinor: 66000, deliveryFeeMinor: 4000 }));
+    serve({ status: () => json(200, { data: status() }) });
+    go('/shop/order/SO-ABCD2345#tok_123'); render(<ShopApp />);
+    expect(await screen.findByText(/in cash ready for when your order arrives/)).toBeVisible();
+    expect(document.querySelector('main')!.textContent).not.toMatch(claim);
+  });
+
+  it('polls and flips to the confirmed state when the shop confirms', async () => {
+    let state: ShopOrderStatus = status();
+    serve({ status: () => json(200, { data: state }) });
+    go('/shop/order/SO-ABCD2345#tok_123');
+    const { OrderPage } = await import('./OrderPage');
+    // Render the page directly with a short interval; the route itself always uses the 30 second default.
+    const { ShopConfigContext } = await import('../shop-context');
+    const { MemoryRouter, Route, Routes } = await import('react-router');
+    const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ShopConfigContext.Provider value={config}>
+          <MemoryRouter initialEntries={['/order/SO-ABCD2345#tok_123']}><Routes><Route path="/order/:code" element={<OrderPage pollMs={60} />} /></Routes></MemoryRouter>
+        </ShopConfigContext.Provider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('heading', { level: 1, name: 'Order received' })).toBeVisible();
+    state = status({ paymentState: 'confirmed', status: 'confirmed' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Payment confirmed' })).toBeVisible();
+  });
+
+  it('shows cancelled plainly', async () => {
+    serve({ status: () => json(200, { data: status({ status: 'cancelled' }) }) });
+    go('/shop/order/SO-ABCD2345#tok_123'); render(<ShopApp />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Order cancelled' })).toBeVisible();
+    expect(screen.queryByText(/Pay by UPI/)).toBeNull();
+  });
+
+  it.each([['wrong token', '#bad'], ['no token', '']])('shows a calm not-found state for %s', async (_n, hash) => {
+    serve({ status: () => json(404, { error: { code: 'NOT_FOUND', message: 'Order not found.' } }) });
+    go('/shop/order/SO-ABCD2345' + hash); render(<ShopApp />);
+    expect(await screen.findByRole('heading', { level: 1, name: /couldn.t find this order/ })).toBeVisible();
+  });
+});

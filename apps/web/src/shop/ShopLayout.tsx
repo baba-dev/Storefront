@@ -34,8 +34,8 @@ function SearchBox() {
   };
   return (
     <form className="shop-search" role="search" onSubmit={submit}>
-      <label className="sf-sr-only" htmlFor="shop-search-input">Search toys</label>
-      <input id="shop-search-input" className="shop-input" type="search" name="q" value={value} maxLength={80} placeholder="Search toys" autoComplete="off" enterKeyHint="search" onChange={(e) => setValue(e.target.value)} />
+      <label className="sf-sr-only" htmlFor="shop-search-input">Search products</label>
+      <input id="shop-search-input" className="shop-input" type="search" name="q" value={value} maxLength={80} placeholder="Search products" autoComplete="off" enterKeyHint="search" onChange={(e) => setValue(e.target.value)} />
       <button type="submit" className="shop-icon-btn shop-search-go" aria-label="Search">
         <svg {...icon}><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
       </button>

@@ -86,3 +86,15 @@ describe('useCart', () => {
     expect(useCart.getState().lines).toHaveLength(30);
   });
 });
+
+describe('cart productId', () => {
+  beforeEach(() => localStorage.clear());
+  it('remembers which product a variant came from and survives reload', async () => {
+    const useCart = await fresh();
+    useCart.getState().add(V1, 1, 'prod-1');
+    useCart.getState().add(V2);
+    expect(useCart.getState().lines).toEqual([{ variantId: V1, quantity: 1, productId: 'prod-1' }, { variantId: V2, quantity: 1 }]);
+    const again = await fresh();
+    expect(again.getState().lines[0]).toEqual({ variantId: V1, quantity: 1, productId: 'prod-1' });
+  });
+});
