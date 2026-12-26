@@ -16,6 +16,7 @@ import type {
   RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, SerialItem, InventoryBatch, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
+import * as R from './reports';
 import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoReceiptExtras, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
 
 type DB = {
@@ -33,6 +34,7 @@ type DB = {
   serialItems?:SerialItem[];
   inventoryBatches?:InventoryBatch[];
   bundles?:BundleDefinition[];
+  extras?: R.DemoExtras;
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -164,6 +166,24 @@ const addAudit = (action: string, targetId: string | null = null, detail?: unkno
 const meOf = (): Me => ({
   user: { id: DEMO_IDS.user, email: 'demo@demo.invalid', name: db.role === 'owner' ? 'Demo Owner' : db.role === 'manager' ? 'Demo Manager' : db.role === 'cashier' ? 'Demo Cashier' : 'Demo Inventory clerk', emailVerified: true },
   organization: db.org, role: db.role, stores: db.stores, csrfToken: 'demo-csrf',
+});
+
+const filterOrders = (p: import('../types').OrderQuery) => db.orders.filter((o) =>
+  o.storeId === p.storeId &&
+  (!p.from || new Date(o.createdAt).getTime() >= dayStart(p.from)) &&
+  (!p.to || new Date(o.createdAt).getTime() < dayStart(p.to) + 86_400_000) &&
+  (!p.status || p.status === 'all' || o.status === p.status) &&
+  (!p.method || p.method === 'all' || o.payments.some((x) => x.method === p.method && x.amountMinor > 0)) &&
+  (p.cashierId === undefined || p.cashierId === '' || o.cashier === p.cashierId) &&
+  (p.minMinor === undefined || o.totalMinor >= p.minMinor) &&
+  (p.maxMinor === undefined || o.totalMinor <= p.maxMinor) &&
+  (!p.search || `${o.number} ${o.customerName ?? ''}`.toLowerCase().includes(p.search.toLowerCase()))
+).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+const extras = (): R.DemoExtras => (db.extras ??= { views: [], schedules: [] });
+const reportCtx = (): R.DemoReportCtx => ({
+  orders: db.orders, customers: db.customers, categories: db.categories, stores: db.stores, sessions: db.sessions, inventory: db.inventory,
+  findVariant, dayStart,
+  costOf: (o, lineId, variantId, quantity) => db.orderCogs?.[o.id]?.items[lineId] ?? ((findVariant(variantId)?.v.costMinor ?? 0) * quantity),
 });
 
 export const demoApi: Api = {
@@ -721,13 +741,12 @@ export const demoApi: Api = {
     db.idem[body.idempotencyKey] = { hash, orderId: order.id };
     return toReceipt(order);
   }, 'sales:create'),
-  listOrders: (p) => run(() => db.orders.filter((o) =>
-    o.storeId === p.storeId &&
-    (!p.from || new Date(o.createdAt).getTime() >= dayStart(p.from)) &&
-    (!p.to || new Date(o.createdAt).getTime() < dayStart(p.to) + 86_400_000) &&
-    (!p.status || p.status === 'all' || o.status === p.status) &&
-    (!p.search || `${o.number} ${o.customerName ?? ''}`.toLowerCase().includes(p.search.toLowerCase()))
-  ), 'sales:read'),
+  listOrders: (p) => run(() => filterOrders(p), 'sales:read'),
+  listOrdersPage: (p) => run(() => {
+    const all = filterOrders(p), start = Number(p.cursor ?? 0) || 0, limit = p.limit ?? 50;
+    const rows = all.slice(start, start + limit);
+    return { rows, cursor: start + limit < all.length ? String(start + limit) : null };
+  }, 'sales:read'),
   getOrder: (idv) => run(() => db.orders.find((o) => o.id === idv) ?? fail(404, 'NOT_FOUND', 'Order not found'), 'sales:read'),
   getReceipt: (idv) => run(() => toReceipt(db.orders.find((o) => o.id === idv) ?? fail(404, 'NOT_FOUND', 'Order not found')), 'sales:read'),
   returnOrder: (idv, body: ReturnBody) => run(() => {
@@ -789,12 +808,13 @@ export const demoApi: Api = {
     const shrinkageMinor = db.movements
       .filter((m) => m.storeId === p.storeId && shrinkageReasons.has(m.reason) && new Date(m.createdAt).getTime() >= startMs && new Date(m.createdAt).getTime() < endMs)
       .reduce((a, m) => a - (m.costDeltaMinor ?? 0), 0);
-    const byDayMap = new Map<string, { amountMinor: number; cogsMinor: number }>();
+    const byDayMap = new Map<string, { amountMinor: number; cogsMinor: number; orderCount: number }>();
     for (const o of inRange) {
       const d = o.createdAt.slice(0, 10);
-      const cur = byDayMap.get(d) ?? { amountMinor: 0, cogsMinor: 0 };
+      const cur = byDayMap.get(d) ?? { amountMinor: 0, cogsMinor: 0, orderCount: 0 };
       const c = db.orderCogs?.[o.id]?.total ?? o.lines.reduce((s, l) => s + (findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity, 0);
       cur.amountMinor += o.totalMinor;
+      cur.orderCount += 1;
       cur.cogsMinor += c;
       byDayMap.set(d, cur);
     }
@@ -806,7 +826,8 @@ export const demoApi: Api = {
       grossCogsMinor, restockedCogsMinor, netCogsMinor, cogsMinor: netCogsMinor,
       grossProfitMinor, grossMarginMinor: grossProfitMinor,
       grossMarginBps: calculateMarginBps(netRevenueExclTaxMinor, netCogsMinor),
-      shrinkageMinor,
+      shrinkageMinor, discountMinor: inRange.reduce((a, o) => a + o.discountMinor, 0),
+      refundCount: inRange.flatMap((o) => o.payments).filter((x) => x.amountMinor < 0).length,
       byTender: tenders.map((method) => { const ps = inRange.flatMap((o) => o.payments).filter((x) => x.method === method && x.amountMinor > 0); return { method, amountMinor: ps.reduce((a, x) => a + x.amountMinor, 0), count: ps.length }; }),
       byDay: [...byDayMap.entries()].sort().map(([date, val]) => ({ date, ...val })),
     } satisfies ReportSummary;
@@ -887,6 +908,30 @@ export const demoApi: Api = {
     const refunds = inRange.flatMap((o) => o.payments).filter((x) => x.amountMinor < 0).reduce((a, x) => a - x.amountMinor, 0);
     return inRange.length ? [{ cashierId: DEMO_IDS.user, cashierEmail: 'demo@demo.invalid', orderCount: inRange.length, grossSalesMinor: gross, discountMinor: disc, refundedMinor: refunds, netSalesMinor: gross - refunds }] : [];
   }, 'reports:read'),
+  reportCategories: (p) => run(() => R.categories(reportCtx(), p), 'reports:read'),
+  reportCustomers: (p) => run(() => R.customers(reportCtx(), p), 'reports:read'),
+  reportTaxes: (p) => run(() => R.taxes(reportCtx(), p), 'reports:read'),
+  reportCashUp: (p) => run(() => R.cashUp(reportCtx(), p), 'reports:read'),
+  reportStockHealth: (p) => run(() => R.stockHealth(reportCtx(), p), 'reports:read'),
+  listSavedViews: (scope) => run(() => extras().views.filter((v) => v.scope === scope).sort((a, b) => a.name.localeCompare(b.name))),
+  saveView: (body) => run(() => {
+    if (!body.name.trim() || body.name.length > 60) fail(422, 'VALIDATION_ERROR', 'Give the view a name of up to 60 characters.');
+    return R.demoSaveView(extras(), { ...body, name: body.name.trim() });
+  }),
+  deleteSavedView: (idv) => run(() => { const e = extras(); e.views = e.views.filter((v) => v.id !== idv); }),
+  listReportSchedules: () => run(() => extras().schedules, 'members:manage'),
+  createReportSchedule: (body) => run(() => {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.recipientEmail)) fail(422, 'VALIDATION_ERROR', 'Enter a valid email address.');
+    if (body.frequency === 'weekly' && body.weekday == null) fail(422, 'VALIDATION_ERROR', 'Choose a weekday for a weekly report.');
+    const row: import('../types').ReportSchedule = {
+      id: uid(), storeId: body.storeId ?? null, storeName: db.stores.find((st) => st.id === body.storeId)?.name ?? null, recipientEmail: body.recipientEmail.toLowerCase(),
+      frequency: body.frequency, weekday: body.frequency === 'weekly' ? body.weekday ?? 1 : null, sendHour: body.sendHour, enabled: true, lastRunAt: null, lastStatus: null, createdAt: Math.floor(Date.now() / 1000),
+    };
+    extras().schedules.unshift(row);
+    return row;
+  }, 'members:manage'),
+  setReportScheduleEnabled: (idv, enabled) => run(() => { const r = extras().schedules.find((x) => x.id === idv) ?? fail(404, 'NOT_FOUND', 'Schedule not found.'); r.enabled = enabled; return r; }, 'members:manage'),
+  deleteReportSchedule: (idv) => run(() => { const e = extras(); e.schedules = e.schedules.filter((x) => x.id !== idv); }, 'members:manage'),
   listCustomers: (search) => run(() => db.customers.filter((c) => !search || `${c.name} ${c.email ?? ''} ${c.phone ?? ''}`.toLowerCase().includes(search.toLowerCase())).map((c) => {
     const os = db.orders.filter((o) => o.customerId === c.id); return { ...c, orderCount: os.length, lifetimeMinor: os.reduce((a, o) => a + o.totalMinor, 0) };
   })),

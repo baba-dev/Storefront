@@ -10,3 +10,5 @@ export * from './Tabs';
 export * from './Menu';
 export * from './Combobox';
 export * from './NumericKeypad';
+export * from './Tooltip';
+export * from './Insight';

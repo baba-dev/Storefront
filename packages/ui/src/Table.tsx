@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
 import { cn } from './cn';
 import { EmptyState, LoadingBlock } from './Display';
+import { InfoTip } from './Tooltip';
 
 export type Column<T> = {
   key: string;
@@ -11,6 +12,8 @@ export type Column<T> = {
   sortValue?: (row: T) => string | number;
   align?: 'right';
   width?: number | string;
+  /** Optional explanation shown from a small info button beside the header. */
+  help?: ReactNode;
 };
 
 /** Basic semantic table. */
@@ -56,6 +59,7 @@ export function DataGrid<T>({ caption, columns, rows, rowKey, onRowActivate, loa
                       {active ? (sort!.dir === 'asc' ? <ArrowUp size={14} aria-hidden /> : <ArrowDown size={14} aria-hidden />) : <ChevronsUpDown size={14} aria-hidden />}
                     </button>
                   ) : c.header}
+                  {c.help ? <InfoTip label={c.header}>{c.help}</InfoTip> : null}
                 </th>
               );
             })}
