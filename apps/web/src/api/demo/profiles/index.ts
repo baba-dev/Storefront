@@ -6,6 +6,7 @@ const loaders: Partial<Record<DemoSlug, () => Promise<DemoProfile>>> = {
   toys: async () => (await import('./toys')).toysProfile,
   grocers: async () => (await import('./grocers')).grocersProfile,
   mall: async () => (await import('./mall')).mallProfile,
+  pharmacy: async () => (await import('./pharmacy')).pharmacyProfile,
 };
 
 const SLUGS: readonly string[] = ['toys', 'grocers', 'mall', 'pharmacy', 'electronics', 'classic'];
