@@ -5,6 +5,7 @@ import { EmptyState, LoadingBlock } from '@storefront/ui';
 import { ShieldAlert } from 'lucide-react';
 import { useSession } from './state/session';
 import { canAccess, type RouteKey } from './state/permissions';
+import { DemoPicker, DemoShopRoute } from './features/auth/DemoPicker';
 import { Recover, ResetPassword, ServiceUnavailable, SignIn, SignUp, Splash, VerifyEmail } from './features/auth/Auth';
 import { AppShell } from './features/shell/AppShell';
 import { Overview } from './features/merchant/Overview';
@@ -56,7 +57,7 @@ function HomeRedirect() {
 
 export function App() {
   useConnectivityListeners();
-  const { status, mode } = useSession();
+  const { status } = useSession();
   return (
     <Routes>
       <Route path="/signin" element={status === 'loading' ? <Splash /> : status === 'unavailable' ? <ServiceUnavailable /> : <SignIn />} />
@@ -64,7 +65,8 @@ export function App() {
       <Route path="/recover" element={<Recover />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/verify-email" element={<VerifyEmail />} />
-      <Route path="/demo" element={<Navigate to={mode === 'demo' ? '/pos' : '/signin'} replace />} />
+      <Route path="/demo" element={<DemoPicker />} />
+      <Route path="/demo/:slug" element={<DemoShopRoute />} />
       <Route path="/setup" element={<Protected><Setup /></Protected>} />
       <Route path="/gallery" element={<Suspense fallback={<Splash />}><Gallery /></Suspense>} />
       <Route element={<Protected><AppShell /></Protected>}>
