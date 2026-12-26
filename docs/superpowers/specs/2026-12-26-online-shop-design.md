@@ -1,6 +1,6 @@
 # Online shop: public storefront on the existing system (design)
 
-Status: draft for owner approval, 2026-12-26.
+Status: approved by the owner in conversation on 2026-12-26 (products default to visible in the shop).
 
 ## Intent and why
 A merchant deployment gets a public, lightweight, good-looking online shop (reference: fundootoys.com: toy catalogue, cart, simple checkout). It reads the same catalogue and stock the register uses, so online and in-store sales never drift. Online orders land in the same admin, stock ledger, orders, reports and receipts the merchant already uses.
@@ -39,7 +39,7 @@ A merchant deployment gets a public, lightweight, good-looking online shop (refe
 
 ### Data (migration 0051, additive)
 - `shop_settings` (single row per organization): enabled flag, fulfilment store id, flat delivery fee, free-delivery threshold, pickup enabled, UPI id and payee name, COD enabled, shop contact and policy text.
-- `products`/`variants`: add `shop_visible` (default 0, so nothing goes public unless the merchant opts in) plus optional `shop_description`, `shop_sort`.
+- `products`/`variants`: add `shop_visible` (default 1: products show in the shop unless the merchant turns them off; existing products backfill to 1) plus optional `shop_description`, `shop_sort`.
 - `shop_orders`: id, public order code, org, store, status, fulfilment type, customer name/phone/email, address, payment preference, currency, subtotal/delivery/total minor, payment_state (`awaiting`, `confirmed`, `refunded_manual`), linked `order_id` once converted, idempotency key, timestamps.
 - `shop_order_items`: immutable snapshots (variant id, name, sku, unit price, quantity, line total).
 - Stock: placement writes `stock_movements` reason `shop_reserve` (delta negative, reference = shop order id, unique per variant per order); cancel writes `shop_release`. Balance never goes negative (checked in the same batch).
@@ -64,7 +64,7 @@ A merchant deployment gets a public, lightweight, good-looking online shop (refe
 Exact visual details, filter UI, image sizes, the low-stock threshold, email copy, and verifying that existing `orders` and `order_payments` checks accept the converted rows (adding an additive migration if not).
 
 ## Calls I made (change any)
-- Shop items are opt-in (`shop_visible` defaults off).
+- Shop items are on by default and the merchant can turn any off (owner decision).
 - Flat delivery fee with an optional free-over threshold, plus pickup; no per-pincode zones.
 - Guest checkout needs name, phone and address only; email optional.
 - Stock is reserved at placement, not at payment confirmation, and unpaid orders are not auto-expired in v1 (the merchant cancels manually).
