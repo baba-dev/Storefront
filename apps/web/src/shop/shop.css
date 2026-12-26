@@ -87,10 +87,11 @@
 .shop-stock-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
 .shop-stock-low .shop-stock-dot { background: var(--warn); }
 .shop-stock-out .shop-stock-dot { background: var(--danger); }
-.shop-add { display: flex; flex-direction: column; gap: var(--s1); }
+.shop-add { position: relative; display: flex; flex-direction: column; gap: var(--s1); }
 .shop-add-hint { margin: 0; font-size: 13px; color: var(--muted); }
+.shop-added:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.shop-added.is-error { color: var(--danger); }
 .shop-added { margin: 0; font-size: 13px; font-weight: 650; color: var(--success); min-height: 0; }
-.shop-added:empty { display: none; }
 
 /* skeletons */
 .shop-skel { padding-bottom: var(--s4); gap: var(--s3); }

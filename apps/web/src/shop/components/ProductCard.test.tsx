@@ -65,6 +65,24 @@ describe('ProductCard', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Added Wooden train to cart');
   });
 
+  it('does not claim "Added" when the cart is full, and says so honestly', async () => {
+    useCart.setState({ lines: Array.from({ length: 30 }, (_, i) => ({ variantId: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, quantity: 1 })) });
+    show(product());
+    await userEvent.click(screen.getByRole('button', { name: 'Add to cart Wooden train' }));
+    expect(useCart.getState().lines).toHaveLength(30);
+    expect(screen.getByRole('status')).toHaveTextContent(/cart is full/i);
+    expect(screen.getByRole('status')).not.toHaveTextContent(/^Added/);
+  });
+
+  it('keeps one always-mounted live region and fills it after a click', async () => {
+    show(product());
+    const region = screen.getByRole('status');
+    expect(region).toHaveTextContent('');
+    await userEvent.click(screen.getByRole('button', { name: 'Add to cart Wooden train' }));
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region).toHaveTextContent('Added Wooden train to cart');
+  });
+
   it('shows "Available in store" and no add button for a non-sellable variant', () => {
     show(product({ variants: [variant({ sellable: false })] }));
     expect(screen.getByText('Available in store')).toBeInTheDocument();

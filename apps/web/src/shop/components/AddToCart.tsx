@@ -13,6 +13,7 @@ export function AddToCart({ variant, productName, quantity = 1, label = 'Add to 
   const add = useCart((s) => s.add);
   const inCart = useCart((s) => s.lines.find((l) => l.variantId === variant.id)?.quantity ?? 0);
   const [message, setMessage] = useState('');
+  const [failed, setFailed] = useState(false);
   const hintId = useId();
 
   if (!variant.sellable) {
@@ -21,16 +22,19 @@ export function AddToCart({ variant, productName, quantity = 1, label = 'Add to 
   const out = variant.stock === 'out';
   const click = () => {
     if (out) return;
-    if (inCart >= MAX_QTY) { setMessage(`Your cart already has the most you can order of ${productName} (${MAX_QTY}).`); return; }
-    add(variant.id, quantity);
-    setMessage(`Added ${productName} to cart`);
+    if (add(variant.id, quantity)) { setFailed(false); setMessage(`Added ${productName} to cart`); return; }
+    setFailed(true);
+    setMessage(inCart >= MAX_QTY
+      ? `Your cart already has the most you can order of ${productName} (${MAX_QTY}).`
+      : `Your cart is full. Remove an item to add ${productName}.`);
   };
   return (
     <div className="shop-add">
       <button type="button" className={`shop-btn shop-add-btn ${className}`} aria-disabled={out || undefined} aria-describedby={out ? hintId : undefined}
         onClick={click}>{label}{nameSuffix && <span className="sf-sr-only"> {nameSuffix}</span>}</button>
       {out && <p id={hintId} className="shop-add-hint">Out of stock, so it can&rsquo;t be added right now.</p>}
-      <p className="shop-added" role="status" aria-live="polite">{message}</p>
+      {/* Always mounted (empty it has no height), so the text change is announced rather than a new region appearing. */}
+      <p className={`shop-added${failed ? ' is-error' : ''}`} role="status" aria-live="polite">{message}</p>
     </div>
   );
 }

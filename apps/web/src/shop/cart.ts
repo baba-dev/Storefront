@@ -31,7 +31,8 @@ function save(lines: CartLine[]) { try { localStorage.setItem(CART_KEY, JSON.str
 
 type CartState = {
   lines: CartLine[];
-  add: (variantId: string, qty?: number) => void;
+  /** Returns true only when the cart actually changed (false when the line limit or the per-item cap blocked it). */
+  add: (variantId: string, qty?: number) => boolean;
   setQty: (variantId: string, qty: number) => void;
   remove: (variantId: string) => void;
   clear: () => void;
@@ -42,11 +43,18 @@ export const useCart = create<CartState>((set, get) => {
   return {
     lines: load(),
     add: (variantId, qty = 1) => {
-      if (!isQty(qty)) return;
+      if (!isQty(qty)) return false;
       const { lines } = get();
       const existing = lines.find((l) => l.variantId === variantId);
-      if (existing) commit(lines.map((l) => (l === existing ? { ...l, quantity: clamp(l.quantity + qty) } : l)));
-      else if (lines.length < MAX_LINES) commit([...lines, { variantId, quantity: clamp(qty) }]);
+      if (existing) {
+        const quantity = clamp(existing.quantity + qty);
+        if (quantity === existing.quantity) return false;
+        commit(lines.map((l) => (l === existing ? { ...l, quantity } : l)));
+        return true;
+      }
+      if (lines.length >= MAX_LINES) return false;
+      commit([...lines, { variantId, quantity: clamp(qty) }]);
+      return true;
     },
     setQty: (variantId, qty) => {
       const { lines } = get();

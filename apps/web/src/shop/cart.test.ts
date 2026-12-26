@@ -75,4 +75,14 @@ describe('useCart', () => {
     expect(useCart.getState().lines).toHaveLength(1);
     spy.mockRestore();
   });
+
+  it('add() reports whether the cart changed', async () => {
+    const useCart = await fresh();
+    expect(useCart.getState().add(V1, 20)).toBe(true);
+    expect(useCart.getState().add(V1)).toBe(false);
+    expect(useCart.getState().add(V1, 0)).toBe(false);
+    useCart.setState({ lines: Array.from({ length: 30 }, (_, i) => ({ variantId: `v${i}`, quantity: 1 })) });
+    expect(useCart.getState().add(V2)).toBe(false);
+    expect(useCart.getState().lines).toHaveLength(30);
+  });
 });
