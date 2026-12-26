@@ -39,6 +39,31 @@ describe('ShopApp shell', () => {
     expect(screen.queryByRole('search')).toBeNull();
   });
 
+  it('sets a neutral title and a shop description while loading, then the shop name', async () => {
+    document.title = 'Storefront — Retail, beautifully run';
+    open('/shop', json(200, { data: config }));
+    render(<ShopApp />);
+    expect(document.title).toBe('Opening the shop · Online shop');
+    expect(document.querySelector('meta[name="description"]')?.getAttribute('content')).not.toMatch(/point of sale/i);
+    await screen.findByRole('link', { name: /Fundoo Toys/ });
+    await waitFor(() => expect(document.title).toContain('Fundoo Toys'));
+  });
+
+  it('titles the closed state', async () => {
+    open('/shop', json(404, { error: { code: 'SHOP_DISABLED', message: 'x' } }));
+    render(<ShopApp />);
+    await screen.findByRole('heading', { name: 'The shop is not open right now' });
+    expect(document.title).toBe('The shop is not open right now · Online shop');
+  });
+
+  it('titles the error state', async () => {
+    window.history.pushState({}, '', '/shop');
+    vi.stubGlobal('fetch', vi.fn(async () => json(500, { error: { code: 'BOOM', message: 'x' } })));
+    render(<ShopApp />);
+    await screen.findByRole('button', { name: 'Try again' }, { timeout: 8000 });
+    expect(document.title).toBe('We could not open the shop · Online shop');
+  }, 15000);
+
   it('offers a retry when the shop cannot be reached', async () => {
     window.history.pushState({}, '', '/shop');
     const fn = vi.fn()

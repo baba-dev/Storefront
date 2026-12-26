@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { cartCount, useCart } from './cart';
 import { useShopConfig } from './shop-context';
+import { useShopPageTitle } from './use-page-title';
 import { resolveTheme, usePrefs } from '../state/prefs';
 
 const icon = { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: false } as const;
@@ -98,6 +99,7 @@ type MessageProps = { kind: 'loading' | 'closed' | 'error'; title: string; body?
 
 /** Full-page state shown before the shop configuration is available (loading, closed, or unreachable). */
 export function ShopMessage({ kind, title, body, onRetry }: MessageProps) {
+  useShopPageTitle(title);
   return (
     <div className="shop-root">
       <main className="shop-main shop-center shop-message" id="shop-main" tabIndex={-1}>

@@ -1,3 +1,9 @@
+/**
+ * The shop is intentionally online-only in v1: this entry does not register the service worker and there is no
+ * offline catalogue. Prices and stock must be live, and a stale cached catalogue could mislead a shopper. A device that
+ * already has the merchant worker (scope /) still controls /shop, so an offline visit boots and then shows the
+ * "could not open the shop" state with a retry button.
+ */
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import '@storefront/ui/styles.css';
