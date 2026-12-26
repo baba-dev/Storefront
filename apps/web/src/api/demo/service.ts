@@ -16,7 +16,10 @@ import type {
   RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, SerialItem, InventoryBatch, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
-import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoReceiptExtras, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
+import { DEMO_IDS, demoCategories, demoReceiptExtras } from './seed';
+import { classicProfile } from './profiles/classic';
+import { loadDemoProfile } from './profiles';
+import type { DemoSeed, DemoSlug } from './profiles/types';
 
 type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
@@ -33,6 +36,7 @@ type DB = {
   serialItems?:SerialItem[];
   inventoryBatches?:InventoryBatch[];
   bundles?:BundleDefinition[];
+  profileSlug?: DemoSlug;
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -40,13 +44,17 @@ export { DEMO_FLAG_KEY } from './flag';
 const uid = () => crypto.randomUUID();
 const fail = (status: number, code: string, message: string, details: unknown = []): never => { throw new StorefrontApiError(code, message, status, details); };
 
-function fresh(): DB {
+function fromSeed(seed: DemoSeed, slug: DemoSlug): DB {
+  const s = structuredClone(seed);
   return {
-    org: structuredClone(demoOrg), stores: structuredClone(demoStores), registers: structuredClone(demoRegisters), team: structuredClone(demoTeam),
-    categories: structuredClone(demoCategories), products: structuredClone(demoProducts), inventory: seedInventory(), movements: [], sessions: [], orders: [],
-    customers: structuredClone(demoCustomers), idem: {}, seq: 1000, role: 'owner', woo: { connected: false }, imports: {},
+    org: s.org, stores: s.stores, registers: s.registers, team: s.team, categories: s.categories, products: s.products, inventory: s.inventory,
+    movements: [], sessions: [], orders: s.orders, customers: s.customers, idem: {},
+    // New sales continue the numbering after the seeded history, so numbers never collide.
+    seq: 1000 + s.orders.length, role: 'owner', woo: { connected: false }, imports: {},
+    serialItems: s.serialItems, inventoryBatches: s.inventoryBatches, bundles: s.bundles, profileSlug: slug,
   };
 }
+const fresh = (): DB => fromSeed(classicProfile.build(new Date()), 'classic');
 let db: DB = load();
 function load(): DB {
   try { const raw = sessionStorage.getItem(KEY); if (raw) return JSON.parse(raw) as DB; } catch { /* ignore */ }
@@ -64,11 +72,25 @@ export const demoControls = {
   loseNextCheckoutResponse() { fault = 'lose-response'; },
   /** Simulates another register selling units, to demonstrate STOCK_CONFLICT handling. */
   sellOutside(variantId: string, quantity: number) {
-    const row = db.inventory.find((i) => i.variantId === variantId && i.storeId === DEMO_IDS.storeMain);
+    const row = db.inventory.find((i) => i.variantId === variantId && i.storeId === db.stores[0]?.id);
     if (row) { row.onHand = Math.max(0, row.onHand - quantity); save(); }
   },
-  firstSingleUnitVariant: () => db.inventory.find((i) => i.storeId === DEMO_IDS.storeMain && i.onHand === 1)?.variantId ?? null,
-  reset() { db = fresh(); save(); },
+  firstSingleUnitVariant: () => db.inventory.find((i) => i.storeId === db.stores[0]?.id && i.onHand === 1)?.variantId ?? null,
+  profileSlug: (): DemoSlug => db.profileSlug ?? 'classic',
+  /** Starts a fresh sandbox for one demo shop. Nothing of the previous shop survives. */
+  async loadProfile(slug: DemoSlug) {
+    const profile = slug === 'classic' ? classicProfile : await loadDemoProfile(slug);
+    db = fromSeed(profile.build(new Date()), slug);
+    fault = null;
+    save();
+  },
+  /** Restores the active shop to its seeded state. Synchronous for the classic shop. */
+  async reset() {
+    const slug = db.profileSlug ?? 'classic';
+    const profile = slug === 'classic' ? classicProfile : await loadDemoProfile(slug);
+    db = fromSeed(profile.build(new Date()), slug);
+    save();
+  },
 };
 
 /** Simulate network dependence so offline/outage UX is testable in demo. */
