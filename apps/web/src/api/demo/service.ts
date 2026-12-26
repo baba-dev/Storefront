@@ -174,7 +174,7 @@ const filterOrders = (p: import('../types').OrderQuery) => db.orders.filter((o) 
   (!p.to || new Date(o.createdAt).getTime() < dayStart(p.to) + 86_400_000) &&
   (!p.status || p.status === 'all' || o.status === p.status) &&
   (!p.method || p.method === 'all' || o.payments.some((x) => x.method === p.method && x.amountMinor > 0)) &&
-  (p.cashierId === undefined || p.cashierId === '' || o.cashier === p.cashierId) &&
+  (!p.cashierId || p.cashierId === DEMO_IDS.user) &&
   (p.minMinor === undefined || o.totalMinor >= p.minMinor) &&
   (p.maxMinor === undefined || o.totalMinor <= p.maxMinor) &&
   (!p.search || `${o.number} ${o.customerName ?? ''}`.toLowerCase().includes(p.search.toLowerCase()))

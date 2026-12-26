@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Search } from 'lucide-react';
-import { Banner, Button, DataGrid, Dialog, Field, Input, Panel, SearchInput, Textarea, useToast } from '@storefront/ui';
-import type { Customer, Order } from '../../api';
+import { Download, Plus } from 'lucide-react';
+import { Banner, Button, DataGrid, Dialog, Field, Input, Panel, Select, Textarea, useToast, type Chip } from '@storefront/ui';
+import type { Customer, Order, ViewFilters } from '../../api';
+import { FilterBar } from '../../components/FilterBar';
+import { SavedViews } from '../../components/SavedViews';
+import { exportTable, majorAmount } from '../../lib/report-csv';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
 import { PageHead } from '../../components/PageHead';
@@ -55,27 +58,62 @@ function CustomerSheet({ customer, onClose }: { customer: Customer | 'new'; onCl
   );
 }
 
+type Segment = 'all' | 'repeat' | 'one' | 'none';
+type Contact = 'any' | 'email' | 'phone' | 'neither';
+const SEGMENT_LABEL: Record<Exclude<Segment, 'all'>, string> = { repeat: 'Repeat customers (2+ orders)', one: 'Bought once', none: 'No purchases yet' };
+const CONTACT_LABEL: Record<Exclude<Contact, 'any'>, string> = { email: 'Has an email', phone: 'Has a phone number', neither: 'No contact details' };
+
 export function Customers() {
   const { api, can } = useSession();
-  const { fmt } = useMoney();
+  const { fmt, currency, locale } = useMoney();
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
+  const [segment, setSegment] = useState<Segment>('all');
+  const [contact, setContact] = useState<Contact>('any');
+  const [viewName, setViewName] = useState<string | null>(null);
   useEffect(() => { const t = setTimeout(() => setDebounced(q), 250); return () => clearTimeout(t); }, [q]);
   const list = useQuery({ queryKey: ['customers', debounced], queryFn: () => api.listCustomers(debounced || undefined) });
   const [sel, setSel] = useState<Customer | 'new' | null>(null);
+  const touch = (fn: () => void) => { setViewName(null); fn(); };
+  const rows = useMemo(() => (list.data ?? []).filter((c) => {
+    const n = c.orderCount ?? 0;
+    if (segment === 'repeat' && n < 2) return false;
+    if (segment === 'one' && n !== 1) return false;
+    if (segment === 'none' && n !== 0) return false;
+    if (contact === 'email' && !c.email) return false;
+    if (contact === 'phone' && !c.phone) return false;
+    if (contact === 'neither' && (c.email || c.phone)) return false;
+    return true;
+  }), [list.data, segment, contact]);
+  const chips: Chip[] = [
+    ...(q.trim() ? [{ id: 'q', label: `Search: ${q.trim()}`, onRemove: () => touch(() => setQ('')) }] : []),
+    ...(segment !== 'all' ? [{ id: 'segment', label: SEGMENT_LABEL[segment], onRemove: () => touch(() => setSegment('all')) }] : []),
+    ...(contact !== 'any' ? [{ id: 'contact', label: CONTACT_LABEL[contact], onRemove: () => touch(() => setContact('any')) }] : []),
+  ];
+  const apply = (name: string, v: ViewFilters) => { setViewName(name); setQ(String(v.q ?? '')); setSegment((v.segment as Segment) ?? 'all'); setContact((v.contact as Contact) ?? 'any'); };
+  const exportCsv = () => exportTable({
+    filename: `customers-${new Date().toISOString().slice(0, 10)}.csv`, title: 'Customers', period: chips.length ? chips.map((c) => String(c.label)).join(' · ') : 'All customers',
+    header: ['Name', 'Email', 'Phone', 'Tax ID', 'Customer since', 'Orders', ...(can('sales:read') ? [`Lifetime spend (${currency})`] : [])],
+    rows: rows.map((c) => [c.name, c.email ?? '', c.phone ?? '', c.taxId ?? '', c.createdAt.slice(0, 10), c.orderCount ?? 0, ...(can('sales:read') ? [majorAmount(c.lifetimeMinor ?? 0, currency, locale)] : [])]),
+  });
   return (
     <div className="page">
       <PageHead title="Customers" subtitle="People who shop with you." actions={<Button icon={<Plus size={18} aria-hidden />} onClick={() => setSel('new')}>Add customer</Button>} />
       <Panel flush>
-        <div className="toolbar"><SearchInput className="grow" icon={<Search size={18} aria-hidden />} aria-label="Search customers" placeholder="Search name, email or phone" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        <QueryBoundary query={list} rows={5} label="Loading customers">{(rows) => (
-          <DataGrid<Customer> caption="Customers" rows={rows} rowKey={(c) => c.id} onRowActivate={setSel} emptyTitle={q ? 'No matching customers' : 'No customers yet'} emptyBody="Add customers to attach them to sales and see their history."
+        <FilterBar searchLabel="Search" placeholder="Name, email or phone" search={q} onSearch={(v) => touch(() => setQ(v))} chips={chips} onClear={() => touch(() => { setQ(''); setSegment('all'); setContact('any'); })}
+          actions={<><SavedViews scope="customers" current={{ q, segment, contact }} active={viewName} hasFilters={chips.length > 0} onApply={apply} /><Button variant="secondary" icon={<Download size={18} aria-hidden />} disabled={!rows.length} onClick={exportCsv}>Export CSV</Button></>}
+          filters={<>
+            <Field label="Who" hint="Based on how many orders each customer has."><Select value={segment} onChange={(e) => touch(() => setSegment(e.target.value as Segment))}><option value="all">Everyone</option>{(Object.keys(SEGMENT_LABEL) as Array<keyof typeof SEGMENT_LABEL>).map((k) => <option key={k} value={k}>{SEGMENT_LABEL[k]}</option>)}</Select></Field>
+            <Field label="Contact details" hint="Useful for finding people you can reach."><Select value={contact} onChange={(e) => touch(() => setContact(e.target.value as Contact))}><option value="any">Any</option>{(Object.keys(CONTACT_LABEL) as Array<keyof typeof CONTACT_LABEL>).map((k) => <option key={k} value={k}>{CONTACT_LABEL[k]}</option>)}</Select></Field>
+          </>} />
+        <QueryBoundary query={list} rows={5} label="Loading customers">{() => (
+          <DataGrid<Customer> caption="Customers" rows={rows} rowKey={(c) => c.id} onRowActivate={setSel} emptyTitle={chips.length ? 'No customers match these filters' : 'No customers yet'} emptyBody={chips.length ? 'Remove a filter above to see more people.' : 'Add customers to attach them to sales and see their history.'}
             footer={<span>{rows.length} customer{rows.length === 1 ? '' : 's'}</span>}
             columns={[
               { key: 'n', header: 'Name', sortValue: (c) => c.name, render: (c) => <span className="cell-strong">{c.name}</span> },
               { key: 'c', header: 'Contact', render: (c) => <>{c.phone ?? '—'}<span className="cell-sub">{c.email ?? ''}</span></> },
               { key: 'o', header: 'Orders', align: 'right', sortValue: (c) => c.orderCount ?? 0, render: (c) => c.orderCount ?? '—' },
-              ...(can('sales:read') ? [{ key: 'l', header: 'Lifetime', align: 'right' as const, sortValue: (c: Customer) => c.lifetimeMinor ?? 0, render: (c: Customer) => (c.lifetimeMinor === undefined ? '—' : fmt(c.lifetimeMinor)) }] : []),
+              ...(can('sales:read') ? [{ key: 'l', header: 'Lifetime', align: 'right' as const, help: 'Everything this customer has spent with you, before refunds.', sortValue: (c: Customer) => c.lifetimeMinor ?? 0, render: (c: Customer) => (c.lifetimeMinor === undefined ? '—' : fmt(c.lifetimeMinor)) }] : []),
             ]} />
         )}</QueryBoundary>
       </Panel>

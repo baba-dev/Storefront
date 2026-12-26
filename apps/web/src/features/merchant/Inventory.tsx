@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRightLeft, ClipboardCheck, Download, Package, Plus, Receipt, Search, SlidersHorizontal, Trash2, TrendingUp } from 'lucide-react';
-import { Banner, Button, Combobox, DataGrid, Dialog, EmptyState, Field, Input, Panel, SearchInput, Select, Stat, StatusBadge, Tabs, useAnnounce, useToast } from '@storefront/ui';
-import type { InventoryItem, InventoryMovement, Transfer, ValuationRow } from '../../api';
+import { Banner, Button, Combobox, DataGrid, Dialog, EmptyState, Field, Input, Panel, SearchInput, Segmented, Select, Stat, StatusBadge, Tabs, useAnnounce, useToast, type Chip } from '@storefront/ui';
+import type { InventoryItem, InventoryMovement, Transfer, ValuationRow, ViewFilters } from '../../api';
+import { FilterBar } from '../../components/FilterBar';
+import { SavedViews } from '../../components/SavedViews';
+import { exportTable, majorAmount } from '../../lib/report-csv';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
 import { PageHead } from '../../components/PageHead';
@@ -24,7 +27,7 @@ import { InventoryBatches } from './InventoryBatches';
 import { InventoryWeighted } from './InventoryWeighted';
 import { InventoryBundles } from './InventoryBundles';
 
-type Row = { variantId: string; name: string; sku: string; barcode: string | null; onHand: number; threshold: number; track: boolean; avgCostMinor?: number; totalCostMinor?: number;measurementMode?:'unit'|'weighted';unit?:string;quantityScale?:number;quantityStep?:number;scalePlu?:string|null };
+type Row = { categoryId?: string | null; variantId: string; name: string; sku: string; barcode: string | null; onHand: number; threshold: number; track: boolean; avgCostMinor?: number; totalCostMinor?: number;measurementMode?:'unit'|'weighted';unit?:string;quantityScale?:number;quantityStep?:number;scalePlu?:string|null };
 const REASONS = [['received', 'Stock received'], ['damaged', 'Damaged'], ['lost', 'Lost / stolen'], ['correction', 'Count correction'], ['other', 'Other']] as const;
 
 function useRows(storeId: string | null): { rows: Row[]; query: ReturnType<typeof useQuery<InventoryItem[]>>; ready: boolean } {
@@ -34,7 +37,7 @@ function useRows(storeId: string | null): { rows: Row[]; query: ReturnType<typeo
   const rows = useMemo<Row[]>(() => {
     const stock = new Map((inv.data ?? []).map((i) => [i.variantId, i] as const));
     return (products.data ?? []).flatMap((p) => p.variants.filter((v) => v.trackStock).map((v) => ({
-      variantId: v.id, name: p.variants.length > 1 ? `${p.name} — ${v.name}` : p.name, sku: v.sku, barcode: v.barcode ?? null,
+      categoryId: p.categoryId ?? null, variantId: v.id, name: p.variants.length > 1 ? `${p.name} — ${v.name}` : p.name, sku: v.sku, barcode: v.barcode ?? null,
       onHand: stock.get(v.id)?.onHand ?? 0, threshold: stock.get(v.id)?.lowStockThreshold ?? 5, track: v.trackStock,
       avgCostMinor: stock.get(v.id)?.avgCostMinor, totalCostMinor: stock.get(v.id)?.totalCostMinor,
       measurementMode:v.measurementMode??'unit',unit:v.unit??'pcs',quantityScale:v.quantityScale??1,quantityStep:v.quantityStep??1,scalePlu:v.scalePlu??null,
@@ -109,32 +112,64 @@ function AdjustDialog({ row, storeId, onClose }: { row: Row | null; storeId: str
   );
 }
 
+type StockFilter = 'all' | 'out' | 'low' | 'in';
+const stockState = (r: Row): Exclude<StockFilter, 'all'> => (r.onHand <= 0 ? 'out' : r.onHand <= r.threshold ? 'low' : 'in');
+const STOCK_LABEL: Record<Exclude<StockFilter, 'all'>, string> = { out: 'Out of stock', low: 'Low stock', in: 'In stock' };
+
 function StockTab({ storeId }: { storeId: string }) {
-  const { can } = useSession();
+  const { api, can } = useSession();
+  const { fmt, currency, locale } = useMoney();
   const { rows, query } = useRows(storeId);
+  const categories = useQuery({ queryKey: ['categories'], queryFn: () => api.listCategories(), staleTime: 60_000 });
+  const catName = useMemo(() => new Map((categories.data ?? []).map((c) => [c.id, c.name])), [categories.data]);
   const [q, setQ] = useState('');
   const [adjust, setAdjust] = useState<Row | null>(null);
-  const [lowOnly, setLowOnly] = useState(false);
-  const list = useMemo(() => fuzzySearch(rows.map((r) => ({ ...r, id: r.variantId })), q, 500).filter((r) => !lowOnly || r.onHand <= r.threshold), [rows, q, lowOnly]);
+  const [state, setState] = useState<StockFilter>('all');
+  const [cat, setCat] = useState('');
+  const [viewName, setViewName] = useState<string | null>(null);
+  const showCost = can('reports:read') || can('catalog:price');
+  const touch = (fn: () => void) => { setViewName(null); fn(); };
+  const list = useMemo(() => fuzzySearch(rows.map((r) => ({ ...r, id: r.variantId })), q, 500)
+    .filter((r) => (state === 'all' || stockState(r) === state) && (!cat || (cat === '__none' ? !r.categoryId : r.categoryId === cat))), [rows, q, state, cat]);
+  const counts = useMemo(() => ({ out: rows.filter((r) => stockState(r) === 'out').length, low: rows.filter((r) => stockState(r) === 'low').length }), [rows]);
   const toast = useToast();
   const announce = useAnnounce();
   // A scan narrows the list to that item (and says so), so the row to adjust is the only one on screen.
   const scan = useResolveScan({ onHit: (hit) => {
     const row = rows.find((r) => r.variantId === hit.variant.id);
     if (!row) { toast.show(`${hit.product.name} does not track stock.`, 'danger'); announce(`${hit.product.name} does not track stock.`, true); return; }
-    setLowOnly(false); setQ(row.sku); announce(`Showing ${row.name}.`);
+    setState('all'); setCat(''); setQ(row.sku); announce(`Showing ${row.name}.`);
   } });
   useScanHandler({ onScan: (e) => void scan(e.code) });
+  const chips: Chip[] = [
+    ...(q.trim() ? [{ id: 'q', label: `Search: ${q.trim()}`, onRemove: () => touch(() => setQ('')) }] : []),
+    ...(state !== 'all' ? [{ id: 'state', label: `Stock: ${STOCK_LABEL[state]}`, onRemove: () => touch(() => setState('all')) }] : []),
+    ...(cat ? [{ id: 'cat', label: `Category: ${cat === '__none' ? 'Uncategorised' : catName.get(cat) ?? 'Unknown'}`, onRemove: () => touch(() => setCat('')) }] : []),
+  ];
+  const apply = (name: string, v: ViewFilters) => { setViewName(name); setQ(String(v.q ?? '')); setState((v.state as StockFilter) ?? 'all'); setCat(String(v.cat ?? '')); };
+  const exportCsv = () => exportTable({
+    filename: `stock-${new Date().toISOString().slice(0, 10)}.csv`, title: 'Stock on hand', period: chips.length ? chips.map((c) => String(c.label)).join(' · ') : 'All tracked items',
+    header: ['Item', 'SKU', 'Barcode', 'Category', 'On hand', 'Reorder level', 'Status', ...(showCost ? [`Average cost (${currency})`, `Stock value at cost (${currency})`] : [])],
+    rows: list.map((r) => [r.name, r.sku, r.barcode ?? '', catName.get(r.categoryId ?? '') ?? 'Uncategorised', r.measurementMode === 'weighted' ? r.onHand / (r.quantityScale ?? 1000) : r.onHand, r.threshold, STOCK_LABEL[stockState(r)], ...(showCost ? [majorAmount(r.avgCostMinor ?? 0, currency, locale), majorAmount(r.totalCostMinor ?? 0, currency, locale)] : [])]),
+  });
   return (
     <Panel flush>
-      <div className="toolbar"><SearchInput className="grow" icon={<Search size={18} aria-hidden />} aria-label="Search stock" placeholder="Search name, SKU or barcode" value={q} onChange={(e) => setQ(e.target.value)} />
-        <Button variant={lowOnly ? 'primary' : 'secondary'} aria-pressed={lowOnly} onClick={() => setLowOnly(!lowOnly)}>Low stock only</Button></div>
+      <FilterBar searchLabel="Search" placeholder="Name, SKU or barcode" search={q} onSearch={(v) => touch(() => setQ(v))} chips={chips} onClear={() => touch(() => { setQ(''); setState('all'); setCat(''); })}
+        actions={<><SavedViews scope="inventory" current={{ q, state, cat }} active={viewName} hasFilters={chips.length > 0} onApply={apply} /><Button variant="secondary" icon={<Download size={18} aria-hidden />} disabled={!list.length} onClick={exportCsv}>Export CSV</Button></>}
+        filters={<>
+          <Field label="Stock level" hint={counts.out + counts.low ? `${counts.out} out · ${counts.low} running low` : 'Nothing is running low.'}>
+            <Segmented label="Stock level" value={state} onChange={(v) => touch(() => setState(v))} options={[{ id: 'all', label: 'All' }, { id: 'out', label: 'Out' }, { id: 'low', label: 'Low' }, { id: 'in', label: 'In stock' }]} />
+          </Field>
+          <Field label="Category"><Select value={cat} onChange={(e) => touch(() => setCat(e.target.value))}><option value="">All categories</option><option value="__none">Uncategorised</option>{(categories.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+        </>} />
       <QueryBoundary query={query} rows={6}>{() => (
-        <DataGrid caption="Stock on hand" rows={list} rowKey={(r) => r.variantId} emptyTitle="No stock-tracked products" emptyBody="Turn on “Track stock” for a product to manage its inventory here."
+        <DataGrid caption="Stock on hand" rows={list} rowKey={(r) => r.variantId} emptyTitle={chips.length ? 'No items match these filters' : 'No stock-tracked products'} emptyBody={chips.length ? 'Remove a filter above to see more items.' : 'Turn on “Track stock” for a product to manage its inventory here.'}
+          footer={<span>{list.length} item{list.length === 1 ? '' : 's'}{showCost ? ` · ${fmt(list.reduce((a, r) => a + (r.totalCostMinor ?? 0), 0))} at cost` : ''}</span>}
           columns={[
-            { key: 'n', header: 'Item', sortValue: (r) => r.name, render: (r) => <><span className="cell-strong">{r.name}</span><span className="cell-sub">{r.sku}</span></> },
+            { key: 'n', header: 'Item', sortValue: (r) => r.name, render: (r) => <><span className="cell-strong">{r.name}</span><span className="cell-sub">{r.sku}{r.categoryId ? ` · ${catName.get(r.categoryId) ?? ''}` : ''}</span></> },
             { key: 'o', header: 'On hand', align: 'right', sortValue: (r) => r.onHand, render: (r) => r.measurementMode==='weighted'?`${r.onHand/(r.quantityScale??1000)} ${r.unit}`:r.onHand },
-            { key: 's', header: 'Status', render: (r) => r.onHand <= 0 ? <StatusBadge tone="danger">Out of stock</StatusBadge> : r.onHand <= r.threshold ? <StatusBadge tone="warn">Low stock</StatusBadge> : <StatusBadge tone="success">In stock</StatusBadge> },
+            { key: 't', header: 'Reorder at', align: 'right', help: 'The level at which this item counts as low stock.', sortValue: (r) => r.threshold, render: (r) => r.threshold },
+            { key: 's', header: 'Status', sortValue: (r) => stockState(r), render: (r) => { const st = stockState(r); return <StatusBadge tone={st === 'out' ? 'danger' : st === 'low' ? 'warn' : 'success'}>{STOCK_LABEL[st]}</StatusBadge>; } },
             { key: 'a', header: 'Actions', align: 'right', render: (r) => can('inventory:write') ? <Button size="sm" variant="secondary" icon={<SlidersHorizontal size={16} aria-hidden />} onClick={() => setAdjust(r)}>Adjust</Button> : <span className="muted">View only</span> },
           ]} />
       )}</QueryBoundary>
