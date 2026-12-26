@@ -23,8 +23,12 @@ const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString
 /** Orders default to the last 30 days; widen to the whole seeded history and read the footer count. */
 async function seededOrderCount(page: Page) {
   await page.goto('/orders');
-  await page.getByLabel('From').fill(daysAgo(95));
-  const footer = page.getByText(/^\d+ orders?$/);
+  await page.getByLabel('From', { exact: true }).fill(daysAgo(95));
+  // Orders arrive 50 at a time; page to the end so the footer holds the whole count.
+  const more = page.getByRole('button', { name: 'Load more' });
+  const footer = page.getByText(/^\d+ orders? · /);
+  await expect(footer.or(more).first()).toBeVisible();
+  while (await more.isVisible()) { await more.click(); await page.waitForTimeout(150); }
   await expect(footer).toBeVisible();
   return Number((await footer.textContent())!.split(' ')[0]);
 }

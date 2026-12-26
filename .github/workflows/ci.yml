@@ -26,7 +26,7 @@ jobs:
       - name: Install
         run: pnpm install --no-frozen-lockfile
       - name: Signed egress and SSRF unit tests
-        run: node --test tests/woo-egress.test.mjs
+        run: node --test tests/woo-egress.test.mjs tests/report-window.test.mjs
       - name: Full API authorization inventory
         run: node tests/verify-route-policy.mjs
       - name: Validate deployment workflows (actionlint v1.7.12, pinned SHA-256)
@@ -90,6 +90,9 @@ jobs:
           done
           if [ "$ready" != 1 ]; then cat /tmp/storefront-api-smoke.log; exit 1; fi
           if ! node tests/api-smoke.mjs; then cat /tmp/storefront-api-smoke.log; exit 1; fi
+          # Registration is throttled per address; start the reporting run with a clean allowance.
+          pnpm --filter @storefront/api exec wrangler d1 execute storefront-dev --local --command "DELETE FROM auth_attempts" > /dev/null
+          if ! node tests/reporting-smoke.mjs; then cat /tmp/storefront-api-smoke.log; exit 1; fi
           # Workers Free allows 10 ms CPU per request: fail PRs that add CPU-heavy work (see docs/cpu-budget.md).
           pnpm --filter @storefront/api exec wrangler deploy --dry-run --outdir /tmp/storefront-bundle > /dev/null
           if ! WORKER_BUNDLE=/tmp/storefront-bundle/index.js node tests/cpu-budget.mjs; then cat /tmp/storefront-api-smoke.log; exit 1; fi

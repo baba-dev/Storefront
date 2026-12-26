@@ -211,6 +211,54 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
 .sf-key:active:not(:disabled) { background: var(--brand-soft); }
 .sf-key-util { color: var(--muted); font-size: 14px; }
 
+/* Tooltips and info buttons */
+.sf-tip { position: relative; display: inline-flex; }
+.sf-tip-bubble { position: absolute; z-index: 400; width: max-content; max-width: min(280px, calc(100vw - 16px)); padding: 10px 12px; border-radius: 10px; background: var(--ink); color: var(--surface); font-size: 12.5px; line-height: 1.45; font-weight: 500; letter-spacing: 0; text-transform: none; text-align: left; box-shadow: var(--shadow-pop); pointer-events: none; white-space: normal; }
+.sf-tip-top { bottom: calc(100% + 8px); } .sf-tip-bottom { top: calc(100% + 8px); }
+.sf-tip-center { left: 50%; transform: translateX(-50%); } .sf-tip-start { left: 0; } .sf-tip-end { right: 0; }
+.sf-info { display: inline-flex; vertical-align: middle; margin-left: 6px; }
+.sf-info-btn { all: unset; box-sizing: border-box; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--muted); cursor: help; position: relative; }
+.sf-info-btn::after { content: ''; position: absolute; inset: -11px; } /* 44px touch target without a bigger icon */
+.sf-info-btn:hover { color: var(--brand); background: var(--brand-soft); }
+.sf-info-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.sf-stat-label { display: inline-flex; align-items: center; }
+.sf-table th .sf-info { margin-left: 4px; text-transform: none; }
+
+/* Change versus previous period */
+.sf-delta { display: inline-flex; align-items: center; gap: 3px; padding: 1px 8px 1px 6px; border-radius: 999px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sf-delta-good { background: var(--success-soft); color: var(--success); }
+.sf-delta-bad { background: var(--danger-soft); color: var(--danger); }
+.sf-delta-flat { background: var(--surface-soft); color: var(--muted); }
+.sf-stat-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+
+/* Segmented control */
+.sf-seg { display: inline-flex; padding: 3px; gap: 2px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; max-width: 100%; overflow-x: auto; }
+.sf-seg-opt { position: relative; display: inline-flex; }
+.sf-seg-opt input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.sf-seg-opt span { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 0 14px; border-radius: 9px; font-weight: 650; font-size: 13px; color: var(--muted); white-space: nowrap; transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }
+.sf-seg-sm .sf-seg-opt span { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+.sf-seg-opt:hover span { color: var(--ink); }
+.sf-seg-opt input:checked + span { background: var(--surface); color: var(--brand); box-shadow: var(--control-shadow); }
+.sf-seg-opt input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 1px; }
+
+/* Filter chips */
+.sf-chips { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; align-items: center; }
+.sf-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 12.5px; font-weight: 650; }
+.sf-chip button { all: unset; box-sizing: border-box; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; position: relative; }
+.sf-chip button::after { content: ''; position: absolute; inset: -11px; }
+.sf-chip button:hover { background: rgba(0,0,0,.08); }
+.sf-chip button:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.sf-chip-clear { all: unset; cursor: pointer; font-size: 12.5px; font-weight: 650; color: var(--muted); padding: 6px 8px; border-radius: 8px; }
+.sf-chip-clear:hover { color: var(--ink); text-decoration: underline; }
+.sf-chip-clear:focus-visible { outline: 3px solid var(--focus); }
+
+/* Toolbars that hold filters above a list or report */
+.sf-toolbar { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; }
+.sf-toolbar .sf-field { min-width: 140px; }
+.sf-toolbar-top { align-items: flex-start; }
+.sf-toolbar-grow { flex: 1 1 260px; }
+.sf-toolbar-end { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
 /* Print */
 @media print {
   .sf-no-print { display: none !important; }

@@ -4,6 +4,8 @@ import { authenticated } from './security';
 import auth from './auth';
 import catalog from './catalog';
 import sales from './sales';
+import reports,{runReportSchedules} from './reports';
+import {sendText,mailConfigured} from './email';
 import { woo, webhook } from './woocommerce';
 import billing from './billing';
 import media from './media';
@@ -43,6 +45,7 @@ const commerce=new Hono<AppEnv>();
 commerce.use('*',authenticated);
 commerce.route('/',catalog);
 commerce.route('/',sales);
+commerce.route('/',reports);
 commerce.route('/',woo);
 commerce.route('/',billing);
 commerce.route('/',media);
@@ -65,5 +68,7 @@ export default {
  fetch:(request:Request,env:AppEnv['Bindings'],ctx:ExecutionContext)=>app.fetch(request,env,ctx),
  scheduled:(_event:ScheduledEvent,env:AppEnv['Bindings'],ctx:ExecutionContext)=>{
   ctx.waitUntil(sweepWoo(env));
+  // Emailed reports only run once a mail provider is configured; nothing is sent otherwise.
+  if(mailConfigured(env))ctx.waitUntil(runReportSchedules(env,(to,subject,text)=>sendText(env,to,subject,text)).catch(()=>0));
  }
 };

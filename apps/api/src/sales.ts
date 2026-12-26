@@ -68,17 +68,6 @@ async function verifyOverrideToken(
   return { id: row.id, managerId: row.managerId };
 }
 
-function tzOffsetSeconds(timeZone: string): number {
-  try {
-    const d = new Date();
-    const utc = new Date(d.toLocaleString('en-US', { timeZone: 'UTC' }));
-    const local = new Date(d.toLocaleString('en-US', { timeZone }));
-    return Math.round((local.getTime() - utc.getTime()) / 1000);
-  } catch {
-    return 0;
-  }
-}
-
 sales.get('/register-sessions', async c => {
   const p = requirePermission(c,'register:open');
   const storeId = c.req.query('storeId') ?? '';
@@ -678,6 +667,11 @@ sales.get('/orders', async c => {
   const storeId = c.req.query('storeId') ?? '';
   const status = c.req.query('status') ?? '';
   const customerId = c.req.query('customerId') ?? '';
+  const cashierFilter = c.req.query('cashierId') ?? '';
+  const method = c.req.query('method') ?? '';
+  const minMinor = c.req.query('minMinor') ? Number(c.req.query('minMinor')) : 0;
+  const maxMinor = c.req.query('maxMinor') ? Number(c.req.query('maxMinor')) : Number.MAX_SAFE_INTEGER;
+  if (!Number.isSafeInteger(minMinor) || !Number.isFinite(maxMinor) || maxMinor < minMinor) fail('VALIDATION_ERROR', 'Invalid amount range.', 422);
   const search = (c.req.query('search') ?? '').trim().slice(0, 120);
   const from = c.req.query('from') ? Number(c.req.query('from')) : 0;
   const to = c.req.query('to') ? Number(c.req.query('to')) : now() + 86400;
@@ -708,6 +702,7 @@ sales.get('/orders', async c => {
     p.organizationId, from, to, storeId, storeId,
     p.role === 'cashier' ? 1 : 0, p.userId,
     status, status, customerId, customerId,
+    cashierFilter, cashierFilter, method, method, minMinor, maxMinor,
     search, pattern, pattern, pattern, pattern,
   ];
   if (cursor && !legacyUuidCursor) params.push(beforeAt, beforeAt, beforeId);
@@ -723,6 +718,8 @@ sales.get('/orders', async c => {
    WHERE o.organization_id=? AND o.created_at>=? AND o.created_at<?
    AND (?='' OR o.store_id=?) AND (?=0 OR o.cashier_id=?)
    AND (?='' OR o.status=?) AND (?='' OR o.customer_id=?)
+   AND (?='' OR o.cashier_id=?) AND (?='' OR EXISTS(SELECT 1 FROM order_payments pm WHERE pm.order_id=o.id AND pm.method=?))
+   AND o.total_minor>=? AND o.total_minor<=?
    AND (?='' OR COALESCE(o.order_number,'') LIKE ? ESCAPE '\\' OR o.id LIKE ? ESCAPE '\\' OR COALESCE(cu.name,'') LIKE ? ESCAPE '\\' OR COALESCE(cu.phone,'') LIKE ? ESCAPE '\\')
    ${cursorClause}
    ORDER BY o.created_at DESC,o.id DESC LIMIT ?`).bind(...params).all<Record<string, unknown>>();
@@ -1138,85 +1135,6 @@ sales.post('/orders/:id/exchange-reviews',async c=>{
   const again=await findReview();if(again&&again.detail===detail)return c.json(asData({id:again.id,alreadyReviewed:true}));sqlError(err);
  }
  return c.json(asData({id:reviewId,alreadyReviewed:false}),201);
-});
-
-sales.get('/reports/summary', async c => {
-  const p = requirePermission(c,'reports:read'), storeId = c.req.query('storeId') ?? '';
-  const from = Number(c.req.query('from') ?? 0), to = Number(c.req.query('to') ?? now() + 1);
-  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to < from) fail('VALIDATION_ERROR', 'Invalid date range.', 422);
-  let offsetSec = 0;
-  if (storeId) {
-    const st = await c.env.DB.prepare('SELECT timezone FROM stores WHERE id=? AND organization_id=?').bind(storeId, p.organizationId).first<{ timezone: string }>();
-    if (!st) fail('NOT_FOUND', 'Store not found.', 404);
-    offsetSec = tzOffsetSeconds(st.timezone);
-  }
-  const [row, refunds, refundedTaxes, shrinkageRow, tenderRows, dayRows] = await Promise.all([
-    c.env.DB.prepare(`SELECT COUNT(*) AS orderCount,COALESCE(SUM(total_minor),0) AS grossSalesMinor,
-     COALESCE(SUM(tax_minor),0) AS taxMinor,COALESCE(SUM(cost_total_minor),0) AS grossCogsMinor
-     FROM orders WHERE organization_id=? AND status IN ('completed','partially_returned','returned') AND created_at>=? AND created_at<?
-     AND (?='' OR store_id=?)`).bind(p.organizationId, from, to, storeId, storeId).first<{
-      orderCount: number; grossSalesMinor: number; taxMinor: number; grossCogsMinor: number;
-    }>(),
-    c.env.DB.prepare(`SELECT COALESCE(SUM(rf.amount_minor),0) AS refundedMinor,
-     COALESCE(SUM(rf.cogs_reversed_minor),0) AS restockedCogsMinor
-     FROM refunds rf JOIN orders o ON o.id=rf.order_id
-     WHERE rf.organization_id=? AND rf.created_at>=? AND rf.created_at<?
-     AND (?='' OR o.store_id=?)`).bind(p.organizationId, from, to, storeId, storeId).first<{ refundedMinor: number; restockedCogsMinor: number }>(),
-    c.env.DB.prepare(`SELECT COALESCE(SUM(ri.tax_minor),0) AS value
-     FROM refund_items ri JOIN refunds rf ON rf.id=ri.refund_id JOIN orders o ON o.id=rf.order_id
-     WHERE rf.organization_id=? AND rf.created_at>=? AND rf.created_at<?
-     AND (?='' OR o.store_id=?)`).bind(p.organizationId, from, to, storeId, storeId).first<{ value: number }>(),
-    c.env.DB.prepare(`SELECT COALESCE(SUM(-cost_delta_minor),0) AS shrinkageMinor
-     FROM stock_movements
-     WHERE organization_id=? AND reason IN ('damaged','lost','stocktake','correction','revaluation')
-     AND created_at>=? AND created_at<? AND (?='' OR store_id=?)`).bind(p.organizationId, from, to, storeId, storeId).first<{ shrinkageMinor: number }>(),
-    c.env.DB.prepare(`SELECT pay.method,COUNT(*) AS count,COALESCE(SUM(pay.amount_minor),0) AS amountMinor
-     FROM order_payments pay JOIN orders o ON o.id=pay.order_id
-     WHERE o.organization_id=? AND o.status IN ('completed','partially_returned','returned') AND o.created_at>=? AND o.created_at<?
-     AND (?='' OR o.store_id=?) GROUP BY pay.method`).bind(p.organizationId, from, to, storeId, storeId).all<{
-      method: string; count: number; amountMinor: number;
-    }>(),
-    c.env.DB.prepare(`SELECT date(o.created_at + ?, 'unixepoch') AS date,
-     COALESCE(SUM(o.total_minor),0) AS amountMinor,
-     COALESCE(SUM(o.cost_total_minor),0) AS cogsMinor
-     FROM orders o WHERE o.organization_id=? AND o.status IN ('completed','partially_returned','returned') AND o.created_at>=? AND o.created_at<?
-     AND (?='' OR o.store_id=?) GROUP BY date ORDER BY date ASC LIMIT 90`).bind(offsetSec, p.organizationId, from, to, storeId, storeId).all<{
-      date: string; amountMinor: number; cogsMinor: number;
-    }>(),
-  ]);
-  const refundedTaxMinor = Number(refundedTaxes?.value ?? 0);
-  const grossSalesMinor = Number(row?.grossSalesMinor ?? 0);
-  const taxMinor = Number(row?.taxMinor ?? 0);
-  const refundedMinor = Number(refunds?.refundedMinor ?? 0);
-  const netSalesMinor = grossSalesMinor - refundedMinor;
-  const netTaxMinor = taxMinor - refundedTaxMinor;
-  const netRevenueExclTaxMinor = netSalesMinor - netTaxMinor;
-  const grossCogsMinor = Number(row?.grossCogsMinor ?? 0);
-  const restockedCogsMinor = Number(refunds?.restockedCogsMinor ?? 0);
-  const netCogsMinor = Math.max(0, grossCogsMinor - restockedCogsMinor);
-  const grossProfitMinor = netRevenueExclTaxMinor - netCogsMinor;
-  const grossMarginBps = calculateMarginBps(netRevenueExclTaxMinor, netCogsMinor);
-  const shrinkageMinor = Number(shrinkageRow?.shrinkageMinor ?? 0);
-  return c.json(asData({
-    orderCount: Number(row?.orderCount ?? 0),
-    grossSalesMinor,
-    taxMinor,
-    refundedMinor,
-    refundedTaxMinor,
-    netTaxMinor,
-    netSalesMinor,
-    netRevenueExclTaxMinor,
-    grossCogsMinor,
-    restockedCogsMinor,
-    netCogsMinor,
-    cogsMinor: netCogsMinor,
-    grossProfitMinor,
-    grossMarginMinor: grossProfitMinor,
-    grossMarginBps,
-    shrinkageMinor,
-    byTender: tenderRows.results.map(t => ({ method: t.method, count: Number(t.count), amountMinor: Number(t.amountMinor) })),
-    byDay: dayRows.results.map(d => ({ date: d.date, amountMinor: Number(d.amountMinor), cogsMinor: Number(d.cogsMinor) })),
-  }));
 });
 
 sales.get('/reports/products', async c => {

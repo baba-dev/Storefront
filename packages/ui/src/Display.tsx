@@ -1,6 +1,7 @@
 import type { ComponentType, ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Inbox, OctagonAlert } from 'lucide-react';
 import { cn } from './cn';
+import { InfoTip } from './Tooltip';
 
 type IconType = ComponentType<{ size?: number; 'aria-hidden'?: boolean }>;
 
@@ -51,23 +52,23 @@ export function LoadingBlock({ rows = 4, label = 'Loading' }: { rows?: number; l
   );
 }
 
-export function Panel({ title, description, actions, children, className, flush }: {
-  title?: string; description?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; flush?: boolean;
+export function Panel({ title, description, actions, children, className, flush, help }: {
+  title?: string; description?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; flush?: boolean; help?: ReactNode;
 }) {
   return (
     <section className={cn('sf-panel', className)}>
-      {title ? <div className="sf-panel-head"><div><h2>{title}</h2>{description ? <p>{description}</p> : null}</div>{actions}</div> : null}
+      {title ? <div className="sf-panel-head"><div><h2>{title}{help ? <InfoTip label={title}>{help}</InfoTip> : null}</h2>{description ? <p>{description}</p> : null}</div>{actions}</div> : null}
       {flush ? children : <div className="sf-panel-body">{children}</div>}
     </section>
   );
 }
 
-export function Stat({ label, value, note, icon: Icon }: { label: string; value: ReactNode; note?: ReactNode; icon?: IconType }) {
+export function Stat({ label, value, note, icon: Icon, help, delta }: { label: string; value: ReactNode; note?: ReactNode; icon?: IconType; help?: ReactNode; delta?: ReactNode }) {
   return (
     <div className="sf-stat">
-      <div className="sf-stat-top"><span>{label}</span>{Icon ? <span className="sf-stat-icon"><Icon size={19} aria-hidden /></span> : null}</div>
+      <div className="sf-stat-top"><span className="sf-stat-label">{label}{help ? <InfoTip label={label}>{help}</InfoTip> : null}</span>{Icon ? <span className="sf-stat-icon"><Icon size={19} aria-hidden /></span> : null}</div>
       <div className="sf-stat-value">{value}</div>
-      {note ? <div className="sf-stat-note">{note}</div> : null}
+      {delta || note ? <div className="sf-stat-note">{delta}{note ? <span>{note}</span> : null}</div> : null}
     </div>
   );
 }

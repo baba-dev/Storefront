@@ -164,6 +164,8 @@ export function normalizeSummary(raw: ReportSummary | SalesSummary, currency: st
     grossMarginBps: raw.grossMarginBps ?? 0,
     shrinkageMinor: raw.shrinkageMinor ?? 0,
     averageOrderMinor: raw.orderCount ? Math.round(raw.grossSalesMinor / raw.orderCount) : 0,
+    discountMinor: (raw as { discountMinor?: number }).discountMinor,
+    refundCount: (raw as { refundCount?: number }).refundCount,
     byTender: raw.byTender ?? [],
     byDay: raw.byDay ?? [],
   };
