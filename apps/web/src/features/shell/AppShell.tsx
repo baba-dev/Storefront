@@ -1,3 +1,4 @@
+import { DemoGuide } from './DemoGuide';
 import { LinkHost } from '../barcodes/LinkHost';
 import { ScanButton } from '../../components/scan/ScanButton';
 import { ScanProvider } from '../../lib/scan/ScanProvider';
@@ -49,6 +50,7 @@ export function DemoBanner() {
   return (
     <div className="demo-banner sf-no-print" role="region" aria-label="Demo mode notice">
       <span>DEMO MODE — sample data only. No real sales, payments or customers.</span>
+      <DemoGuide />
       <Button size="sm" variant="secondary" onClick={async () => { await signOut({ discardUnsynced: true }); navigate('/signin'); }}>Exit demo</Button>
     </div>
   );
