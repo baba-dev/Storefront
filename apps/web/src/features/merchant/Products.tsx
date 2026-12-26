@@ -22,16 +22,25 @@ import { fuzzySearch } from '../../lib/fuzzy';
 import { calculateMarginBps } from '@storefront/domain';
 import { formatMoney, minorDigits, parseMajor } from '../../lib/money';
 import { BulkCatalogEditor } from './BulkCatalogEditor';
+import { shopAdminApi } from '../../api/live';
+import { SHOP_SETTINGS_KEY } from '../shop/shop-keys';
 
 type VariantDraft = { id?: string; name: string; sku: string; barcode: string; unit: string; taxCode: string; price: string; cost: string; taxPct: string; taxMode: 'exclusive' | 'inclusive'; trackStock: boolean };
 const emptyVariant = (): VariantDraft => ({ name: 'Default', sku: '', barcode: '', unit: 'pcs', taxCode: '', price: '', cost: '', taxPct: '', taxMode: 'exclusive', trackStock: true });
 
 function ProductSheet({ product, categories, open, onClose, initialBarcode, onSaved }: { product: Product | null; categories: Category[]; open: boolean; onClose: () => void; initialBarcode?: string; onSaved?: (created: boolean) => void }) {
-  const { api, me, can } = useSession();
+  const { api, me, can, mode } = useSession();
   const { currency, locale } = useMoney();
   const qc = useQueryClient();
   const toast = useToast();
   const digits = minorDigits(currency, locale);
+  // The online shop exists only against the real API; the demo has none, so these controls are not offered there.
+  const shopFields = mode === 'live';
+  const shopSettings = useQuery({ queryKey: SHOP_SETTINGS_KEY, queryFn: () => shopAdminApi.getSettings(), enabled: open && shopFields && can('shop:manage'), staleTime: 30_000 });
+  const [shopVisible, setShopVisible] = useState(product?.shopVisible ?? true);
+  const [shopDescription, setShopDescription] = useState(product?.shopDescription ?? '');
+  const [shopSort, setShopSort] = useState(product?.shopSort != null ? String(product.shopSort) : '');
+  const shopSortValue = shopSort.trim() === '' ? null : /^-?\d+$/.test(shopSort.trim()) && Math.abs(Number(shopSort)) <= 1_000_000 ? Number(shopSort) : undefined;
   const [name, setName] = useState(product?.name ?? '');
   const [categoryId, setCategoryId] = useState(product?.categoryId ?? '');
   const [brand, setBrand] = useState(product?.brand ?? '');
@@ -50,7 +59,7 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
     cost: v.cost.trim() === '' ? 0 : parseMajor(v.cost, currency, locale),
     tax: v.taxPct === '' ? undefined : Math.round(Number(v.taxPct) * 100),
   }));
-  const invalid = !name.trim() || variants.some((v, i) => !v.sku.trim() || !v.name.trim() || parsed[i]!.price === null || parsed[i]!.cost === null || (parsed[i]!.tax !== undefined && !(parsed[i]!.tax! >= 0 && parsed[i]!.tax! <= 10000)));
+  const invalid = (shopFields && shopSortValue === undefined) || !name.trim() || variants.some((v, i) => !v.sku.trim() || !v.name.trim() || parsed[i]!.price === null || parsed[i]!.cost === null || (parsed[i]!.tax !== undefined && !(parsed[i]!.tax! >= 0 && parsed[i]!.tax! <= 10000)));
 
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
@@ -86,10 +95,12 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
       if (!product) {
         if(!canPrice) throw new Error('Only owners or managers can create priced products.');
         const created = await api.createProduct({ name: name.trim(), categoryId: categoryId || null, brand: brand.trim() || null, description: description.trim() || null,
+          ...(shopFields ? { shopVisible, shopDescription: shopDescription.trim() || null, shopSort: shopSortValue ?? null } : {}),
           variants: variants.map((v, i) => ({ name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, unit: v.unit.trim() || 'pcs', taxCode: v.taxCode.trim() || null, priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, currency, taxRateBps: parsed[i]!.tax ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode: v.taxMode, trackStock: v.trackStock })) });
         createdId = created.id;
       } else {
-        await api.updateProduct(product.id, { name: name.trim(), categoryId: categoryId || null, brand: brand.trim() || null, description: description.trim() || null, active });
+        await api.updateProduct(product.id, { name: name.trim(), categoryId: categoryId || null, brand: brand.trim() || null, description: description.trim() || null, active,
+          ...(shopFields ? { shopVisible, shopDescription: shopDescription.trim() || null, shopSort: shopSortValue ?? null } : {}) });
         for (const [i, v] of variants.entries()) {
           const body = { name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, unit: v.unit.trim() || 'pcs', taxCode: v.taxCode.trim() || null, trackStock: v.trackStock,
             ...(canPrice ? { priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, taxRateBps: parsed[i]!.tax, taxMode: v.taxMode } : {}) };
@@ -151,6 +162,18 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
             </div>
           </div>
         </div>
+        {shopFields ? (
+          <fieldset className="sf-panel" style={{ padding: 16, margin: 0 }}>
+            <legend className="sf-label" style={{ padding: '0 6px' }}>Online shop</legend>
+            <div className="stack" style={{ gap: 12 }}>
+              {shopSettings.data && !shopSettings.data.enabled ? <Banner tone="info" title="Your shop is closed">Nothing is visible to shoppers yet. These choices apply as soon as you open the shop in Settings.</Banner> : null}
+              <Switch checked={shopVisible} disabled={readOnly} onChange={(e) => setShopVisible(e.target.checked)} label="Show in shop" />
+              <span className="sf-hint">{shopVisible ? 'Shoppers can see and order this product.' : 'Hidden from the shop. It is still sold at the register.'}</span>
+              <Field label="Shop description" hint={`Shown to shoppers instead of the internal description. ${shopDescription.length}/2000`}><Textarea value={shopDescription} maxLength={2000} disabled={readOnly} onChange={(e) => setShopDescription(e.target.value)} style={{ minHeight: 72 }} /></Field>
+              <Field label="Shop sort order" error={shopSortValue === undefined ? 'Use a whole number, or leave it empty.' : null} hint="Lower numbers come first. Leave empty to sort by name."><Input inputMode="numeric" value={shopSort} disabled={readOnly} onChange={(e) => setShopSort(e.target.value)} style={{ maxWidth: 160 }} /></Field>
+            </div>
+          </fieldset>
+        ) : null}
         {product ? <Switch checked={active} disabled={readOnly} onChange={(e) => setActive(e.target.checked)} label={active ? 'Active — sellable at the register' : 'Inactive — hidden from the register'} /> : null}
         <h3>Variants & pricing</h3>
         {variants.map((v, i) => {
@@ -340,7 +363,7 @@ export function Products() {
               { key: 'n', header: 'Product', sortValue: (p) => p.name, render: (p) => <div className="catalog-product"><ProductArtwork compact name={p.name} variantId={p.variants[0]?.id} imageUrl={p.imageUrl} /><div><span className="cell-strong">{p.name}</span><span className="cell-sub">{p.variants.length} variant{p.variants.length === 1 ? '' : 's'} · {p.variants.map((v) => v.sku).join(', ')}</span></div></div> },
               { key: 'c', header: 'Category', sortValue: (p) => catName.get(p.categoryId ?? '') ?? '', render: (p) => catName.get(p.categoryId ?? '') ?? <span className="muted">Uncategorised</span> },
               { key: 'p', header: 'Price', align: 'right', sortValue: (p) => Math.min(...p.variants.map((v) => v.priceMinor)), render: (p) => { const ps = p.variants.map((v) => v.priceMinor); const lo = Math.min(...ps); const hi = Math.max(...ps); return lo === hi ? fmt(lo) : `${fmt(lo)} – ${fmt(hi)}`; } },
-              { key: 's', header: 'Status', render: (p) => <StatusBadge tone={p.active ? 'success' : 'neutral'}>{p.active ? 'Active' : 'Inactive'}</StatusBadge> },
+              { key: 's', header: 'Status', render: (p) => <span className="row" style={{ gap: 6 }}><StatusBadge tone={p.active ? 'success' : 'neutral'}>{p.active ? 'Active' : 'Inactive'}</StatusBadge>{p.shopVisible === false ? <StatusBadge tone="info">Not in shop</StatusBadge> : null}</span> },
             ]} />
         )}</QueryBoundary>
       </Panel>

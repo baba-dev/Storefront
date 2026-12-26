@@ -15,6 +15,8 @@ import { useConnectivityListeners } from './state/connectivity';
 const Register = lazy(() => import('./features/register/Register').then((m) => ({ default: m.Register })));
 const Orders = lazy(() => import('./features/merchant/Orders').then((m) => ({ default: m.Orders })));
 const OrderDetail = lazy(() => import('./features/merchant/Orders').then((m) => ({ default: m.OrderDetail })));
+const OnlineOrders = lazy(() => import('./features/shop/OnlineOrders').then((m) => ({ default: m.OnlineOrders })));
+const OnlineOrderDetail = lazy(() => import('./features/shop/OnlineOrderDetail').then((m) => ({ default: m.OnlineOrderDetail })));
 const Products = lazy(() => import('./features/merchant/Products').then((m) => ({ default: m.Products })));
 const Barcodes = lazy(() => import('./features/barcodes/Barcodes').then((m) => ({ default: m.Barcodes })));
 const Labels = lazy(() => import('./features/labels/Labels').then((m) => ({ default: m.Labels })));
@@ -74,6 +76,8 @@ export function App() {
         <Route path="pos" element={page('pos', <Register />)} />
         <Route path="orders" element={page('orders', <Orders />)} />
         <Route path="orders/:id" element={page('orders', <OrderDetail />)} />
+        <Route path="online-orders" element={page('online-orders', <OnlineOrders />)} />
+        <Route path="online-orders/:id" element={page('online-orders', <OnlineOrderDetail />)} />
         <Route path="products" element={page('products', <Products />)} />
         <Route path="barcodes" element={page('barcodes', <Barcodes />)} />
         <Route path="labels" element={page('labels', <Labels />)} />

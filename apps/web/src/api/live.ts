@@ -5,6 +5,8 @@ import type {
   ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, SerialItem, InventoryBatch, BundleDefinition, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
+import type { ShopOrderStatusValue, ShopSettings, ShopSettingsInput } from '@storefront/contracts';
+import type { AdminShopOrderDetail, AdminShopOrderPage, ConfirmPaymentMethod } from '../features/shop/shop-admin-types';
 import { chunkCatalogProducts, mergeImportPreview, parseImportRequest } from './catalog-import';
 import { mediaUrl, activeStore, activeRegister, normalizeAudit, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
 
@@ -218,6 +220,9 @@ export const liveApi: Api = {
     const created = await one<{ id: string; variantId: string }>('/api/v1/products', {
       method: 'POST', json: {
         name: body.name, categoryId: body.categoryId ?? null, brand: body.brand ?? null, description: body.description ?? null,
+        ...(body.shopVisible === undefined ? {} : { shopVisible: body.shopVisible }),
+        ...(body.shopDescription ? { shopDescription: body.shopDescription } : {}),
+        ...(body.shopSort == null ? {} : { shopSort: body.shopSort }),
         sku: first.sku, barcode: first.barcode ?? undefined, variantName: first.name, unit: first.unit ?? 'pcs', taxCode: first.taxCode ?? null,
         priceMinor: first.priceMinor, costMinor: first.costMinor ?? 0, currency: first.currency,
         taxRateBps: first.taxRateBps ?? 0, taxMode: first.taxMode ?? 'exclusive', taxable: true,
@@ -238,6 +243,7 @@ export const liveApi: Api = {
       method: 'PATCH', json: {
         name: body.name, categoryId: body.categoryId, brand: body.brand, description: body.description,
         status: body.active === undefined ? undefined : (body.active ? 'active' : 'archived'),
+        shopVisible: body.shopVisible, shopDescription: body.shopDescription, shopSort: body.shopSort,
       },
     });
     return normalizeProduct(await one<Product>('/api/v1/products/' + id));
@@ -794,4 +800,18 @@ export const exchangeApi={
  commit:(orderId:string,body:ExchangeRequest)=>one<ExchangeResult>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchanges',{method:'POST',idempotencyKey:body.idempotencyKey,json:body}),
  links:(orderId:string)=>one<ExchangeLink[]>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchanges'),
  review:(orderId:string,body:{idempotencyKey:string;resolution:'settlement_not_made'|'settlement_reconciled_outside_storefront';note:string})=>one<{id:string;alreadyReviewed:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchange-reviews',{method:'POST',idempotencyKey:body.idempotencyKey,json:body}),
+};
+
+/** Merchant side of the online shop. Same session and CSRF handling as every other live call; never used in demo mode. */
+export const shopAdminApi = {
+  getSettings: () => one<ShopSettings>('/api/v1/shop-settings'),
+  saveSettings: (body: ShopSettingsInput) => one<ShopSettings>('/api/v1/shop-settings', { method: 'PUT', json: body }),
+  listOrders: (p: { status?: ShopOrderStatusValue | null; cursor?: string | null; limit?: number } = {}) =>
+    call<AdminShopOrderPage>('/api/v1/shop-orders' + qs({ status: p.status, cursor: p.cursor, limit: p.limit })),
+  getOrder: (id: string) => one<AdminShopOrderDetail>('/api/v1/shop-orders/' + encodeURIComponent(id)),
+  setStatus: (id: string, status: ShopOrderStatusValue) => one<AdminShopOrderDetail>('/api/v1/shop-orders/' + encodeURIComponent(id) + '/status', { method: 'POST', json: { status } }),
+  cancel: (id: string, reason: string) => one<AdminShopOrderDetail>('/api/v1/shop-orders/' + encodeURIComponent(id) + '/cancel', { method: 'POST', json: { reason } }),
+  /** The Idempotency-Key header must equal the body key; a repeat with the same key and body returns the same sale. */
+  confirmPayment: (id: string, body: { idempotencyKey: string; method: ConfirmPaymentMethod; reference?: string }) =>
+    one<AdminShopOrderDetail>('/api/v1/shop-orders/' + encodeURIComponent(id) + '/confirm-payment', { method: 'POST', json: body, idempotencyKey: body.idempotencyKey }),
 };

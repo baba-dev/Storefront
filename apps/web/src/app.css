@@ -38,6 +38,10 @@
 .nav-link:hover { background: var(--surface-soft); color: var(--ink); }
 .nav-link[aria-current="page"] { background: var(--brand-soft); color: var(--brand); font-weight: 700; }
 .nav-link svg { flex: none; }
+.nav-badge::after { content: attr(data-count); }
+.nav-badge { margin-left: auto; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; display: inline-grid; place-items: center; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.nav-link { position: relative; }
+@media (min-width: 801px) and (max-width: 1100px) { .sidebar .nav-badge { position: absolute; top: 4px; right: 8px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; } }
 .sidebar-foot { border-top: 1px solid var(--line); padding: 12px; }
 .topbar { height: 68px; flex: 0 0 68px; background: var(--surface); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 24px; position: sticky; top: 0; z-index: 30; }
 .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }

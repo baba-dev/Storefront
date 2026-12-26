@@ -1,8 +1,8 @@
 export type OnboardingFlag = 'finished' | 'skipped';
 export type StepId = 'business' | 'tax' | 'products' | 'register' | 'ready' | 'receipts';
-export type SettingsTab = 'business' | 'tax' | 'receipt' | 'stores' | 'team' | 'prefs';
+export type SettingsTab = 'business' | 'tax' | 'receipt' | 'stores' | 'team' | 'prefs' | 'shop';
 
-const SETTINGS_TABS: readonly SettingsTab[] = ['business', 'tax', 'receipt', 'stores', 'team', 'prefs'];
+const SETTINGS_TABS: readonly SettingsTab[] = ['business', 'tax', 'receipt', 'stores', 'team', 'prefs', 'shop'];
 const flagKey = (orgId: string) => `storefront-onboarding:${orgId}`;
 
 /** Per-organization, per-device record that the owner finished or skipped setup. */
