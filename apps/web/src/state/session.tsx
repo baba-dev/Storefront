@@ -4,6 +4,7 @@ import { describeError, type FriendlyError } from '../lib/errors';
 import { loadDemoApi, loadDemoControls, liveApi, setUnauthorizedHandler, DEMO_FLAG_KEY, type Api, type Me } from '../api';
 import { cacheLastMe, DEMO_ACCOUNT_ID, listPendingSales, listPendingReturns, purgeOfflineAccount, readLastMe } from '../lib/offline-db';
 import type { DemoSlug } from '../api/demo/profiles/types';
+import { clearDemoLocalState } from './demo-reset';
 import { hasPermission } from './permissions';
 import type { Permission } from '@storefront/domain';
 import { useConnectivity } from './connectivity';
@@ -126,6 +127,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     enterDemo: async (slug = 'classic') => {
       const demo = await loadDemoApi();
       await (await loadDemoControls()).loadProfile(slug);
+      await clearDemoLocalState();
       try { sessionStorage.setItem(DEMO_FLAG_KEY, '1'); } catch { /* ignore */ }
       queryClient.clear();
       adopt(await demo.me(), demo);

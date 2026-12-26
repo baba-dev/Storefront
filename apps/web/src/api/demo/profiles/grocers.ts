@@ -1,18 +1,21 @@
 import type { InventoryBatch, Product, Register, Store } from '../../types';
 import { generateOrders } from './orders';
-import { DAY_MS, dayStart, historyEnd, idGen, makeCategories, makeCustomers, makeOrg, makeProduct, makeTeam, stockRows } from './kit';
+import { DAY_MS, dayStart, ean13, historyEnd, idGen, makeCategories, makeCustomers, makeOrg, makeProduct, makeTeam, stockRows } from './kit';
 import { mulberry32 } from './rng';
 import type { DemoProfile } from './types';
 
 const R = (rupees: number) => rupees * 100;
 
+const TOMATO_750G = ean13('20' + '10001' + '00750');
+
 export const grocersProfile: DemoProfile = {
   slug: 'grocers',
   checklist: [
-    'Sell 750 g of tomatoes: enter the weight, the price follows',
-    'Open Inventory, then Batches: eleven dated lots, soonest expiry first',
-    'Scan a scale label (starts with 2) to add produce with its weight already filled in',
+    `At the register, type or scan ${TOMATO_750G}: 750 g of tomatoes are added, priced by weight`,
+    'Open Inventory, then Product tracking, then Batches & expiry: eleven dated lots, with the soonest expiry to watch',
+    'Open Inventory, then Product tracking, then Weighted & scales: see each produce item and its scale code',
   ],
+
   build(now) {
     const gen = idGen(4), rng = mulberry32(342);
     const cats = makeCategories(gen, ['Fresh produce', 'Dairy & bakery', 'Staples', 'Snacks & drinks', 'Household']);
@@ -67,7 +70,7 @@ export const grocersProfile: DemoProfile = {
     const weighted = products.filter((p) => p.variants[0]!.measurementMode === 'weighted').map((p) => p.variants[0]!);
     const packaged = products.filter((p) => p.variants[0]!.measurementMode !== 'weighted').map((p) => p.variants[0]!);
     const orders = generateOrders({
-      rng, now: historyEnd(now), count: 342, days: 90, stores: [store], registers, products, customers, cashiers: ['Ravi', 'Lakshmi'], orgCurrency: 'INR',
+      rng, now: historyEnd(now), count: 342, days: 90, stores: [store], registers, products, customers, cashiers: ['Ravi', 'Lakshmi'], orgCurrency: 'INR', returnRate: 0.06,
       tenderMix: [[['cash'], 3], [['manual_upi'], 5], [['external_card'], 2]],
       basket: (r) => Array.from({ length: r.int(2, 5) }, () => r.next() < 0.5
         ? { variantId: r.pick(weighted).id, quantity: 50 * r.int(2, 30) }

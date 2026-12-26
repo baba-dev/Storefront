@@ -9,7 +9,7 @@ const R = (rupees: number) => rupees * 100;
 export const toysProfile: DemoProfile = {
   slug: 'toys',
   checklist: [
-    'Scan or tap "Birthday party kit": one price, four items leave stock',
+    'Scan or tap "Birthday party kit": one price, and its parts leave stock',
     'Add "Gift wrapping (service)" to any sale: a service line with no stock',
     'Open Orders, pick a bundle sale and start a return: components go back on the shelf',
   ],
@@ -54,7 +54,7 @@ export const toysProfile: DemoProfile = {
     const plain = products.filter((x) => x.variants[0]!.trackStock && !x.variants[0]!.isBundle).flatMap((x) => x.variants);
     const wrap = byName('Gift wrapping (service)');
     const orders = generateOrders({
-      rng, now: historyEnd(now), count: 214, days: 90, stores: [store], registers, products, customers, cashiers: ['Kabir', 'Nisha'], orgCurrency: 'INR',
+      rng, now: historyEnd(now), count: 214, days: 90, stores: [store], registers, products, customers, cashiers: ['Kabir', 'Nisha'], orgCurrency: 'INR', returnRate: 0.06,
       tenderMix: [[['cash'], 3], [['manual_upi'], 4], [['external_card'], 3]], bundles,
       basket: (r) => {
         const lines = Array.from({ length: r.int(1, 3) }, () => ({ variantId: r.pick(plain).id, quantity: r.int(1, 2) }));

@@ -13,6 +13,8 @@ export type GenerateOrdersOptions = {
   /** Optional snapshots so receipts and returns show bundle components and serial/IMEI units. */
   bundles?: BundleDefinition[];
   serialItems?: SerialItem[];
+  /** Share of orders (0..1) that are later fully or partly returned. Serial, bundle and weighted lines are never returned. */
+  returnRate?: number;
 };
 
 const DAY = 86_400_000;
@@ -29,20 +31,27 @@ function saleCatalog(products: Product[]): Map<string, SaleVariant> {
   return map;
 }
 
-/** Historic sales: weekend-heavy, daytime hours, never in the future, newest first. */
-function pickTime(rng: Rng, now: Date, days: number): number {
+/** Offset of `timeZone` from UTC at instant `t`, in ms. */
+function tzOffsetMs(timeZone: string, t: number): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(t));
+  const n = (k: string) => Number(parts.find((p) => p.type === k)!.value);
+  return Date.UTC(n('year'), n('month') - 1, n('day'), n('hour'), n('minute'), n('second')) - Math.floor(t / 1000) * 1000;
+}
+
+/** Historic sales: weekend-heavy, 09:00-21:59 in the store's own timezone, never in the future. */
+function pickTime(rng: Rng, now: Date, days: number, timeZone: string): number {
   const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   let offset = rng.int(0, days - 1);
   const weekend = (o: number) => [0, 6].includes(new Date(dayStart - o * DAY).getUTCDay());
   if (!weekend(offset) && rng.next() < 0.35) offset = rng.int(0, days - 1);
-  const t = dayStart - offset * DAY + rng.int(9, 21) * 3_600_000 + rng.int(0, 59) * 60_000 + rng.int(0, 59) * 1000;
-  return Math.min(t, now.getTime());
+  const localAsUtc = dayStart - offset * DAY + rng.int(9, 21) * 3_600_000 + rng.int(0, 59) * 60_000 + rng.int(0, 59) * 1000;
+  return Math.min(localAsUtc - tzOffsetMs(timeZone, localAsUtc), now.getTime());
 }
 
 export function generateOrders(o: GenerateOrdersOptions): Order[] {
   const { rng } = o;
   const catalog = saleCatalog(o.products);
-  const drafts = Array.from({ length: o.count }, () => ({ t: pickTime(rng, o.now, o.days), store: rng.pick(o.stores) }))
+  const drafts = Array.from({ length: o.count }, () => { const store = rng.pick(o.stores); return { t: pickTime(rng, o.now, o.days, store.timezone ?? 'UTC'), store }; })
     .sort((a, b) => a.t - b.t);
   const orders = drafts.map((d, i): Order => {
     const merged = new Map<string, BasketLine>();
@@ -77,7 +86,7 @@ export function generateOrders(o: GenerateOrdersOptions): Order[] {
     });
     const customer = o.customers.length && rng.next() < 0.3 ? rng.pick(o.customers) : null;
     const number = formatOrderNumber(fiscalYearCode(Math.floor(d.t / 1000), 4, d.store.timezone ?? 'Asia/Kolkata'), d.store.code || d.store.name, i + 1);
-    return {
+    const order: Order = {
       id: rng.id(), number, orderNumber: number, storeId: d.store.id, registerSessionId: undefined,
       createdAt: new Date(d.t).toISOString(), status: 'completed', currency: o.orgCurrency,
       subtotalMinor: quoted.totals.subtotalMinor, discountMinor: quoted.totals.discountMinor, taxMinor: quoted.totals.taxMinor,
@@ -86,6 +95,20 @@ export function generateOrders(o: GenerateOrdersOptions): Order[] {
       cashier: rng.pick(o.cashiers), paymentMethods: quoted.appliedPayments.map((p) => p.method), lines,
       payments: quoted.appliedPayments.map((p) => ({ id: rng.id(), method: p.method, amountMinor: p.amountMinor, changeMinor: p.changeMinor, reference: p.reference, confirmedBy: 'cashier' as const })),
     };
+    if (o.returnRate && rng.next() < o.returnRate) applyReturn(order, rng);
+    return order;
   });
   return orders.reverse();
+}
+
+/** Marks an order as returned the way the demo service does: returnedQuantity on lines, status, and a negative refund payment. */
+function applyReturn(order: Order, rng: Rng): void {
+  const eligible = order.lines.filter((l) => !l.serials?.length && !l.bundleComponents?.length && (l.quantityScale ?? 1) === 1);
+  if (!eligible.length) return;
+  const everyLine = eligible.length === order.lines.length && rng.next() < 0.5;
+  for (const l of everyLine ? eligible : [rng.pick(eligible)]) l.returnedQuantity = everyLine ? l.quantity : rng.int(1, l.quantity);
+  const refund = order.lines.reduce((n, l) => n + Math.round(l.totalMinor * (l.returnedQuantity ?? 0) / l.quantity), 0);
+  if (refund <= 0) { for (const l of order.lines) l.returnedQuantity = 0; return; }
+  order.status = order.lines.every((l) => (l.returnedQuantity ?? 0) >= l.quantity) ? 'returned' : 'partially_returned';
+  order.payments.push({ id: rng.id(), method: order.payments[0]!.method, amountMinor: -refund, confirmedBy: 'cashier' });
 }

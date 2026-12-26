@@ -42,7 +42,7 @@ export const mallProfile: DemoProfile = {
     const range: Record<string, Product[]> = { [stores[0].id]: fashion, [stores[1].id]: kiosk, [stores[2].id]: beautyItems };
     const cheap = (list: Product[]) => list.map((p) => p.variants[0]!);
     const orders = generateOrders({
-      rng, now: historyEnd(now), count: 419, days: 90, stores, registers, products, customers, cashiers: ['Arjun', 'Farah'], orgCurrency: 'INR',
+      rng, now: historyEnd(now), count: 419, days: 90, stores, registers, products, customers, cashiers: ['Arjun', 'Farah'], orgCurrency: 'INR', returnRate: 0.06,
       tenderMix: [
         [['cash'], 2], [['manual_upi'], 3], [['external_card'], 2],
         [['cash', 'manual_upi'], 2], [['manual_upi', 'external_card'], 2], [['cash', 'external_card'], 1],

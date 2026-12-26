@@ -23,11 +23,12 @@ describe('Orchid Square Mall profile', () => {
     }
   });
   it('lets at least a quarter of shoppers split the bill across two tenders that add up', () => {
-    const split = seed.orders.filter((o) => o.payments.length === 2);
+    const paid = (o: (typeof seed.orders)[number]) => o.payments.filter((p) => p.amountMinor > 0);
+    const split = seed.orders.filter((o) => paid(o).length === 2);
     expect(split.length / seed.orders.length).toBeGreaterThanOrEqual(0.25);
     for (const o of split) {
-      expect(new Set(o.payments.map((p) => p.method)).size).toBe(2);
-      expect(o.payments.reduce((n, p) => n + p.amountMinor - (p.changeMinor ?? 0), 0)).toBe(o.totalMinor);
+      expect(new Set(paid(o).map((p) => p.method)).size).toBe(2);
+      expect(paid(o).reduce((n, p) => n + p.amountMinor - (p.changeMinor ?? 0), 0)).toBe(o.totalMinor);
     }
   });
   it('has stock for every stock-tracked variant in every store, and different ranges sell in different stores', () => {

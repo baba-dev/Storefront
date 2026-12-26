@@ -89,6 +89,7 @@ export const demoControls = {
     const slug = db.profileSlug ?? 'classic';
     const profile = slug === 'classic' ? classicProfile : await loadDemoProfile(slug);
     db = fromSeed(profile.build(new Date()), slug);
+    fault = null;
     save();
   },
 };
@@ -110,6 +111,9 @@ async function run<T>(fn: () => T, perm?: Parameters<typeof can>[1]): Promise<T>
 
 const allVariants = () => db.products.flatMap((p) => p.variants.map((v) => ({ p, v })));
 const findVariant = (idv: string) => allVariants().find((x) => x.v.id === idv);
+/** Cost (or retail) of `quantity` stock units; weighted items price per `priceBasisQuantity` (e.g. per 1000 g). */
+const basisOf = (v?: { priceBasisQuantity?: number }) => v?.priceBasisQuantity ?? 1;
+const costOf = (variantId: string, quantity: number): number => { const v = findVariant(variantId)?.v; return Math.round((v?.costMinor ?? 0) * quantity / basisOf(v)); };
 const dayStart = (d: string) => new Date(`${d}T00:00:00.000Z`).getTime();
 
 function stock(storeId: string, variantId: string): InventoryItem {
@@ -122,7 +126,7 @@ function stock(storeId: string, variantId: string): InventoryItem {
   } else if (row.avgCostMinor === undefined || row.totalCostMinor === undefined) {
     const cost = v?.costMinor ?? 0;
     row.avgCostMinor = cost;
-    row.totalCostMinor = row.onHand > 0 ? row.onHand * cost : 0;
+    row.totalCostMinor = row.onHand > 0 ? costOf(variantId, row.onHand) : 0;
   }
   return row;
 }
@@ -677,6 +681,7 @@ export const demoApi: Api = {
         priceMinor: v.priceMinor, costMinor: v.costMinor ?? 0, taxRateBps: v.taxRateBps ?? 0,
         taxMode: v.taxMode ?? 'exclusive', available: v.trackStock && !v.allowBackorder ? stock(session.storeId, v.id).onHand : 1_000_000,
         trackStock: v.trackStock && !v.allowBackorder, currency: v.currency,
+        priceBasisQuantity: v.priceBasisQuantity, quantityScale: v.quantityScale, quantityStep: v.quantityStep, unit: v.unit,
       });
     }
     let quoted: ReturnType<typeof quoteSale>;
@@ -731,7 +736,7 @@ export const demoApi: Api = {
         orderCostTotal += -m.costDeltaMinor;
         itemCosts[l.id] = -m.costDeltaMinor;
       } else {
-        const c = (hit.v.costMinor ?? 0) * l.quantity;
+        const c = costOf(hit.v.id, l.quantity);
         orderCostTotal += c;
         itemCosts[l.id] = c;
       }
@@ -771,7 +776,7 @@ export const demoApi: Api = {
       line.returnedQuantity = before + rl.quantity;
       for(const id of rl.serialItemIds??[]){const s=db.serialItems!.find(s=>s.id===id)!;s.status=(rl.restock??body.restock)?'in_stock':'returned';const old=line.serials!.find(s=>s.id===id)!;old.status='returned';}
       refund += Math.round(line.totalMinor * rl.quantity / line.quantity);
-      const lineTotalCogs = orderCostRec?.items[line.id] ?? ((findVariant(line.variantId)?.v.costMinor ?? 0) * line.quantity);
+      const lineTotalCogs = orderCostRec?.items[line.id] ?? costOf(line.variantId, line.quantity);
       const rev = allocateReturnCogs(lineTotalCogs, line.quantity, before, rl.quantity);
       if (rl.restock ?? body.restock) {
         cogsReversedTotal += rev;
@@ -799,7 +804,7 @@ export const demoApi: Api = {
     const grossCogsMinor = inRange.reduce((a, o) => {
       const rec = db.orderCogs?.[o.id];
       if (rec) return a + rec.total;
-      return a + o.lines.reduce((s, l) => s + (findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity, 0);
+      return a + o.lines.reduce((s, l) => s + costOf(l.variantId, l.quantity), 0);
     }, 0);
     const restockedCogsMinor = (db.returnCogs?.[p.storeId] ?? [])
       .filter((r) => new Date(r.createdAt).getTime() >= startMs && new Date(r.createdAt).getTime() < endMs)
@@ -815,7 +820,7 @@ export const demoApi: Api = {
     for (const o of inRange) {
       const d = o.createdAt.slice(0, 10);
       const cur = byDayMap.get(d) ?? { amountMinor: 0, cogsMinor: 0 };
-      const c = db.orderCogs?.[o.id]?.total ?? o.lines.reduce((s, l) => s + (findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity, 0);
+      const c = db.orderCogs?.[o.id]?.total ?? o.lines.reduce((s, l) => s + costOf(l.variantId, l.quantity), 0);
       cur.amountMinor += o.totalMinor;
       cur.cogsMinor += c;
       byDayMap.set(d, cur);
@@ -842,7 +847,7 @@ export const demoApi: Api = {
         cur.quantity += l.quantity;
         cur.revenueMinor += l.totalMinor;
         cur.taxMinor += l.taxMinor;
-        cur.cogsMinor += db.orderCogs?.[o.id]?.items[l.id] ?? ((findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity);
+        cur.cogsMinor += db.orderCogs?.[o.id]?.items[l.id] ?? (costOf(l.variantId, l.quantity));
         map.set(l.variantId, cur);
       }
     }
@@ -865,7 +870,7 @@ export const demoApi: Api = {
         const cat = db.categories.find((c) => c.id === found?.p.categoryId);
         const totalCostMinor = s.totalCostMinor ?? 0;
         const priceMinor = found?.v.priceMinor ?? 0;
-        const retailValueMinor = s.onHand * priceMinor;
+        const retailValueMinor = Math.round(s.onHand * priceMinor / basisOf(found?.v));
         return {
           storeId: i.storeId,
           storeName: store?.name ?? 'Store',

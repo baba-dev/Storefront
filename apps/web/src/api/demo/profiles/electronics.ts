@@ -13,10 +13,11 @@ const luhnDigit = (body: string) => {
 export const electronicsProfile: DemoProfile = {
   slug: 'electronics',
   checklist: [
-    'Scan or type an IMEI from Inventory, then Serials: the exact unit joins the cart',
-    'Open a sold phone from Orders and check when its warranty ends',
+    'Open Inventory, then Product tracking, then Serials & IMEI: copy an in-stock IMEI and scan or type it at the register to sell that exact unit',
+    'In Serials & IMEI, find a sold unit and read when its warranty ends',
     'Sell the "Phone starter pack" bundle: case, charger and screen guard for one price',
   ],
+
   build(now) {
     const gen = idGen(7), rng = mulberry32(136);
     const cats = makeCategories(gen, ['Phones', 'Computers', 'TV & audio', 'Accessories']);
@@ -66,7 +67,7 @@ export const electronicsProfile: DemoProfile = {
     const serialVariants = products.slice(0, serialSpecs.length).map((p) => p.variants[0]!);
     const plainVariants = products.slice(serialSpecs.length).filter((p) => !p.variants[0]!.isBundle).map((p) => p.variants[0]!);
     const orders = generateOrders({
-      rng, now: historyEnd(now), count: 136, days: 90, stores: [store], registers, products, customers, cashiers: ['Dev', 'Rhea'], orgCurrency: 'INR',
+      rng, now: historyEnd(now), count: 136, days: 90, stores: [store], registers, products, customers, cashiers: ['Dev', 'Rhea'], orgCurrency: 'INR', returnRate: 0.06,
       tenderMix: [[['cash'], 1], [['manual_upi'], 3], [['external_card'], 5]], bundles, serialItems,
       basket: (r) => {
         const lines: { variantId: string; quantity: number; serialItemIds?: string[] }[] = [];

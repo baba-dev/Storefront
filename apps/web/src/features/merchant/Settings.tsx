@@ -1,3 +1,4 @@
+import { resetDemoShop } from '../../state/demo-reset';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { parseSettingsTab } from '../onboarding/progress';
@@ -373,6 +374,7 @@ function Appearance() {
 
 function DemoTools() {
   const { refresh, me } = useSession();
+  const qc = useQueryClient();
   const toast = useToast();
   const [outage, setOutage] = useState(false);
   const [controls, setControls] = useState<Awaited<ReturnType<typeof loadDemoControls>> | null>(null);
@@ -385,7 +387,7 @@ function DemoTools() {
         <Field label="Act as role"><Select value={me?.role ?? 'owner'} onChange={async (e) => { controls.setRole(e.target.value as StorefrontRole); await refresh(); toast.show(`Now acting as ${e.target.value}`); }}>{roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</Select></Field>
         <Switch checked={outage} onChange={(e) => { controls.setOutage(e.target.checked); setOutage(e.target.checked); }} label="Simulate a server outage (503)" />
         <div className="row"><Button variant="secondary" onClick={() => { const v = controls.firstSingleUnitVariant(); if (v) { controls.sellOutside(v, 1); toast.show('Another register just sold the last unit.'); } else toast.show('No single-unit items left.'); }}>Simulate last unit sold elsewhere</Button>
-          <Button variant="danger-quiet" onClick={async () => { await controls.reset(); toast.show('Demo data reset — reloading'); setTimeout(() => window.location.assign('/pos'), 400); }}>Reset demo data</Button></div>
+          <Button variant="danger-quiet" onClick={async () => { await resetDemoShop({ queryClient: qc, refresh }); toast.show('Demo data reset — reloading'); setTimeout(() => window.location.assign('/pos'), 400); }}>Reset demo data</Button></div>
       </div>
     </Panel>
   );

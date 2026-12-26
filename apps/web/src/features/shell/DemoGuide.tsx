@@ -6,11 +6,11 @@ import { Lightbulb } from 'lucide-react';
 import { loadDemoControls } from '../../api';
 import { loadDemoProfile } from '../../api/demo/profiles';
 import { useSession } from '../../state/session';
-import { useCart } from '../../state/cart';
+import { resetDemoShop } from '../../state/demo-reset';
 
 /** Banner button: what to try in this demo shop, plus reset and switch. Demo mode only. */
 export function DemoGuide() {
-  const { signOut } = useSession();
+  const { signOut, refresh } = useSession();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -26,15 +26,14 @@ export function DemoGuide() {
   const reset = async () => {
     setBusy(true);
     try {
-      await (await loadDemoControls()).reset();
-      useCart.getState().clear();
-      queryClient.clear();
+      await resetDemoShop({ queryClient, refresh });
       setOpen(false);
       toast.show('Demo shop reset');
       navigate('/pos');
     } finally { setBusy(false); }
   };
-  const switchShop = async () => { await signOut({ discardUnsynced: true }); navigate('/demo'); };
+  // A full load of the picker: after sign-out the protected shell would otherwise redirect to /signin first.
+  const switchShop = async () => { await signOut({ discardUnsynced: true }); window.location.assign('/demo'); };
 
   return (
     <>

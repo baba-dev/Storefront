@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { demoApi, demoControls } from '../../api/demo/service';
 import { useCart } from '../../state/cart';
 
-const session = vi.hoisted(() => ({ mode: 'demo', signOut: vi.fn(async (_o?: unknown) => ({ blocked: 0 })) }));
+const session = vi.hoisted(() => ({ mode: 'demo', signOut: vi.fn(async (_o?: unknown) => ({ blocked: 0 })), refresh: vi.fn(async () => {}) }));
 vi.mock('../../state/session', () => ({ useSession: () => session }));
 
 import { DemoBanner } from './AppShell';
@@ -50,13 +50,18 @@ describe('DemoGuide', () => {
     expect(useCart.getState().lines).toHaveLength(0);
     expect(demoControls.profileSlug()).toBe('classic');
   });
-  it('switches shop by leaving the demo and going to the picker', async () => {
-    const user = userEvent.setup();
-    wrap(<DemoGuide />);
-    await user.click(screen.getByRole('button', { name: 'Try this' }));
-    await user.click(await screen.findByRole('button', { name: 'Switch demo shop' }));
-    expect(session.signOut).toHaveBeenCalledWith({ discardUnsynced: true });
-    expect(await screen.findByText('PICKER PAGE')).toBeTruthy();
+  it('switches shop by signing out, then loading the picker fresh so sign-in cannot win the redirect', async () => {
+    const assign = vi.fn();
+    const real = window.location;
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...real, assign } });
+    try {
+      const user = userEvent.setup();
+      wrap(<DemoGuide />);
+      await user.click(screen.getByRole('button', { name: 'Try this' }));
+      await user.click(await screen.findByRole('button', { name: 'Switch demo shop' }));
+      expect(session.signOut).toHaveBeenCalledWith({ discardUnsynced: true });
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/demo'));
+    } finally { Object.defineProperty(window, 'location', { configurable: true, value: real }); }
   });
 });
 

@@ -56,5 +56,13 @@ describe('Green Basket Grocers profile', () => {
       const hit = await demoApi.findVariantByCode(code, store.id);
       expect(hit).toMatchObject({ id: v.id, selectedQuantity: 750 });
     });
+    it('sells 750 g of a weighted item at the per-kg price', async () => {
+      const v = weighted[0]!;
+      const register = (await demoApi.listRegisters())[0]!;
+      const session = await demoApi.openSession({ registerId: register.id, openingCashMinor: 0 });
+      const receipt = await demoApi.checkout({ registerSessionId: session.id, idempotencyKey: crypto.randomUUID(), lines: [{ variantId: v.id, quantity: 750 }], tender: { method: 'cash', amountMinor: 1_000_000 } });
+      expect(receipt.order.totalMinor).toBe(Math.round(v.priceMinor * 0.75) + receipt.order.taxMinor);
+      expect(receipt.order.status).toBe('completed');
+    });
   });
 });

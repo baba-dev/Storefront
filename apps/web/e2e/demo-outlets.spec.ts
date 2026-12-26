@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { electronicsProfile } from '../src/api/demo/profiles/electronics';
+import { toysProfile } from '../src/api/demo/profiles/toys';
 import { createMockApi } from './fixtures/mock-api';
 import { openShift, scan } from './helpers';
 
@@ -98,6 +99,20 @@ test.describe('highlights work at the register', () => {
     await scan(page, ean13('20' + '10001' + '00750'));
     await expect(page.getByTestId('cart-line')).toHaveCount(1);
     await expect(page.getByTestId('cart-line')).toContainText('Tomato');
+    await page.getByTestId('pay').click();
+    await page.getByTestId('charge').click();
+    await expect(page.getByTestId('receipt').getByText('DEMO — NOT A REAL SALE')).toBeVisible();
+    await expect(page.getByTestId('receipt')).toContainText('₹30.00');
+  });
+
+  test('toys: a product barcode is never ambiguous', async ({ page }) => {
+    const kite = toysProfile.build(new Date()).products.find((p) => p.name === 'Kite')!.variants[0]!;
+    await openDemo(page, 'toys');
+    await openShift(page);
+    await scan(page, kite.barcode!);
+    await expect(page.getByTestId('cart-line')).toHaveCount(1);
+    await expect(page.getByTestId('cart-line')).toContainText('Kite');
+    await expect(page.getByText(/Ambiguous barcode/)).toHaveCount(0);
   });
 
   test('pharmacy: the batch register shows the quarantined expired lot', async ({ page }) => {
@@ -146,5 +161,27 @@ test.describe('switching and resetting', () => {
     await page.getByRole('button', { name: 'Reset demo shop' }).click();
     await expect(page.getByText('Demo shop reset')).toBeVisible();
     expect(await seededOrderCount(page)).toBe(214);
+  });
+
+  test('reset empties a cart left behind and lands back on the register', async ({ page }) => {
+    await openDemo(page, 'toys');
+    await openShift(page);
+    await scan(page, 'SVC-WRAP');
+    await expect(page.getByTestId('cart-line')).toHaveCount(1);
+    await page.getByRole('link', { name: 'Sales & orders' }).click();
+    await page.getByRole('button', { name: 'Try this' }).click();
+    await page.getByRole('button', { name: 'Reset demo shop' }).click();
+    await expect(page.getByText('Demo shop reset')).toBeVisible();
+    await openShift(page);
+    await expect(page.getByTestId('cart-line')).toHaveCount(0);
+  });
+
+  test('switch demo shop lands on the picker, not the sign-in page', async ({ page }) => {
+    await openDemo(page, 'toys');
+    await page.getByRole('button', { name: 'Try this' }).click();
+    await page.getByRole('button', { name: 'Switch demo shop' }).click();
+    await expect(page).toHaveURL(/\/demo$/);
+    await expect(page.getByRole('heading', { name: 'Try a demo shop' })).toBeVisible();
+    await expect(page.locator('ul[aria-label="Demo shops"] a')).toHaveCount(5);
   });
 });

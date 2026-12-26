@@ -9,10 +9,11 @@ const R = (rupees: number) => rupees * 100;
 export const pharmacyProfile: DemoProfile = {
   slug: 'pharmacy',
   checklist: [
-    'Open Inventory, then Batches: find the quarantined lot that has already expired',
-    'Find the lot that expires within a month and sell from it first',
-    'Sell a strip of paracetamol: the sale draws from the batch with the soonest expiry',
+    'Open Inventory, then Product tracking, then Batches & expiry: find the quarantined lot that has already expired',
+    'Check "Expired / next 30 days": one lot is close to running out of date',
+    'Press Quarantine or Activate on a lot to see its status change',
   ],
+
   build(now) {
     const gen = idGen(6), rng = mulberry32(204);
     const cats = makeCategories(gen, ['Pain & fever', 'Cold & allergy', 'Digestive', 'Vitamins', 'First aid', 'Personal care']);
@@ -63,7 +64,7 @@ export const pharmacyProfile: DemoProfile = {
     }
     const sellable = products.flatMap((p) => p.variants);
     const orders = generateOrders({
-      rng, now: historyEnd(now), count: 204, days: 90, stores: [store], registers, products, customers, cashiers: ['Sunita', 'Dr. Iqbal'], orgCurrency: 'INR',
+      rng, now: historyEnd(now), count: 204, days: 90, stores: [store], registers, products, customers, cashiers: ['Sunita', 'Dr. Iqbal'], orgCurrency: 'INR', returnRate: 0.06,
       tenderMix: [[['cash'], 3], [['manual_upi'], 5], [['external_card'], 2]],
       basket: (r) => Array.from({ length: r.int(1, 4) }, () => ({ variantId: r.pick(sellable).id, quantity: r.int(1, 3) })),
     });

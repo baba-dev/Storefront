@@ -42,10 +42,14 @@ export type VariantSpec = { name?: string; sku: string; price: number; cost?: nu
 /** Prices are given in minor units (paise). */
 export function makeProduct(gen: () => string, barcodeBase: string, name: string, categoryId: string, specs: VariantSpec[], description = ''): Product {
   const productId = gen();
-  const variants: Variant[] = specs.map(({ name: vName, sku, price, cost, tax, ...extra }, i) => ({
-    id: gen(), productId, name: vName ?? 'Default', sku, barcode: ean13(`${barcodeBase}${String(Number(sku.replace(/\D/g, '').slice(-4) || i)).padStart(4, '0')}`.slice(0, 12).padEnd(12, '0')),
-    priceMinor: price, costMinor: cost ?? Math.round(price * 0.55), currency: 'INR', taxRateBps: tax ?? 1800, trackStock: true, allowBackorder: false, ...extra,
-  }));
+  const variants: Variant[] = specs.map(({ name: vName, sku, price, cost, tax, ...extra }) => {
+    const id = gen();
+    // The item part of the EAN is the variant's own sequence number, so no two products share a code.
+    return {
+      id, productId, name: vName ?? 'Default', sku, barcode: ean13(`${barcodeBase}${id.slice(-8)}`),
+      priceMinor: price, costMinor: cost ?? Math.round(price * 0.55), currency: 'INR', taxRateBps: tax ?? 1800, trackStock: true, allowBackorder: false, ...extra,
+    };
+  });
   return { id: productId, name, categoryId, description, imageUrl: null, active: true, variants };
 }
 
