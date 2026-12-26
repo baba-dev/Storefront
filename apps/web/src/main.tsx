@@ -5,4 +5,7 @@ import { showLoadFailure } from './boot-failure';
  * everything else keeps the original application entry (app-entry.tsx).
  */
 const isShop = window.location.pathname === '/shop' || window.location.pathname.startsWith('/shop/');
-void (isShop ? import('./shop/entry') : import('./app-entry')).catch(() => showLoadFailure());
+// Two separate statements on purpose: when both dynamic imports sit inside one ternary, Vite emits a single preload
+// list for the whole expression, so the shop would preload the register bundle (and Dexie) and miss its own CSS.
+if (isShop) void import('./shop/entry').catch(() => showLoadFailure());
+else void import('./app-entry').catch(() => showLoadFailure());

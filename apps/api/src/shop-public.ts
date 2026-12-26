@@ -27,14 +27,17 @@ export function stockState(trackStock:boolean,onHand:number,lowThreshold:number)
 const publicCache=(c:ApiContext)=>c.header('Cache-Control',CATALOG_CACHE);
 type ProductRow={id:string;name:string;description:string|null;categoryId:string|null;imageId:string|null};
 type VariantRow=SellableRow&{id:string;productId:string;name:string;priceMinor:number;taxMode:'inclusive'|'exclusive';taxRateBps:number;trackStock:number;onHand:number};
-async function loadProducts(c:ApiContext,shop:Awaited<ReturnType<typeof resolveShop>>,opts:{id?:string;q?:string;category?:string;limit:number;offset:number}){
+async function loadProducts(c:ApiContext,shop:Awaited<ReturnType<typeof resolveShop>>,opts:{id?:string;q?:string;category?:string;sort?:string;limit:number;offset:number}){
+ // ORDER BY comes from this fixed allow-list, never from request text.
+ const fromPrice='(SELECT MIN(v.price_minor) FROM variants v WHERE v.product_id=p.id AND v.organization_id=p.organization_id)';
+ const orderBy=opts.sort==='price_asc'?fromPrice+',p.name,p.id':opts.sort==='price_desc'?fromPrice+' DESC,p.name,p.id':opts.sort==='new'?'p.created_at DESC,p.name,p.id':'COALESCE(p.shop_sort,2147483647),p.name,p.id';
  const like='%'+(opts.q??'').replaceAll('\\','\\\\').replaceAll('%','\\%').replaceAll('_','\\_')+'%';
  const rows=await c.env.DB.prepare(`SELECT p.id,p.name,COALESCE(p.shop_description,p.description) AS description,p.category_id AS categoryId,m.id AS imageId
   FROM products p LEFT JOIN media_assets m ON m.id=p.image_asset_id AND m.organization_id=p.organization_id
   WHERE p.organization_id=? AND p.status='active' AND p.shop_visible=1
   AND EXISTS(SELECT 1 FROM variants v WHERE v.product_id=p.id AND v.organization_id=p.organization_id)
   AND (?='' OR p.id=?) AND (?='' OR p.category_id=?) AND (?='' OR p.name LIKE ? ESCAPE '\\')
-  ORDER BY COALESCE(p.shop_sort,2147483647),p.name,p.id LIMIT ? OFFSET ?`)
+  ORDER BY ${orderBy} LIMIT ? OFFSET ?`)
   .bind(shop.organizationId,opts.id??'',opts.id??'',opts.category??'',opts.category??'',opts.q??'',like,opts.limit+1,opts.offset).all<ProductRow>();
  const page=rows.results.slice(0,opts.limit);
  const variants=new Map<string,VariantRow[]>();
@@ -78,7 +81,7 @@ shopPublic.get('/shop/categories',async c=>{
 shopPublic.get('/shop/products',async c=>{
  const shop=await resolveShop(c);
  const limit=pageLimit(c.req.query('limit')),offset=Math.max(0,Number.parseInt(c.req.query('cursor')??'0',10)||0);
- const {products,hasMore}=await loadProducts(c,shop,{q:(c.req.query('q')??'').slice(0,80).trim(),category:(c.req.query('category')??'').slice(0,64),limit,offset});
+ const {products,hasMore}=await loadProducts(c,shop,{q:(c.req.query('q')??'').slice(0,80).trim(),category:(c.req.query('category')??'').slice(0,64),sort:c.req.query('sort'),limit,offset});
  publicCache(c);
  return c.json({data:products,page:{cursor:hasMore?String(offset+limit):null}});
 });

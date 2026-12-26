@@ -42,7 +42,9 @@ function parse<T>(schema: Schema<T>, value: unknown): T {
 }
 const dataOf = (payload: unknown): unknown => (payload && typeof payload === 'object' ? (payload as { data?: unknown }).data : undefined);
 
-export type ProductQuery = { q?: string; category?: string; limit?: number; cursor?: string };
+export type ProductSort = 'price_asc' | 'price_desc' | 'new';
+export const PRODUCT_SORTS: readonly ProductSort[] = ['price_asc', 'price_desc', 'new'];
+export type ProductQuery = { q?: string; category?: string; sort?: ProductSort; limit?: number; cursor?: string };
 
 export const shopApi = {
   async config(signal?: AbortSignal): Promise<ShopConfig> {
@@ -55,6 +57,7 @@ export const shopApi = {
     const query = new URLSearchParams();
     if (params.q) query.set('q', params.q);
     if (params.category) query.set('category', params.category);
+    if (params.sort) query.set('sort', params.sort);
     if (params.limit) query.set('limit', String(params.limit));
     if (params.cursor) query.set('cursor', params.cursor);
     const qs = query.toString();

@@ -1,0 +1,93 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { ShopConfig, ShopProduct } from '@storefront/contracts';
+import { useCart } from '../cart';
+import { ShopConfigContext } from '../shop-context';
+import { ProductCard } from './ProductCard';
+import { StockBadge } from './StockBadge';
+
+const config: ShopConfig = { name: 'Shop', currency: 'INR', deliveryFeeMinor: 0, freeDeliveryOverMinor: null, pickupEnabled: true, codEnabled: true, upiEnabled: false, contactText: '', policyText: '' };
+const V1 = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
+const V2 = '1c0f6a64-6f1e-4b8e-8f5b-0d7f0a5b0c11';
+const P1 = '5a4f3b52-0a43-4b1d-9b7b-3a1c3a8a7d22';
+
+const variant = (over: Partial<ShopProduct['variants'][number]> = {}): ShopProduct['variants'][number] =>
+  ({ id: V1, name: 'Red', priceMinor: 249900, taxMode: 'inclusive', taxRateBps: 0, stock: 'in_stock', sellable: true, ...over });
+const product = (over: Partial<ShopProduct> = {}): ShopProduct =>
+  ({ id: P1, name: 'Wooden train', description: null, categoryId: null, imageUrl: null, currency: 'INR', fromPriceMinor: 249900, variants: [variant()], ...over });
+
+function show(p: ShopProduct) {
+  return render(<MemoryRouter><ShopConfigContext.Provider value={config}><ProductCard product={p} /></ShopConfigContext.Provider></MemoryRouter>);
+}
+beforeEach(() => useCart.setState({ lines: [] }));
+
+describe('StockBadge', () => {
+  it.each([['in_stock', 'In stock'], ['low', 'Only a few left'], ['out', 'Out of stock']] as const)('%s reads "%s" and never shows a number', (stock, text) => {
+    const { container } = render(<StockBadge stock={stock} />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/\d/);
+  });
+});
+
+describe('ProductCard', () => {
+  it('shows the name, a "from" price formatted from minor units, and the stock badge', () => {
+    show(product({ variants: [variant(), variant({ id: V2, name: 'Blue', priceMinor: 299900 })] }));
+    expect(screen.getByRole('link', { name: 'Wooden train' })).toHaveAttribute('href', `/p/${P1}`);
+    expect(screen.getByText(/from/i).parentElement).toHaveTextContent('₹2,499.00');
+    expect(screen.getByText('In stock')).toBeInTheDocument();
+  });
+
+  it('shows a plain price when there is a single variant', () => {
+    show(product());
+    expect(screen.queryByText('from')).toBeNull();
+    expect(screen.getByText('₹2,499.00')).toBeInTheDocument();
+  });
+
+  it('uses a lazy, sized image when there is one and a decorative placeholder when not', () => {
+    const { container, unmount } = show(product({ imageUrl: '/api/v1/shop/media/x' }));
+    const img = container.querySelector('img')!;
+    expect(img).toHaveAttribute('loading', 'lazy');
+    expect(img).toHaveAttribute('decoding', 'async');
+    expect(img).toHaveAttribute('width');
+    expect(img).toHaveAttribute('height');
+    unmount();
+    const again = show(product());
+    expect(again.container.querySelector('img')).toBeNull();
+    expect(again.container.querySelector('.shop-card-ph')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('adds the variant to the cart and announces it politely', async () => {
+    show(product());
+    await userEvent.click(screen.getByRole('button', { name: 'Add to cart Wooden train' }));
+    expect(useCart.getState().lines).toEqual([{ variantId: V1, quantity: 1 }]);
+    expect(screen.getByRole('status')).toHaveTextContent('Added Wooden train to cart');
+  });
+
+  it('shows "Available in store" and no add button for a non-sellable variant', () => {
+    show(product({ variants: [variant({ sellable: false })] }));
+    expect(screen.getByText('Available in store')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('disables add with aria-disabled and says why when out of stock', async () => {
+    show(product({ variants: [variant({ stock: 'out' })] }));
+    const add = screen.getByRole('button', { name: 'Add to cart Wooden train' });
+    expect(add).toHaveAttribute('aria-disabled', 'true');
+    expect(add).toHaveAccessibleDescription(/out of stock/i);
+    await userEvent.click(add);
+    expect(useCart.getState().lines).toEqual([]);
+  });
+
+  it('links to the product page to choose when there are several variants', () => {
+    show(product({ variants: [variant(), variant({ id: V2, name: 'Blue', priceMinor: 299900 })] }));
+    expect(screen.queryByRole('button', { name: /Add/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Choose options for Wooden train' })).toHaveAttribute('href', `/p/${P1}`);
+  });
+
+  it('flags tax-exclusive prices honestly', () => {
+    show(product({ variants: [variant({ taxMode: 'exclusive', taxRateBps: 1800 })] }));
+    expect(screen.getByText('+ tax')).toBeInTheDocument();
+  });
+});

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShopApp } from './ShopApp';
@@ -27,8 +27,10 @@ describe('ShopApp shell', () => {
     expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveAttribute('href', '#shop-main');
     expect(screen.getByRole('main')).toBeInTheDocument();
     expect(screen.getByRole('search')).toBeInTheDocument();
-    expect(screen.getByText('Call 98765')).toBeInTheDocument();
-    expect(screen.getByText('No returns on opened puzzles.')).toBeInTheDocument();
+    // The home page repeats contact and policy text in the hero and strip, so assert the footer's copy specifically.
+    const footer = within(screen.getByRole('contentinfo'));
+    expect(footer.getByText('Call 98765')).toBeInTheDocument();
+    expect(footer.getByText('No returns on opened puzzles.')).toBeInTheDocument();
     expect(document.title).toContain('Fundoo Toys');
   });
 
