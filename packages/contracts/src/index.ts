@@ -61,3 +61,4 @@ export * from './api';
 
 export * from './receipts';
 export * from './scans';
+export * from './shop';

@@ -1,0 +1,113 @@
+import { z } from 'zod';
+
+const idSchema = z.string().uuid();
+const currencySchema = z.string().regex(/^[A-Z]{3}$/);
+
+const plain = (limit: number) => z.string().trim().max(limit).regex(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$/);
+
+export const shopStockStateSchema = z.enum(['in_stock', 'low', 'out']);
+export type ShopStockState = z.infer<typeof shopStockStateSchema>;
+
+export const shopVariantSchema = z.object({
+  id: idSchema,
+  name: z.string(),
+  priceMinor: z.number().int().nonnegative().safe(),
+  stock: shopStockStateSchema,
+  sellable: z.boolean(),
+});
+export type ShopVariant = z.infer<typeof shopVariantSchema>;
+
+export const shopProductSchema = z.object({
+  id: idSchema,
+  name: z.string(),
+  description: z.string().nullable(),
+  categoryId: idSchema.nullable(),
+  imageUrl: z.string().nullable(),
+  currency: currencySchema,
+  fromPriceMinor: z.number().int().nonnegative().safe(),
+  variants: z.array(shopVariantSchema),
+});
+export type ShopProduct = z.infer<typeof shopProductSchema>;
+
+export const shopConfigSchema = z.object({
+  name: z.string(),
+  currency: currencySchema,
+  deliveryFeeMinor: z.number().int().nonnegative().safe(),
+  freeDeliveryOverMinor: z.number().int().nonnegative().safe().nullable(),
+  pickupEnabled: z.boolean(),
+  codEnabled: z.boolean(),
+  upiEnabled: z.boolean(),
+  contactText: z.string(),
+  policyText: z.string(),
+});
+export type ShopConfig = z.infer<typeof shopConfigSchema>;
+
+export const shopFulfilmentSchema = z.enum(['delivery', 'pickup']);
+export const shopPaymentPreferenceSchema = z.enum(['upi', 'cod', 'pickup']);
+export type ShopFulfilment = z.infer<typeof shopFulfilmentSchema>;
+export type ShopPaymentPreference = z.infer<typeof shopPaymentPreferenceSchema>;
+
+export const shopOrderItemRequestSchema = z.object({
+  variantId: idSchema,
+  quantity: z.number().int().min(1).max(20),
+});
+
+export const shopAddressSchema = z.object({
+  line1: plain(120).pipe(z.string().min(1)),
+  line2: plain(120).optional(),
+  city: plain(80).pipe(z.string().min(1)),
+  state: plain(80).optional(),
+  pincode: plain(12).pipe(z.string().min(1)),
+});
+export type ShopAddress = z.infer<typeof shopAddressSchema>;
+
+// Only variantId + quantity are accepted per line: the server owns price, fee, tax and stock.
+export const shopOrderRequestSchema = z.object({
+  idempotencyKey: idSchema,
+  items: z.array(shopOrderItemRequestSchema).min(1).max(30),
+  fulfilment: shopFulfilmentSchema,
+  paymentPreference: shopPaymentPreferenceSchema,
+  customer: z.object({
+    name: plain(80).pipe(z.string().min(1)),
+    phone: z.string().regex(/^\+?[0-9 ]{7,15}$/),
+    email: z.string().trim().max(120).email().optional(),
+  }),
+  address: shopAddressSchema.optional(),
+  // Honeypot: real shoppers leave it empty.
+  website: z.string().max(200).optional(),
+}).superRefine((v, ctx) => {
+  if (v.fulfilment === 'delivery' && !v.address) {
+    ctx.addIssue({ code: 'custom', path: ['address'], message: 'Address is required for delivery.' });
+  }
+});
+export type ShopOrderRequest = z.infer<typeof shopOrderRequestSchema>;
+
+export const shopOrderStatusValueSchema = z.enum(['new', 'confirmed', 'packed', 'shipped', 'ready', 'completed', 'cancelled']);
+export const shopPaymentStateSchema = z.enum(['awaiting', 'confirmed']);
+export type ShopOrderStatusValue = z.infer<typeof shopOrderStatusValueSchema>;
+export type ShopPaymentState = z.infer<typeof shopPaymentStateSchema>;
+
+export const shopOrderPlacedSchema = z.object({
+  code: z.string(),
+  statusToken: z.string(),
+  totalMinor: z.number().int().nonnegative().safe(),
+  deliveryFeeMinor: z.number().int().nonnegative().safe(),
+  paymentPreference: shopPaymentPreferenceSchema,
+  upiUri: z.string().nullable(),
+});
+export type ShopOrderPlaced = z.infer<typeof shopOrderPlacedSchema>;
+
+export const shopOrderStatusSchema = z.object({
+  code: z.string(),
+  status: shopOrderStatusValueSchema,
+  paymentState: shopPaymentStateSchema,
+  fulfilment: shopFulfilmentSchema,
+  items: z.array(z.object({
+    name: z.string(),
+    quantity: z.number().int().positive(),
+    lineTotalMinor: z.number().int().nonnegative().safe(),
+  })),
+  totalMinor: z.number().int().nonnegative().safe(),
+  deliveryFeeMinor: z.number().int().nonnegative().safe(),
+});
+export type ShopOrderStatus = z.infer<typeof shopOrderStatusSchema>;
