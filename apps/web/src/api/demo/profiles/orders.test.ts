@@ -52,4 +52,8 @@ describe('generateOrders', () => {
     const orders = generateOrders(base({ count: 200 }));
     expect(new Set(orders.map((o) => o.storeId))).toEqual(new Set(['s1', 's2']));
   });
+  it('hands the order\'s store to the basket so shops can sell different ranges', () => {
+    const orders = generateOrders(base({ count: 60, basket: (_r, store) => [{ variantId: store.id === 's1' ? 'v1' : 'v2', quantity: 1 }] }));
+    for (const o of orders) expect(o.lines.map((l) => l.variantId)).toEqual([o.storeId === 's1' ? 'v1' : 'v2']);
+  });
 });

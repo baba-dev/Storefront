@@ -9,7 +9,7 @@ export type GenerateOrdersOptions = {
   stores: Store[]; registers: Register[]; products: Product[]; customers: Customer[]; cashiers: string[]; orgCurrency: string;
   /** Weighted choice of tender methods; more than one method means a split payment. At most one `cash`. */
   tenderMix: [TenderMethod[], number][];
-  basket: (rng: Rng) => BasketLine[];
+  basket: (rng: Rng, store: Store) => BasketLine[];
   /** Optional snapshots so receipts and returns show bundle components and serial/IMEI units. */
   bundles?: BundleDefinition[];
   serialItems?: SerialItem[];
@@ -46,7 +46,7 @@ export function generateOrders(o: GenerateOrdersOptions): Order[] {
     .sort((a, b) => a.t - b.t);
   const orders = drafts.map((d, i): Order => {
     const merged = new Map<string, BasketLine>();
-    for (const l of o.basket(rng)) {
+    for (const l of o.basket(rng, d.store)) {
       const prior = merged.get(l.variantId);
       merged.set(l.variantId, prior ? { ...prior, quantity: prior.quantity + l.quantity, serialItemIds: [...(prior.serialItemIds ?? []), ...(l.serialItemIds ?? [])] } : { ...l });
     }

@@ -3,7 +3,7 @@ import type { DemoSlug } from './profiles/types';
 import { demoApi, demoControls } from './service';
 
 /** Grows as each outlet lands; the last task makes this the full list. */
-const SLUGS: DemoSlug[] = ['toys', 'grocers'];
+const SLUGS: DemoSlug[] = ['toys', 'grocers', 'mall'];
 
 describe.each(SLUGS)('%s demo shop in the service', (slug) => {
   beforeEach(async () => { sessionStorage.clear(); await demoControls.loadProfile(slug); });
