@@ -24,6 +24,20 @@ Local D1 is provisioned automatically by Wrangler. For remote deployment, create
 
 See \`docs/architecture.md\` for safety boundaries, \`docs/parallel-delivery.md\` for PR ownership, \`docs/deployment.md\` for deployment instructions, and \`docs/operations/staging-readiness.md\` for staging migration approval and monitored acceptance.
 
+## Demo shops
+
+Open `/demo` to pick one of five sample shops, or link straight to one with `/demo/<slug>`. Each runs entirely in the visitor's browser: no server, no real data, and a demo banner on every screen. The banner's **Try this** button lists what to try and can reset the shop or switch to another.
+
+| Link | Shop | Orders | Highlights |
+|------|------|--------|------------|
+| `/demo/toys` | Tinker Town Toys | 214 | bundles, gift wrap service |
+| `/demo/grocers` | Green Basket Grocers | 342 | weighted produce, 11 expiry batches |
+| `/demo/mall` | Orchid Square Mall | 419 | 3 stores, split payments |
+| `/demo/pharmacy` | CareWell Pharmacy | 204 | 29 batches, one expired lot, one near-expiry lot |
+| `/demo/electronics` | Circuit City Electronics | 136 | 289 IMEI/serial units with warranty, bundles |
+
+Each shop is a seeded profile in `apps/web/src/api/demo/profiles/`. The same visitor always sees the same data, history ends yesterday evening, and expiry dates are relative to today. `/demo/classic` is the original generic demo, kept for tests and not listed.
+
 ## Scripts
 
 - \`pnpm dev:api\` — Wrangler local API on port 8787

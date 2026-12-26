@@ -41,13 +41,12 @@ function useForm<T>(submit: (e: FormEvent) => Promise<void>) {
 }
 
 export function DemoEntry() {
-  const { enterDemo } = useSession();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   return (
     <div className="stack" style={{ gap: 12 }}>
       <div className="divider">or</div>
-      <Button variant="secondary" block icon={<FlaskConical size={18} aria-hidden />} loading={busy} onClick={async () => { setBusy(true); await enterDemo(); navigate('/pos'); }}>
+      <Button variant="secondary" block icon={<FlaskConical size={18} aria-hidden />} loading={busy} onClick={() => { setBusy(true); navigate('/demo'); }}>
         Explore the demo
       </Button>
       <p className="sf-hint" style={{ textAlign: 'center' }}>Sample data in an isolated sandbox. No real sales, payments or customer data.</p>
@@ -193,7 +192,7 @@ export function Splash({ label = 'Loading Storefront' }: { label?: string }) {
 
 /** Shown when the live API cannot be reached or is not yet implemented (e.g. bootstrap 501). Never fakes a session. */
 export function ServiceUnavailable() {
-  const { error, reload, enterDemo } = useSession();
+  const { error, reload } = useSession();
   const navigate = useNavigate();
   return (
     <AuthLayout title={error?.title ?? 'Storefront is unavailable'} subtitle="We could not start a live session.">
@@ -202,7 +201,7 @@ export function ServiceUnavailable() {
       </Banner>
       <div className="stack" style={{ gap: 10 }}>
         <Button block onClick={reload}>Try again</Button>
-        <Button block variant="secondary" icon={<ShieldCheck size={18} aria-hidden />} onClick={async () => { await enterDemo(); navigate('/pos'); }}>Explore the demo instead</Button>
+        <Button block variant="secondary" icon={<ShieldCheck size={18} aria-hidden />} onClick={() => navigate('/demo')}>Explore the demo instead</Button>
       </div>
       <Panel flush><div style={{ padding: 14, fontSize: 12 }} className="muted">The demo runs entirely in your browser with sample data and is clearly labelled. It is never used for real sales.</div></Panel>
     </AuthLayout>
