@@ -1,3 +1,4 @@
+import { CounterArt } from '../../components/PageHead';
 import {useEffect,useRef,useState} from 'react';
 import {Monitor} from 'lucide-react';
 import {Button,useToast} from '@storefront/ui';
@@ -47,6 +48,6 @@ export function CustomerDisplayScreen(){
   const timer=window.setInterval(()=>{if(Date.now()-last>5000)setSnapshot(null);},1000);
   return ()=>{window.clearInterval(timer);channel.close();};
  },[]);
- return <main className="sf-customer-display"><header><span className="sf-display-brand">STOREFRONT</span><h1>Customer display</h1>{snapshot?.demo?<p className="sf-display-demo">DEMO — sample data only</p>:null}</header>
+ return <main className="sf-customer-display"><header><CounterArt item="basket" /><span className="sf-display-brand">STOREFRONT</span><h1>Customer display</h1>{snapshot?.demo?<p className="sf-display-demo">DEMO — sample data only</p>:null}</header>
  {snapshot?.kind==='confirmed'?<section aria-label="Confirmed sale"><footer><span>Payment recorded</span><strong>{snapshot.total}</strong><small>Thank you for shopping with us.</small></footer></section>:snapshot?.kind==='snapshot'&&snapshot.active?<section aria-label="Current cart"><ul>{snapshot.items.map((item,i)=><li key={i}><span>{item.name}</span><strong>{item.quantity} ×</strong></li>)}</ul><footer><span>Estimated total</span><strong>{snapshot.total}</strong><small>Final amount confirmed at checkout.</small></footer></section>:<p role="status">{snapshot?'Please follow the cashier’s instructions.':'Waiting for the register connection.'}</p>}</main>;
 }

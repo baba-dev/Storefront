@@ -70,7 +70,7 @@ export function DataGrid<T>({ caption, columns, rows, rowKey, onRowActivate, loa
               onClick={onRowActivate ? () => onRowActivate(row) : undefined}
               onKeyDown={onRowActivate ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onRowActivate(row); } } : undefined}
             >
-              {columns.map((c) => <td key={c.key} className={cn(c.align === 'right' && 'sf-right')}>{c.render(row)}</td>)}
+              {columns.map((c) => <td key={c.key} data-column={c.header} className={cn(c.align === 'right' && 'sf-right')}><span className="sf-cell-label" aria-hidden="true" data-label={c.header} /><div className="sf-cell-value">{c.render(row)}</div></td>)}
             </tr>
           ))}
         </tbody>

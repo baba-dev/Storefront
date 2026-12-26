@@ -1,3 +1,4 @@
+import { PageHead } from '../../components/PageHead';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { ArrowRight, Gift, Pill, ShoppingBasket, Smartphone, Store } from 'lucide-react';
@@ -12,7 +13,7 @@ function Frame({ children, title, lead }: { children: React.ReactNode; title: st
     <main className="auth-wrap demo-picker" id="main">
       <div className="demo-picker-inner">
         <Brand />
-        <div><h1>{title}</h1>{lead ? <p className="muted" style={{ marginTop: 6 }}>{lead}</p> : null}</div>
+        <PageHead art="store" title={title} subtitle={lead} />
         {children}
         <p className="sf-hint">Each shop is sample data in an isolated sandbox inside your browser. No real sales, payments or customers.</p>
       </div>

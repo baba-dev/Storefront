@@ -65,7 +65,7 @@ export function Customers() {
   const [sel, setSel] = useState<Customer | 'new' | null>(null);
   return (
     <div className="page">
-      <PageHead title="Customers" subtitle="People who shop with you." actions={<Button icon={<Plus size={18} aria-hidden />} onClick={() => setSel('new')}>Add customer</Button>} />
+      <PageHead art="cards" title="Customers" subtitle="People who shop with you." actions={<Button icon={<Plus size={18} aria-hidden />} onClick={() => setSel('new')}>Add customer</Button>} />
       <Panel flush>
         <div className="toolbar"><SearchInput className="grow" icon={<Search size={18} aria-hidden />} aria-label="Search customers" placeholder="Search name, email or phone" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <QueryBoundary query={list} rows={5} label="Loading customers">{(rows) => (

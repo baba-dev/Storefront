@@ -219,7 +219,7 @@ export function Purchasing() {
 
   return (
     <div className="page">
-      <PageHead title="Purchasing" subtitle="Suppliers and purchase orders. Receiving goods adds to stock and is recorded in the inventory history." />
+      <PageHead art="van" title="Purchasing" subtitle="Suppliers and purchase orders. Receiving goods adds to stock and is recorded in the inventory history." />
       <Tabs label="Purchasing sections" value={tab} onChange={setTab} items={[
         { id: 'orders', label: 'Purchase orders', panel: (
           <Panel flush actions={writable ? <Button size="sm" icon={<Plus size={16} aria-hidden />} onClick={() => setCreating(true)}>New purchase order</Button> : undefined} title="Purchase orders">

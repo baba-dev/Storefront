@@ -308,7 +308,7 @@ export function Products() {
 
   return (
     <div className="page">
-      <PageHead title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={
+      <PageHead art="bags" title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={
         <div className="row">
           <Button variant="secondary" icon={<Printer size={18} aria-hidden />} disabled={rows.length === 0} onClick={() => { const { ids, truncated } = variantIdsForSelection(products.data ?? [], selected, 200); if (truncated) toast.show('Only the first 200 variants were sent to the labels page. Print the rest in a second batch.'); navigate('/labels', { state: { variantIds: ids } }); }}>Print labels</Button>
           {can('catalog:price') ? <><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => setImporting(true)}>Import Excel / CSV</Button><Button icon={<Plus size={18} aria-hidden />} onClick={() => setEditing('new')}>New product</Button></> : null}
