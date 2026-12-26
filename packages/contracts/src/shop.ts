@@ -75,6 +75,8 @@ export const shopOrderRequestSchema = z.object({
   address: shopAddressSchema.optional(),
   // Honeypot: real shoppers leave it empty.
   website: z.string().max(200).optional(),
+  // Cloudflare Turnstile response; checked only when the deployment configures TURNSTILE_SECRET.
+  turnstileToken: z.string().max(2048).optional(),
 }).superRefine((v, ctx) => {
   if (v.fulfilment === 'delivery' && !v.address) {
     ctx.addIssue({ code: 'custom', path: ['address'], message: 'Address is required for delivery.' });

@@ -14,6 +14,7 @@ import {receiptShares,publicReceipts} from './receipt-shares';
 import {displayPairs,publicDisplays} from './display-pairs';
 import {shopAdmin} from './shop-admin';
 import {shopPublic} from './shop-public';
+import {shopOrders} from './shop-orders';
 import {sweepWoo} from './woo-runner';
 
 const app = new Hono<AppEnv>();
@@ -42,6 +43,7 @@ app.route('/api/v1',webhook);
 app.route('/api/v1',publicReceipts);
 app.route('/api/v1',publicDisplays);
 app.route('/api/v1',shopPublic);
+app.route('/api/v1',shopOrders);
 // Protect catalog and commerce routes independently, even if auth module changes.
 const commerce=new Hono<AppEnv>();
 commerce.use('*',authenticated);
@@ -59,7 +61,7 @@ commerce.route('/',shopAdmin);
 app.route('/api/v1',commerce);
 
 app.onError((error,c)=>{
- if(error instanceof ApiFailure)return c.json({error:{code:error.code,message:error.message,details:[]}},error.status);
+ if(error instanceof ApiFailure)return c.json({error:{code:error.code,message:error.message,details:error.details}},error.status);
  // Do not leak SQL, session hashes or integration secrets.
  console.error('api_error',error instanceof Error?error.name:'unknown');
  return c.json({error:{code:'INTERNAL_ERROR',message:'Unexpected server error.',details:[]}},500);

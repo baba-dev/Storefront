@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 import type { MiddlewareHandler } from 'hono';
 import { can, type StorefrontRole, type Permission } from '@storefront/domain';
 export type Bindings = {
- DB: D1Database; MEDIA?: R2Bucket; APP_ENV: string; RELEASE_SHA?: string; SESSION_PEPPER?: string; WOO_ENCRYPTION_KEY?: string; WOO_EGRESS_GATEWAY_URL?: string; WOO_EGRESS_GATEWAY_SECRET?: string; WOO_EGRESS_TEST_MODE?: string; RESEND_API_KEY?: string; SMTP_HOST?: string; SMTP_PORT?: string; SMTP_USER?: string; SMTP_PASSWORD?: string; EMAIL_FROM?: string; APP_BASE_URL?: string;
+ DB: D1Database; MEDIA?: R2Bucket; APP_ENV: string; RELEASE_SHA?: string; SESSION_PEPPER?: string; WOO_ENCRYPTION_KEY?: string; WOO_EGRESS_GATEWAY_URL?: string; WOO_EGRESS_GATEWAY_SECRET?: string; WOO_EGRESS_TEST_MODE?: string; RESEND_API_KEY?: string; SMTP_HOST?: string; SMTP_PORT?: string; SMTP_USER?: string; SMTP_PASSWORD?: string; EMAIL_FROM?: string; APP_BASE_URL?: string; TURNSTILE_SECRET?: string;
 };
 export type Principal = {
  userId: string; email: string; organizationId: string;
@@ -12,12 +12,12 @@ export type AppEnv = { Bindings: Bindings; Variables: { principal: Principal } }
 export type ApiContext = Context<AppEnv>;
 export type ApiMiddleware = MiddlewareHandler<AppEnv>;
 export class ApiFailure extends Error {
- constructor(public readonly code:string, message:string, public readonly status:400|401|403|404|409|422|429|500|503 = 400) {
+ constructor(public readonly code:string, message:string, public readonly status:400|401|403|404|409|422|429|500|503 = 400,public readonly details:readonly string[]=[]) {
   super(message); this.name='ApiFailure';
  }
 }
-export function fail(code:string,message:string,status:400|401|403|404|409|422|429|500|503=400):never {
- throw new ApiFailure(code,message,status);
+export function fail(code:string,message:string,status:400|401|403|404|409|422|429|500|503=400,details:readonly string[]=[]):never {
+ throw new ApiFailure(code,message,status,details);
 }
 export const asData=<T>(data:T)=>({data});
 export function principal(c:ApiContext):Principal { return c.get('principal'); }
