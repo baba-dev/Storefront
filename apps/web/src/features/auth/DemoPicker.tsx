@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
-import { ArrowRight, FlaskConical } from 'lucide-react';
+import { ArrowRight, Gift, Pill, ShoppingBasket, Smartphone, Store } from 'lucide-react';
 import { Banner } from '@storefront/ui';
 import { DEMO_META } from '../../api/demo/profiles/meta';
 import { isDemoSlug } from '../../api/demo/profiles';
@@ -27,6 +27,8 @@ const SignOutFirst = () => (
 );
 
 /** Route `/demo`: choose one of the sample shops. */
+const SHOP_ICONS = { toys: Gift, grocers: ShoppingBasket, mall: Store, pharmacy: Pill, electronics: Smartphone } as const;
+
 export function DemoPicker() {
   const { status, mode } = useSession();
   if (status === 'ready' && mode === 'demo') return <Navigate to="/pos" replace />;
@@ -34,15 +36,18 @@ export function DemoPicker() {
   return (
     <Frame title="Try a demo shop" lead="Pick the kind of shop that looks most like yours. Each one opens ready to sell.">
       <ul className="demo-grid" aria-label="Demo shops">
-        {DEMO_META.map((m) => (
+        {DEMO_META.map((m) => {
+          const Icon = SHOP_ICONS[m.slug as keyof typeof SHOP_ICONS];
+          return (
           <li key={m.slug} className="demo-card">
-            <span className="demo-card-icon" aria-hidden><FlaskConical size={20} /></span>
+            <span className="demo-card-icon" aria-hidden><Icon size={20} /></span>
             <h2 className="demo-card-title"><Link className="demo-card-link" to={`/demo/${m.slug}`} aria-describedby={`demo-${m.slug}-d`}>{m.name}</Link></h2>
             <span id={`demo-${m.slug}-d`} className="muted">{m.tagline}</span>
             <span className="demo-chips">{m.highlights.map((h) => <span key={h} className="demo-chip">{h}</span>)}</span>
             <span className="demo-card-foot"><span>{m.orders} orders</span><span className="demo-open" aria-hidden>Open shop <ArrowRight size={16} /></span></span>
           </li>
-        ))}
+          );
+        })}
       </ul>
     </Frame>
   );

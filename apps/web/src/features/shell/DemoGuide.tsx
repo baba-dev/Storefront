@@ -40,7 +40,7 @@ export function DemoGuide() {
       <Button size="sm" variant="secondary" icon={<Lightbulb size={14} aria-hidden />} onClick={() => { void show(); }}>Try this</Button>
       <Dialog open={open} onClose={() => setOpen(false)} title="Try this in the demo" description="A few things worth doing in this shop. Nothing here is real."
         footer={<><Button variant="secondary" onClick={() => { void switchShop(); }}>Switch demo shop</Button><Button variant="danger-quiet" loading={busy} onClick={() => { void reset(); }}>Reset demo shop</Button></>}>
-        <ol className="stack" style={{ paddingLeft: 20, margin: 0 }}>{items.map((t) => <li key={t}>{t}</li>)}</ol>
+        <ol className="demo-steps">{items.map((t) => <li key={t}>{t}</li>)}</ol>
       </Dialog>
     </>
   );
