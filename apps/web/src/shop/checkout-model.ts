@@ -46,7 +46,7 @@ export function validateCheckout(form: CheckoutForm, options?: CheckoutOptions):
     if (form.line2.trim().length > 120) errors.line2 = 'Use 120 characters or fewer.';
     if (!form.city.trim()) errors.city = 'Enter your city or town.';
     const pin = form.pincode.trim();
-    if (!pin) errors.pincode = 'Enter your postal code.';
+    if (!pin) errors.pincode = options?.currency === 'INR' ? 'Enter your pincode.' : 'Enter your postal code.';
     else if (options?.currency === 'INR' ? !PIN_INR.test(pin) : pin.length > 12) {
       errors.pincode = options?.currency === 'INR' ? 'Enter a 6 digit pincode.' : 'Use 12 characters or fewer.';
     }

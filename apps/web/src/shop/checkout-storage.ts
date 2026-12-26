@@ -59,3 +59,17 @@ export function recallPlaced(code: string): PlacedInfo | null {
     };
   } catch { return null; }
 }
+
+const PENDING = 'shop-checkout-pending-v1';
+/** Non-PII record of an attempt whose outcome is unknown: the key it used, a fingerprint of its request, and when. */
+export type Pending = { key: string; fp: string; at: number };
+export function markPending(p: { key: string; fp: string }) {
+  try { sessionStorage.setItem(PENDING, JSON.stringify({ key: p.key, fp: p.fp, at: Date.now() } satisfies Pending)); } catch { /* the in-memory state still locks the form */ }
+}
+export function readPending(): Pending | null {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(PENDING) ?? 'null') as Partial<Pending> | null;
+    return raw && typeof raw.key === 'string' && typeof raw.fp === 'string' && typeof raw.at === 'number' ? { key: raw.key, fp: raw.fp, at: raw.at } : null;
+  } catch { return null; }
+}
+export function clearPending() { try { sessionStorage.removeItem(PENDING); } catch { /* nothing stored */ } }

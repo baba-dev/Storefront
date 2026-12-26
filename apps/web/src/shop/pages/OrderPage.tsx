@@ -133,7 +133,11 @@ export function OrderPage({ pollMs = ORDER_POLL_MS }: { pollMs?: number }) {
     enabled: !!code && !!token,
     queryFn: ({ signal }) => shopApi.orderStatus(code, token, signal),
     // Stops once the order can no longer change. TanStack pauses interval refetches in a hidden tab and refetches on return.
-    refetchInterval: (q) => (q.state.data && (q.state.data.status === 'cancelled' || q.state.data.status === 'completed') ? false : pollMs),
+    refetchInterval: (q) => {
+      const done = q.state.data && (q.state.data.status === 'cancelled' || q.state.data.status === 'completed');
+      const gone = q.state.error instanceof StorefrontApiError && q.state.error.status >= 400 && q.state.error.status < 500;
+      return done || gone ? false : pollMs;
+    },
     refetchOnWindowFocus: true, staleTime: 0,
     retry: (n, e) => !(e instanceof StorefrontApiError && e.status >= 400 && e.status < 500) && n < 2,
   });
@@ -174,7 +178,7 @@ export function OrderPage({ pollMs = ORDER_POLL_MS }: { pollMs?: number }) {
             <div><dt>{order.fulfilment === 'pickup' ? 'Pickup' : 'Delivery'}</dt><dd>{order.deliveryFeeMinor === 0 ? 'Free' : money(order.deliveryFeeMinor)}</dd></div>
             <div className="shop-totals-grand"><dt>Total</dt><dd>{money(order.totalMinor)}</dd></div>
           </dl>
-          <p className="shop-muted shop-fine">{order.fulfilment === 'pickup' ? 'Store pickup' : 'Delivery'}. Keep this page&rsquo;s link: it is the only way back to this order.</p>
+          <p className="shop-muted shop-fine">Keep this page&rsquo;s link: it is the only way back to this order. If you gave an email address, we also send the link there.</p>
         </section>
       </div>
       <p className="shop-muted shop-fine">

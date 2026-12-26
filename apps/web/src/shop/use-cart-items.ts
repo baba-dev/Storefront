@@ -44,7 +44,9 @@ export function useCartItems(lines: CartLine[]) {
   const byProduct = new Map<string, { product?: ShopProduct; missing: boolean; pending: boolean; failed: boolean }>();
   productIds.forEach((id, i) => {
     const q = productQueries[i];
-    byProduct.set(id, { product: q?.data, missing: notFound(q?.error), pending: !q || q.isPending, failed: !!q?.error && !notFound(q.error) });
+    const missing = notFound(q?.error);
+    // A 404 on refetch means the shop no longer sells it: never keep showing the old data as orderable.
+    byProduct.set(id, { product: missing ? undefined : q?.data, missing, pending: !q || q.isPending, failed: !!q?.error && !notFound(q.error) });
   });
   const scanned = new Map((scan.data ?? []).map((r) => [r.variantId, r.product]));
 

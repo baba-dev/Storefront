@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
-import type { ShopFulfilment, ShopPaymentPreference } from '@storefront/contracts';
+import type { ShopFulfilment, ShopOrderRequest, ShopPaymentPreference } from '@storefront/contracts';
 import { StorefrontApiError } from '../../lib/api';
 import { useCart } from '../cart';
 import { buildOrderRequest, emptyForm, paymentOptions, validateCheckout, type CheckoutForm } from '../checkout-model';
-import { forgetKey, keyFor, rememberPlaced } from '../checkout-storage';
+import { clearPending, fingerprint, forgetKey, keyFor, markPending, readPending, rememberPlaced, type Pending } from '../checkout-storage';
 import { CartLineRow } from '../components/CartLineRow';
 import { ChoiceGroup, Field } from '../components/Field';
 import { OrderEstimateBox } from '../components/OrderEstimate';
@@ -16,6 +16,7 @@ import { blocking, useCartItems } from '../use-cart-items';
 import { useShopPageTitle } from '../use-page-title';
 
 type Failure = { title: string; detail: string; fields?: string[] };
+type Problem = { message: string; quantity: number };
 const PAYMENT_COPY: Record<ShopPaymentPreference, (f: ShopFulfilment) => { title: string; detail: string }> = {
   upi: () => ({ title: 'UPI', detail: 'Pay with any UPI app after you place the order. The shop confirms your payment by hand.' }),
   cod: (f) => (f === 'delivery'
@@ -25,20 +26,37 @@ const PAYMENT_COPY: Record<ShopPaymentPreference, (f: ShopFulfilment) => { title
 };
 const FIELD_ORDER = ['name', 'phone', 'email', 'fulfilment', 'line1', 'line2', 'city', 'pincode', 'payment'];
 
-/** Maps a failed placement to what the shopper sees. Network and 5xx keep the idempotency key so the retry cannot duplicate the order. */
+const DEFINITIVE_5XX = new Set(['SHOP_BUSY', 'BOT_CHECK_UNAVAILABLE', 'SHOP_DISABLED']);
+const REQUEST_TIMEOUT_MS = 25_000;
+type Body = Omit<ShopOrderRequest, 'idempotencyKey'>;
+
+/**
+ * True when the shop may have created the order even though we got no usable answer: a dropped connection, a timeout,
+ * an unreadable reply, or a server error that is not one of the "nothing was written" codes. Everything else
+ * (a 4xx with a server error code, SHOP_BUSY) is the shop's final answer.
+ */
+function isAmbiguous(error: unknown): boolean {
+  if (!(error instanceof StorefrontApiError)) return true;
+  if (error.code === 'NETWORK_UNAVAILABLE' || error.code === 'INVALID_RESPONSE') return true;
+  return error.status >= 500 && !DEFINITIVE_5XX.has(error.code);
+}
+
+const UNKNOWN: Failure = {
+  title: 'We could not confirm your order',
+  detail: 'We lost contact with the shop, so we do not know whether your order was placed. Press Try again to send exactly the same order and find out, or check with the shop first.',
+};
+
+/** What the shopper sees for a final (definitive) answer from the shop. */
 function describeFailure(error: unknown): Failure {
   if (error instanceof StorefrontApiError) {
     switch (error.code) {
-      case 'RATE_LIMITED': return { title: 'Too many attempts', detail: 'Please wait a minute, then try again. Your cart is saved.' };
-      case 'PAYMENT_UNAVAILABLE': return { title: 'That payment option is not available', detail: 'Choose another way to pay and place the order again.', fields: ['payment'] };
-      case 'FULFILMENT_UNAVAILABLE': return { title: 'Store pickup is not available', detail: 'Choose delivery instead and place the order again.', fields: ['fulfilment'] };
+      case 'RATE_LIMITED': return { title: 'Too many attempts', detail: 'Nothing was ordered. Please try again in a few minutes. Your cart is saved.' };
+      case 'PAYMENT_UNAVAILABLE': return { title: 'That payment option is not available', detail: 'Nothing was ordered. Choose another way to pay and place the order again.', fields: ['payment'] };
+      case 'FULFILMENT_UNAVAILABLE': return { title: 'Store pickup is not available', detail: 'Nothing was ordered. Choose delivery instead and place the order again.', fields: ['fulfilment'] };
       case 'SHOP_DISABLED': return { title: 'The shop is not open right now', detail: 'No order was placed. Please check back soon.' };
       case 'SHOP_BUSY': return { title: 'The shop is very busy', detail: 'No order was placed. Please try again in a moment.' };
-      case 'NETWORK_UNAVAILABLE': return { title: 'We could not reach the shop', detail: 'Check your connection and press Place order again. We will reuse this attempt, so you will not be ordered twice.' };
       case 'DUPLICATE_IDEMPOTENCY_CONFLICT': return { title: 'Something changed', detail: 'Please review your details and place the order again.' };
-      default:
-        if (error.status >= 500) return { title: 'Something went wrong on our side', detail: 'Please try again. We will reuse this attempt, so you will not be ordered twice.' };
-        return { title: 'We could not place your order', detail: error.message };
+      default: return { title: 'We could not place your order', detail: error.message };
     }
   }
   return { title: 'We could not place your order', detail: 'Please try again.' };
@@ -57,31 +75,43 @@ export function CheckoutPage() {
   const [form, setForm] = useState<CheckoutForm>(() => ({ ...emptyForm(), payment: paymentOptions(config, 'delivery')[0] ?? '' }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [problems, setProblems] = useState<Record<string, string>>({});
+  const [problems, setProblems] = useState<Record<string, Problem>>({});
   const [busy, setBusy] = useState(false);
+  // An attempt whose outcome is unknown: its exact body and key are kept so "Try again" can replay it unchanged.
+  const [locked, setLocked] = useState<{ key: string; body: Body } | null>(null);
+  // Marker from storage (key and fingerprints only), so a reload still knows an earlier attempt may have gone through.
+  const [pending, setPending] = useState<Pending | null>(() => readPending());
+  const [confirm, setConfirm] = useState<'start-over' | 'new-order' | null>(null);
+  // Focus moves to the error summary only right after a submit attempt, never while the shopper is typing.
+  const [focusTick, setFocusTick] = useState(0);
   const placed = useRef(false);
   const summary = useRef<HTMLDivElement>(null);
 
   const options = useMemo(() => ({ currency: config.currency, pickupEnabled: config.pickupEnabled, codEnabled: config.codEnabled, upiEnabled: config.upiEnabled }), [config]);
   const payments = paymentOptions(options, form.fulfilment);
+  const edited = () => setFailure((f) => (f && !locked ? null : f));
   const set = <K extends keyof CheckoutForm>(key: K, value: CheckoutForm[K]) => setForm((f) => ({ ...f, [key]: value }));
   const text = (key: keyof CheckoutForm) => (e: ChangeEvent<HTMLInputElement>) => {
     set(key, e.target.value);
     if (errors[key]) setErrors(({ [key]: _gone, ...rest }) => rest);
+    edited();
   };
-  const chooseFulfilment = (value: ShopFulfilment) => setForm((f) => {
-    const allowed = paymentOptions(options, value);
-    return { ...f, fulfilment: value, payment: f.payment && allowed.includes(f.payment) ? f.payment : (allowed[0] ?? '') };
-  });
+  const chooseFulfilment = (value: ShopFulfilment) => {
+    setForm((f) => {
+      const allowed = paymentOptions(options, value);
+      return { ...f, fulfilment: value, payment: f.payment && allowed.includes(f.payment) ? f.payment : (allowed[0] ?? '') };
+    });
+    edited();
+  };
 
-  // A line that changed (adjusted or removed) is no longer the line the server complained about.
+  // A problem belongs to the quantity the server refused: once the line is changed or removed it no longer applies.
   useEffect(() => {
     setProblems((prev) => {
-      const next = Object.fromEntries(Object.entries(prev).filter(([id]) => lines.some((l) => l.variantId === id)));
+      const next = Object.fromEntries(Object.entries(prev).filter(([id, p]) => lines.some((l) => l.variantId === id && l.quantity === p.quantity)));
       return Object.keys(next).length === Object.keys(prev).length ? prev : next;
     });
   }, [lines]);
-  useEffect(() => { if (failure || Object.keys(errors).length) summary.current?.focus(); }, [failure, errors]);
+  useEffect(() => { if (focusTick > 0) summary.current?.focus(); }, [focusTick]);
 
   const bad = blocking(items);
   const flagged = items.filter((i) => problems[i.line.variantId]);
@@ -111,51 +141,83 @@ export function CheckoutPage() {
     );
   }
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    setFailure(null);
-    const found = validateCheckout(form, options);
-    setErrors(found);
-    if (Object.keys(found).length) return;
-    if (bad.length || loading || failed) { setFailure({ title: 'Check your cart first', detail: 'Some items could not be checked or can no longer be ordered.' }); return; }
-    const { idempotencyKey: _unused, ...body } = buildOrderRequest(form, lines, '00000000-0000-4000-8000-000000000000');
-    const key = keyFor(body);
-    setBusy(true);
+  const resolve = () => { clearPending(); forgetKey(); setPending(null); setLocked(null); };
+
+  /** Sends one attempt. `replay` is true when re-sending an earlier attempt whose outcome was unknown. */
+  const send = async (body: Body, key: string, replay: boolean) => {
+    setFailure(null); setProblems({}); setBusy(true);
     try {
-      const result = await shopApi.placeOrder({ ...body, idempotencyKey: key });
+      const result = await shopApi.placeOrder({ ...body, idempotencyKey: key }, typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined);
       placed.current = true;
       rememberPlaced(result);
-      forgetKey();
+      resolve();
       clearCart();
       void navigate({ pathname: `/order/${encodeURIComponent(result.code)}`, hash: result.statusToken }, { replace: true });
+      return;
     } catch (error) {
-      if (error instanceof StorefrontApiError && (error.code === 'STOCK_CONFLICT' || error.code === 'ITEM_UNAVAILABLE')) {
-        const ids = Array.isArray(error.details) ? error.details.filter((d): d is string => typeof d === 'string') : [];
-        const stock = error.code === 'STOCK_CONFLICT';
-        setProblems(Object.fromEntries((ids.length ? ids : lines.map((l) => l.variantId)).map((id) => [id, stock
-          ? 'There is not enough stock left for this quantity. Lower it or remove the item.'
-          : 'This item is no longer available. Remove it to continue.'])));
-        setFailure({ title: stock ? 'Some items are low on stock' : 'Some items are no longer available', detail: 'Nothing was ordered. Adjust the highlighted items below, then place the order again.' });
-        void queryClient.invalidateQueries({ queryKey: ['shop', 'product'] });
+      if (isAmbiguous(error)) {
+        markPending({ key, fp: fingerprint(JSON.stringify(body)) });
+        setPending(readPending());
+        setLocked({ key, body });
+        setFailure(UNKNOWN);
       } else {
-        const f = describeFailure(error);
-        if (error instanceof StorefrontApiError && error.code === 'DUPLICATE_IDEMPOTENCY_CONFLICT') forgetKey();
-        if (error instanceof StorefrontApiError && ['PAYMENT_UNAVAILABLE', 'FULFILMENT_UNAVAILABLE'].includes(error.code)) {
-          void queryClient.invalidateQueries({ queryKey: ['shop', 'config'] });
-          setErrors({ [f.fields?.[0] ?? 'payment']: f.title });
+        resolve(); // the shop gave a final answer: this attempt, and any earlier unknown one, did not create an order
+        const prefix = replay ? 'Your earlier attempt did not go through. ' : '';
+        if (error instanceof StorefrontApiError && (error.code === 'STOCK_CONFLICT' || error.code === 'ITEM_UNAVAILABLE')) {
+          const ids = Array.isArray(error.details) ? error.details.filter((d): d is string => typeof d === 'string') : [];
+          const stock = error.code === 'STOCK_CONFLICT';
+          setProblems(Object.fromEntries((ids.length ? ids : lines.map((l) => l.variantId)).map((id) => [id, {
+            quantity: lines.find((l) => l.variantId === id)?.quantity ?? 0,
+            message: stock ? 'There is not enough stock left for this quantity. Lower it or remove the item.' : 'This item is no longer available. Remove it to continue.',
+          }])));
+          setFailure({ title: stock ? 'Some items are low on stock' : 'Some items are no longer available', detail: `${prefix}Nothing was ordered. Adjust the highlighted items below, then place the order again.` });
+          void queryClient.invalidateQueries({ queryKey: ['shop', 'product'] });
+        } else {
+          const f = describeFailure(error);
+          if (error instanceof StorefrontApiError && ['PAYMENT_UNAVAILABLE', 'FULFILMENT_UNAVAILABLE'].includes(error.code)) {
+            void queryClient.invalidateQueries({ queryKey: ['shop', 'config'] });
+            setErrors({ [f.fields?.[0] ?? 'payment']: f.title });
+          }
+          setFailure({ ...f, detail: prefix + f.detail });
         }
-        setFailure(f);
       }
+      setFocusTick((t) => t + 1);
     } finally {
       setBusy(false);
     }
   };
 
+  /** A fresh attempt from the form. `force` is the shopper's explicit OK to start a new order despite an earlier unknown one. */
+  const attempt = (force: boolean) => {
+    setFailure(null);
+    const found = validateCheckout(form, options);
+    setErrors(found);
+    if (Object.keys(found).length) { setFocusTick((t) => t + 1); return; }
+    if (bad.length || loading || failed) { setFailure({ title: 'Check your cart first', detail: 'Some items could not be checked or can no longer be ordered.' }); setFocusTick((t) => t + 1); return; }
+    const { idempotencyKey: _unused, ...body } = buildOrderRequest(form, lines, '00000000-0000-4000-8000-000000000000');
+    const fp = fingerprint(JSON.stringify(body));
+    let key: string;
+    if (pending && pending.fp === fp) key = pending.key; // exactly the earlier request: replaying it is safe
+    else if (pending) {
+      if (!force) { setConfirm('new-order'); return; }
+      resolve();
+      key = keyFor(body);
+    } else key = keyFor(body);
+    void send(body, key, !!pending && pending.fp === fp);
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setConfirm(null);
+    if (locked) { void send(locked.body, locked.key, true); return; }
+    attempt(false);
+  };
+
   const fieldErrors = FIELD_ORDER.filter((k) => errors[k]);
   const ariaBusy = loading || undefined;
   return (
-    <section className="shop-page shop-checkout" aria-labelledby="co-h">
+    <section className="shop-page shop-checkout shop-has-bar" aria-labelledby="co-h">
       <div className="shop-list-head"><h1 id="co-h">Checkout</h1><Link to="/cart" className="shop-link">Back to cart</Link></div>
 
       <div ref={summary} tabIndex={-1} className="shop-alert-wrap" role="alert" aria-atomic="true">
@@ -172,10 +234,46 @@ export function CheckoutPage() {
         )}
       </div>
 
+      {locked && confirm !== 'start-over' && (
+        <div className="shop-banner">
+          <p>Your details are locked to the earlier attempt so it can be repeated exactly.</p>
+          <button type="button" className="shop-btn shop-btn-ghost" onClick={() => setConfirm('start-over')} disabled={busy}>Start over</button>
+        </div>
+      )}
+      {!locked && pending && (
+        <div className="shop-banner" role="status">
+          <p>A previous attempt may have gone through. Check with the shop, or enter exactly the same details to try that attempt again.{config.contactText ? ' Contact details are at the bottom of the page.' : ''}</p>
+        </div>
+      )}
+      {confirm === 'start-over' && (
+        <section className="shop-banner is-bad" aria-labelledby="co-confirm-h">
+          <div>
+            <h2 id="co-confirm-h">Start over?</h2>
+            <p>An earlier attempt may have gone through, so starting over could create a second order. Check with the shop first if you are not sure.</p>
+          </div>
+          <div className="shop-banner-actions">
+            <button type="button" className="shop-btn" onClick={() => { resolve(); setFailure(null); setConfirm(null); }}>Yes, start over</button>
+            <button type="button" className="shop-btn shop-btn-ghost" onClick={() => setConfirm(null)}>Cancel</button>
+          </div>
+        </section>
+      )}
+      {confirm === 'new-order' && (
+        <section className="shop-banner is-bad" aria-labelledby="co-confirm-h">
+          <div>
+            <h2 id="co-confirm-h">Place a new order?</h2>
+            <p>These details are different from the earlier attempt, which may have gone through. Placing this order could create a second one. Check with the shop first if you are not sure.</p>
+          </div>
+          <div className="shop-banner-actions">
+            <button type="button" className="shop-btn" onClick={() => { setConfirm(null); attempt(true); }}>Yes, place a new order</button>
+            <button type="button" className="shop-btn shop-btn-ghost" onClick={() => setConfirm(null)}>Cancel</button>
+          </div>
+        </section>
+      )}
+
       {flagged.length > 0 && (
         <section className="shop-review" aria-labelledby="co-review-h">
           <h2 id="co-review-h">Items to review</h2>
-          <ul className="shop-lines">{flagged.map((i) => <CartLineRow key={i.line.variantId} item={i} problem={problems[i.line.variantId]} compact />)}</ul>
+          <ul className="shop-lines">{flagged.map((i) => <CartLineRow key={i.line.variantId} item={i} problem={problems[i.line.variantId]?.message} compact />)}</ul>
         </section>
       )}
       {flagged.length === 0 && !loading && (failed || bad.length > 0) && (
@@ -186,7 +284,8 @@ export function CheckoutPage() {
       )}
 
       <div className="shop-checkout-grid">
-        <form id="checkout-form" className="shop-form" onSubmit={(e) => void submit(e)} noValidate aria-busy={busy || undefined}>
+        <form id="checkout-form" className="shop-form" onSubmit={submit} noValidate aria-busy={busy || undefined}>
+          <fieldset className="shop-lock" disabled={!!locked}>
           <fieldset className="shop-fieldset shop-card-section">
             <legend>Contact</legend>
             <Field id="co-name" label="Full name" name="name" autoComplete="name" value={form.name} onChange={text('name')} error={errors.name} maxLength={80} />
@@ -225,7 +324,7 @@ export function CheckoutPage() {
 
           <div className="shop-card-section">
             <ChoiceGroup id="co-payment" legend="How will you pay?" name="payment" value={form.payment} error={errors.payment}
-              onChange={(v) => { set('payment', v); if (errors.payment) setErrors(({ payment: _p, ...rest }) => rest); }}
+              onChange={(v) => { set('payment', v); if (errors.payment) setErrors(({ payment: _p, ...rest }) => rest); edited(); }}
               choices={payments.map((p) => ({ value: p, ...PAYMENT_COPY[p](form.fulfilment) }))} />
             <p className="shop-muted shop-fine">No payment is taken on this page. The shop confirms your payment by hand.</p>
           </div>
@@ -234,6 +333,7 @@ export function CheckoutPage() {
           <div className="shop-hp" aria-hidden="true">
             <label>Website<input type="text" name="website" tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => set('website', e.target.value)} /></label>
           </div>
+          </fieldset>
         </form>
 
         <aside className="shop-summary" aria-label="Order summary" aria-busy={ariaBusy}>
@@ -247,8 +347,8 @@ export function CheckoutPage() {
           </ul>
           <OrderEstimateBox estimate={estimate} delivery={form.fulfilment} />
           <div className="shop-summary-actions">
-            <p className="shop-sticky-total" aria-hidden="true"><span>Estimated total</span><strong>{money(estimate.totalMinor)}</strong></p>
-            <button type="submit" form="checkout-form" className="shop-btn shop-btn-block" disabled={busy}>{busy ? 'Placing your order…' : 'Place order'}</button>
+            <p className="shop-sticky-total" aria-hidden="true"><span>Est. total</span><strong>{money(estimate.totalMinor)}</strong></p>
+            <button type="submit" form="checkout-form" className="shop-btn shop-btn-block" disabled={busy}>{busy ? 'Placing your order…' : locked ? 'Try again' : 'Place order'}</button>
           </div>
         </aside>
       </div>

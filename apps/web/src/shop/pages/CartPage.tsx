@@ -36,7 +36,7 @@ export function CartPage() {
   const count = cartCount(lines);
 
   return (
-    <section className="shop-page shop-cart" aria-labelledby="cart-h">
+    <section className="shop-page shop-cart shop-has-bar" aria-labelledby="cart-h">
       <div className="shop-list-head"><h1 id="cart-h">Your cart</h1><p className="shop-muted">{count} {count === 1 ? 'item' : 'items'}</p></div>
       {failed && (
         <div className="shop-banner is-bad" role="alert">
@@ -50,18 +50,18 @@ export function CartPage() {
       <div className="shop-cart-grid">
         <ul className="shop-lines" aria-busy={loading || undefined}>
           {items.map((item) => <CartLineRow key={item.line.variantId} item={item} />)}
+          <li className="shop-lines-foot"><Link to="/products" className="shop-link">Continue shopping</Link></li>
         </ul>
         <aside className="shop-summary" aria-label="Order summary">
           {loading ? <p className="shop-loading"><span className="shop-spinner" aria-hidden="true" />Checking prices…</p> : (
             <OrderEstimateBox estimate={estimate} delivery="delivery" />
           )}
           <div className="shop-summary-actions">
-            <p className="shop-sticky-total" aria-hidden="true"><span>Estimated total</span><strong>{money(estimate.totalMinor)}</strong></p>
+            <p className="shop-sticky-total" aria-hidden="true"><span>Est. total</span><strong>{money(estimate.totalMinor)}</strong></p>
             {ready
               ? <Link to="/checkout" className="shop-btn shop-btn-block">Checkout</Link>
               : <button type="button" className="shop-btn shop-btn-block" aria-disabled="true" aria-describedby="cart-blocked">Checkout</button>}
             {!ready && <p id="cart-blocked" className="shop-muted shop-fine">{loading ? 'Checking your items.' : failed ? 'Reload prices to continue.' : 'Remove the unavailable items to continue.'}</p>}
-            <Link to="/products" className="shop-link">Continue shopping</Link>
           </div>
         </aside>
       </div>

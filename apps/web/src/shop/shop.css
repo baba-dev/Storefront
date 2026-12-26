@@ -225,7 +225,11 @@ a.shop-line-name:focus-visible { outline: 3px solid var(--focus); outline-offset
 .shop-card-section { padding: var(--s5); border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: var(--s4); margin: 0; min-width: 0; }
 .shop-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--s3); }
 .shop-fieldset legend { font-weight: 750; font-size: 18px; padding: 0; margin-bottom: var(--s3); }
-fieldset.shop-card-section { padding: var(--s5); }
+fieldset.shop-card-section, .shop-card-section.shop-fieldset { padding: var(--s5); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); }
+.shop-lock { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--s4); }
+.shop-lock:disabled { opacity: .75; }
+.shop-lines-foot { list-style: none; }
+.shop-banner-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 fieldset.shop-card-section legend { float: left; width: 100%; margin-bottom: var(--s3); }
 fieldset.shop-card-section legend + * { clear: both; }
 .shop-field { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; flex: 1; }
@@ -262,15 +266,18 @@ fieldset.shop-card-section legend + * { clear: both; }
 .shop-btn-ghost.shop-btn-sm-inline { min-width: 72px; }
 
 @media (max-width: 899px) {
-  .shop-summary-actions { position: sticky; bottom: 0; z-index: 10; margin: 0 calc(-1 * var(--s5)) calc(-1 * var(--s5)); padding: var(--s3) var(--s5) calc(var(--s3) + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(8px); border-top: 1px solid var(--line); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
-  .shop-sticky-total { display: flex; }
+  /* A fixed bar: total and the one primary action stay in reach, and nothing in the page is displaced. */
+  .shop-summary-actions { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--s2) var(--s4); margin: 0; padding: var(--s3) var(--s4) calc(var(--s3) + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--surface) 96%, transparent); backdrop-filter: blur(8px); border-top: 1px solid var(--line); }
+  .shop-summary-actions > :not(.shop-sticky-total):not(.shop-btn) { grid-column: 1 / -1; }
+  .shop-sticky-total { display: flex; flex-direction: column; gap: 0; font-size: 13px; color: var(--muted); }
+  .shop-sticky-total strong { font-size: 18px; color: var(--ink); }
+  .shop-root:has(.shop-has-bar) .shop-footer { padding-bottom: 88px; }
 }
 @media (max-width: 480px) {
   .shop-line { grid-template-columns: 64px minmax(0, 1fr); padding: var(--s3); }
   .shop-line-media { width: 64px; }
   .shop-line-total { margin-left: 0; width: 100%; }
   .shop-card-section, fieldset.shop-card-section, .shop-summary, .shop-panel { padding: var(--s4); }
-  .shop-summary-actions { margin: 0 calc(-1 * var(--s4)) calc(-1 * var(--s4)); padding-left: var(--s4); padding-right: var(--s4); }
   .shop-copy-row { grid-template-columns: minmax(0, 1fr); }
 }
 

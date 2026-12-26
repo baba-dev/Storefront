@@ -13,14 +13,15 @@ const product = (id: string, vid: string, name: string, price: number, over: Par
   id, name, description: null, categoryId: null, imageUrl: null, currency: 'INR', fromPriceMinor: price,
   variants: [{ id: vid, name: 'Default', priceMinor: price, taxMode: 'inclusive', taxRateBps: 0, stock: 'in_stock', sellable: true, ...over }],
 });
-const catalogue = [product(P1, V1, 'Wooden train', 25000), product(P2, V2, 'Puzzle', 12000)];
+let catalogue = [product(P1, V1, 'Wooden train', 25000), product(P2, V2, 'Puzzle', 12000)];
+const originalCatalogue = catalogue;
 const placedOk = { code: 'SO-ABCD2345', statusToken: 'tok_123', totalMinor: 66000, deliveryFeeMinor: 4000, paymentPreference: 'upi', upiUri: 'upi://pay?pa=shop@upi&pn=Corner%20Shop&am=660.00&cu=INR&tn=SO-ABCD2345' };
 
 type Order = (init: RequestInit & { body?: string }, url: URL) => Response;
 function serve(opts: { order?: Order; status?: (token: string, code: string) => Response; products?: ShopProduct[]; cfg?: Partial<typeof config> } = {}) {
-  const products = opts.products ?? catalogue;
   const fn = vi.fn(async (input: string, init: RequestInit & { body?: string } = {}) => {
     const url = new URL(input, 'http://localhost');
+    const products = opts.products ?? catalogue;
     if (url.pathname === '/api/v1/shop/config') return json(200, { data: { ...config, ...opts.cfg } });
     if (url.pathname === '/api/v1/shop/categories') return json(200, { data: [] });
     if (url.pathname === '/api/v1/shop/products') return json(200, { data: products, page: { cursor: null } });
@@ -39,7 +40,7 @@ const go = (path: string) => window.history.pushState({}, '', path);
 
 beforeEach(() => {
   useCart.setState({ lines: [{ variantId: V1, quantity: 2, productId: P1 }, { variantId: V2, quantity: 1, productId: P2 }] });
-  sessionStorage.clear(); window.scrollTo = vi.fn();
+  sessionStorage.clear(); window.scrollTo = vi.fn(); catalogue = originalCatalogue;
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -134,7 +135,7 @@ describe('CheckoutPage', () => {
     const user = userEvent.setup();
     await fillValid(user);
     await user.click(screen.getByRole('button', { name: 'Place order' }));
-    await screen.findByRole('heading', { level: 1, name: 'Order received' }).catch(() => undefined);
+    await waitFor(() => expect(window.location.pathname).toBe('/shop/order/SO-ABCD2345'));
     expect(posts(fn)).toHaveLength(1);
     const body = JSON.parse(posts(fn)[0]![1]!.body as string);
     expect(body.items).toEqual([{ variantId: V1, quantity: 2 }, { variantId: V2, quantity: 1 }]);
@@ -146,7 +147,7 @@ describe('CheckoutPage', () => {
     expect(window.location.search).toBe('');
   });
 
-  it('keeps the cart and reuses the same idempotency key after a network failure, then clears on success', async () => {
+  it('keeps the cart after SHOP_BUSY (a final no-order answer), lets the shopper retry, then clears on success', async () => {
     let attempt = 0;
     const fn = serve({ order: () => (++attempt === 1 ? json(503, { error: { code: 'SHOP_BUSY', message: 'busy' } }) : json(200, { data: placedOk })) });
     go('/shop/checkout'); render(<ShopApp />);
@@ -158,9 +159,8 @@ describe('CheckoutPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Place order' })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: 'Place order' }));
     await waitFor(() => expect(useCart.getState().lines).toEqual([]));
-    const keys = posts(fn).map((c) => JSON.parse(c[1]!.body as string).idempotencyKey);
-    expect(keys).toHaveLength(2);
-    expect(keys[0]).toBe(keys[1]);
+    expect(posts(fn)).toHaveLength(2);
+    expect(screen.queryByText(/not be ordered twice/)).toBeNull();
   });
 
   it('highlights the lines the server names on STOCK_CONFLICT and lets the shopper adjust', async () => {
@@ -288,5 +288,195 @@ describe('OrderPage', () => {
     serve({ status: () => json(404, { error: { code: 'NOT_FOUND', message: 'Order not found.' } }) });
     go('/shop/order/SO-ABCD2345' + hash); render(<ShopApp />);
     expect(await screen.findByRole('heading', { level: 1, name: /couldn.t find this order/ })).toBeVisible();
+  });
+});
+
+const keyOf = (c: unknown[]) => JSON.parse((c[1] as { body: string }).body).idempotencyKey as string;
+const bodyOf = (c: unknown[]) => (c[1] as { body: string }).body;
+const MARKER = 'shop-checkout-pending-v1';
+const dropped = () => { throw new TypeError('Failed to fetch'); };
+
+describe('focus while correcting a form', () => {
+  it('keeps focus and every keystroke in a field after a failed submit', async () => {
+    serve(); go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Place order' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
+    const name = screen.getByLabelText('Full name');
+    await user.click(name);
+    await user.type(name, 'Asha');
+    expect(name).toHaveValue('Asha');
+    expect(name).toHaveFocus();
+  });
+
+  it('keeps focus on a payment option chosen after PAYMENT_UNAVAILABLE', async () => {
+    serve({ order: () => json(422, { error: { code: 'PAYMENT_UNAVAILABLE', message: 'm' } }) });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await screen.findByText(/Choose another way to pay/);
+    const cash = screen.getByRole('radio', { name: /Cash on delivery/ });
+    await user.click(cash);
+    expect(cash).toBeChecked();
+    expect(cash).toHaveFocus();
+  });
+});
+
+describe('an order whose outcome is unknown', () => {
+  it('locks the form, retries with the same key and body, and finishes on the replay', async () => {
+    let attempt = 0;
+    const fn = serve({ order: () => { if (++attempt === 1) return dropped(); return json(200, { data: placedOk }); } });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByText(/do not know whether your order was placed/i)).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/not be ordered twice|Nothing was ordered/i);
+    expect(screen.getByLabelText('Full name')).toBeDisabled();
+    expect(screen.getByLabelText('Address line 1')).toBeDisabled();
+    expect(useCart.getState().lines).toHaveLength(2);
+    const stored = sessionStorage.getItem(MARKER) ?? '';
+    expect(stored).not.toMatch(/Asha|98765|MG Road|Pune|411001/);
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(useCart.getState().lines).toEqual([]));
+    expect(window.location.pathname).toBe('/shop/order/SO-ABCD2345');
+    const [first, second] = posts(fn);
+    expect(keyOf(second!)).toBe(keyOf(first!));
+    expect(bodyOf(second!)).toBe(bodyOf(first!));
+    expect(sessionStorage.getItem(MARKER)).toBeNull();
+  });
+
+  it('only rotates the key after "Start over" is confirmed', async () => {
+    let attempt = 0;
+    const fn = serve({ order: () => { if (++attempt === 1) return dropped(); return json(201, { data: placedOk }); } });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await screen.findByRole('button', { name: 'Start over' });
+    await user.click(screen.getByRole('button', { name: 'Start over' }));
+    expect(screen.getByText(/may have gone through/i)).toBeVisible();
+    expect(screen.getByLabelText('Full name')).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByLabelText('Full name')).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Start over' }));
+    await user.click(screen.getByRole('button', { name: 'Yes, start over' }));
+    const name = screen.getByLabelText('Full name');
+    expect(name).toBeEnabled();
+    await user.clear(screen.getByLabelText('City or town'));
+    await user.type(screen.getByLabelText('City or town'), 'Mumbai');
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await waitFor(() => expect(posts(fn)).toHaveLength(2));
+    expect(keyOf(posts(fn)[1]!)).not.toBe(keyOf(posts(fn)[0]!));
+  });
+
+  it('treats a definitive answer to the replay as the answer to the earlier attempt', async () => {
+    let attempt = 0;
+    serve({ order: () => { if (++attempt === 1) return dropped(); return json(409, { error: { code: 'STOCK_CONFLICT', message: 'x', details: [V1] } }); } });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('region', { name: 'Items to review' })).toBeVisible();
+    expect(screen.getByText(/earlier attempt did not go through/i)).toBeVisible();
+    expect(screen.getByLabelText('Full name')).toBeEnabled();
+    expect(sessionStorage.getItem(MARKER)).toBeNull();
+  });
+
+  it('treats a 500 without a known code as unknown too', async () => {
+    serve({ order: () => json(500, { error: { code: 'INTERNAL_ERROR', message: 'boom' } }) });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByRole('button', { name: 'Start over' })).toBeVisible();
+  });
+});
+
+describe('after a reload with an unresolved marker', () => {
+  const seedMarker = () => sessionStorage.setItem(MARKER, JSON.stringify({ key: '3f2b8c1e-5d4a-4b7e-9c61-2a0e8d7f6b55', fp: 'other', at: Date.now() }));
+
+  it('warns, and needs explicit confirmation before a different order gets a new key', async () => {
+    seedMarker();
+    const fn = serve(); go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    expect(await screen.findByText(/previous attempt may have gone through/i)).toBeVisible();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(posts(fn)).toHaveLength(0);
+    await user.click(await screen.findByRole('button', { name: 'Yes, place a new order' }));
+    await waitFor(() => expect(posts(fn)).toHaveLength(1));
+    expect(keyOf(posts(fn)[0]!)).not.toBe('3f2b8c1e-5d4a-4b7e-9c61-2a0e8d7f6b55');
+    expect(sessionStorage.getItem(MARKER)).toBeNull();
+  });
+});
+
+describe('definitive failures', () => {
+  it('rotate the key freely', async () => {
+    let attempt = 0;
+    const fn = serve({ order: () => (++attempt === 1 ? json(429, { error: { code: 'RATE_LIMITED', message: 'm' } }) : json(201, { data: placedOk })) });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByText(/try again in a few minutes/i)).toBeVisible();
+    expect(screen.getByLabelText('Full name')).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await waitFor(() => expect(posts(fn)).toHaveLength(2));
+    expect(keyOf(posts(fn)[1]!)).not.toBe(keyOf(posts(fn)[0]!));
+  });
+});
+
+describe('items that disappear', () => {
+  it('shows "no longer available" and blocks checkout after the product was hidden since it was loaded', async () => {
+    serve({ order: () => { catalogue = [catalogue[1]!]; return json(422, { error: { code: 'ITEM_UNAVAILABLE', message: 'x', details: [V1] } }); } });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    await screen.findByRole('region', { name: 'Items to review' });
+    await user.click(screen.getByRole('link', { name: 'Back to cart' }));
+    expect(await screen.findByText('No longer available. Remove it to continue.')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Checkout' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Checkout' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('clears the stock message once the shopper lowers the quantity', async () => {
+    serve({ order: () => json(409, { error: { code: 'STOCK_CONFLICT', message: 'x', details: [V1] } }) });
+    go('/shop/checkout'); render(<ShopApp />);
+    const user = userEvent.setup();
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    const review = await screen.findByRole('region', { name: 'Items to review' });
+    await user.click(within(review).getByRole('button', { name: 'Decrease quantity of Wooden train' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Items to review' })).toBeNull());
+  });
+
+  it('says pincode for an INR shop', async () => {
+    serve(); go('/shop/checkout'); render(<ShopApp />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Place order' }));
+    expect(screen.getAllByText('Enter your pincode.').length).toBeGreaterThan(0);
+  });
+});
+
+describe('order page polling', () => {
+  it('stops polling once the order is not found', async () => {
+    const fn = serve({ status: () => json(404, { error: { code: 'NOT_FOUND', message: 'x' } }) });
+    const { OrderPage } = await import('./OrderPage');
+    const { ShopConfigContext } = await import('../shop-context');
+    const { MemoryRouter, Route, Routes } = await import('react-router');
+    const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ShopConfigContext.Provider value={config}>
+          <MemoryRouter initialEntries={['/order/SO-ABCD2345#tok']}><Routes><Route path="/order/:code" element={<OrderPage pollMs={30} />} /></Routes></MemoryRouter>
+        </ShopConfigContext.Provider>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('heading', { level: 1, name: /couldn.t find this order/ });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(fn.mock.calls.filter((c) => String(c[0]).includes('/shop/orders/SO-')).length).toBe(1);
   });
 });
