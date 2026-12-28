@@ -3,14 +3,15 @@ import {
   type ShopOrderPlaced, type ShopOrderRequest, type ShopOrderStatus, type ShopProduct, type ShopVariant,
 } from '@storefront/contracts';
 import { StorefrontApiError } from '../lib/api';
+import { getDemoShopOrder, listDemoShopOrders, saveDemoShopOrder, type DemoShopOrder, type DemoShopOrderItem, type DemoShopSlug } from '../lib/demo-shop-orders';
 import { estimateLine } from './pricing';
-import { DEMO_CATEGORIES, DEMO_CONFIG, DEMO_PRODUCTS } from './demo-catalogue';
+import type { DemoCatalogue } from './demo-catalogues';
 import type { ProductQuery, ShopApi } from './shop-api';
 
 /**
  * The demo shop's client. It has the same methods and return types as `shopApi` but never touches the network: the catalogue is
- * a static fictional data module and demo orders live in this instance's memory only (not storage, not a server).
- * Every instance starts empty, so demo orders never survive a reload and never reach a real shop.
+ * a static fictional module and demo orders are written to the shared browser store (see lib/demo-shop-orders), which is how the
+ * same outlet's merchant demo sees them. Demo orders never reach a server and expire after 24 hours.
  */
 export const DEMO_CODE_PREFIX = 'DEMO-';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -24,20 +25,27 @@ function randomText(length: number, alphabet: string): string {
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
 }
 
-type DemoOrder = { status: ShopOrderStatus; token: string; placed: ShopOrderPlaced };
+const toStatus = (o: DemoShopOrder): ShopOrderStatus => ({
+  code: o.code, status: o.status, paymentState: o.paymentState, fulfilment: o.fulfilment,
+  items: o.items.map((i) => ({ name: i.name, quantity: i.quantity, lineTotalMinor: i.lineTotalMinor })),
+  totalMinor: o.totalMinor, deliveryFeeMinor: o.deliveryFeeMinor,
+});
 
-export function createDemoShop() {
-  const orders = new Map<string, DemoOrder>();
-  const byKey = new Map<string, string>(); // idempotency key -> code
+export function createDemoShop(slug: DemoShopSlug, catalogue: DemoCatalogue) {
+  const { products: PRODUCTS, categories: CATEGORIES, config: CONFIG, skuByVariantId } = catalogue;
   const variants = new Map<string, { product: ShopProduct; variant: ShopVariant }>();
-  for (const product of DEMO_PRODUCTS) for (const variant of product.variants) variants.set(variant.id, { product, variant });
+  for (const product of PRODUCTS) for (const variant of product.variants) variants.set(variant.id, { product, variant });
+
+  const placedOf = (o: DemoShopOrder): ShopOrderPlaced => ({
+    code: o.code, statusToken: o.statusToken, totalMinor: o.totalMinor, deliveryFeeMinor: o.deliveryFeeMinor, paymentPreference: o.paymentPreference, upiUri: null,
+  });
 
   const api: ShopApi = {
-    async config() { return structuredClone(DEMO_CONFIG); },
-    async categories() { return structuredClone(DEMO_CATEGORIES); },
+    async config() { return structuredClone(CONFIG); },
+    async categories() { return structuredClone(CATEGORIES); },
     async products(params: ProductQuery = {}) {
       const q = (params.q ?? '').trim().toLowerCase();
-      let list = DEMO_PRODUCTS.filter((p) => (!q || p.name.toLowerCase().includes(q)) && (!params.category || p.categoryId === params.category));
+      let list = PRODUCTS.filter((p) => (!q || p.name.toLowerCase().includes(q)) && (!params.category || p.categoryId === params.category));
       if (params.sort === 'price_asc') list = [...list].sort((a, b) => a.fromPriceMinor - b.fromPriceMinor || a.name.localeCompare(b.name));
       else if (params.sort === 'price_desc') list = [...list].sort((a, b) => b.fromPriceMinor - a.fromPriceMinor || a.name.localeCompare(b.name));
       const limit = Math.min(MAX_LIMIT, Math.max(1, params.limit ?? DEFAULT_LIMIT));
@@ -46,7 +54,7 @@ export function createDemoShop() {
       return { products: structuredClone(page), cursor: offset + limit < list.length ? String(offset + limit) : null };
     },
     async product(productId: string) {
-      const found = DEMO_PRODUCTS.find((p) => p.id === productId);
+      const found = PRODUCTS.find((p) => p.id === productId);
       if (!found) throw fail('NOT_FOUND', 'Product not found.', 404);
       return structuredClone(found);
     },
@@ -54,8 +62,8 @@ export function createDemoShop() {
       const parsed = shopOrderRequestSchema.safeParse(body);
       if (!parsed.success) throw fail('VALIDATION_ERROR', parsed.error.issues[0]?.message ?? 'The order could not be read.', 422);
       const request = parsed.data;
-      const earlier = byKey.get(request.idempotencyKey);
-      if (earlier) return orders.get(earlier)!.placed;
+      const earlier = listDemoShopOrders(slug).find((o) => o.idempotencyKey === request.idempotencyKey);
+      if (earlier) return placedOf(earlier);
       if (request.paymentPreference === 'pickup' && request.fulfilment !== 'pickup') throw fail('VALIDATION_ERROR', 'Pay at pickup needs store pickup.', 422);
       if (new Set(request.items.map((i) => i.variantId)).size !== request.items.length) throw fail('VALIDATION_ERROR', 'Each item may appear only once.', 422);
 
@@ -65,41 +73,42 @@ export function createDemoShop() {
       if (short.length) throw fail('STOCK_CONFLICT', 'Some items do not have enough stock left.', 409, short);
 
       // Same pricing as the server and the cart estimate: calculateLine per line, pickup and "free over" waive the fee.
-      const items = request.items.map((i) => {
+      const items: DemoShopOrderItem[] = request.items.map((i) => {
         const { product, variant } = variants.get(i.variantId)!;
         const line = estimateLine(variant.priceMinor, i.quantity, variant.taxMode, variant.taxRateBps);
-        return { name: product.variants.length > 1 ? `${product.name} · ${variant.name}` : product.name, quantity: i.quantity, lineTotalMinor: line.totalMinor };
+        return {
+          sku: skuByVariantId[variant.id] ?? '', name: product.variants.length > 1 ? `${product.name} · ${variant.name}` : product.name,
+          quantity: i.quantity, unitPriceMinor: variant.priceMinor, lineTotalMinor: line.totalMinor,
+          taxMode: variant.taxMode, taxRateBps: variant.taxRateBps, taxMinor: line.taxMinor, taxableMinor: line.totalMinor - line.taxMinor,
+        };
       });
       const itemsMinor = items.reduce((sum, i) => sum + i.lineTotalMinor, 0);
-      const free = DEMO_CONFIG.freeDeliveryOverMinor;
-      const deliveryFeeMinor = request.fulfilment === 'pickup' || (free !== null && itemsMinor >= free) ? 0 : DEMO_CONFIG.deliveryFeeMinor;
-      const totalMinor = itemsMinor + deliveryFeeMinor;
+      const free = CONFIG.freeDeliveryOverMinor;
+      const deliveryFeeMinor = request.fulfilment === 'pickup' || (free !== null && itemsMinor >= free) ? 0 : CONFIG.deliveryFeeMinor;
 
       let code: string;
-      do code = DEMO_CODE_PREFIX + randomText(8, CODE_ALPHABET); while (orders.has(code));
+      do code = DEMO_CODE_PREFIX + randomText(8, CODE_ALPHABET); while (getDemoShopOrder(slug, code));
       const token = 'demo-' + randomText(24, CODE_ALPHABET.toLowerCase() + '0123456789');
+      const now = Date.now();
+      const order: DemoShopOrder = {
+        code, statusToken: token, idempotencyKey: request.idempotencyKey, slug, createdAt: now, updatedAt: now,
+        status: 'new', paymentState: 'awaiting', paymentPreference: request.paymentPreference, fulfilment: request.fulfilment,
+        customerName: request.customer.name, customerPhone: request.customer.phone, customerEmail: request.customer.email ?? null,
+        address: request.fulfilment === 'delivery' ? request.address ?? null : null,
+        items, subtotalMinor: itemsMinor, deliveryFeeMinor, totalMinor: itemsMinor + deliveryFeeMinor, saleOrderId: null, cancelReason: null,
+      };
+      saveDemoShopOrder(order);
       // No real payment instructions in the demo: upiUri is always null.
-      const placed: ShopOrderPlaced = { code, statusToken: token, totalMinor, deliveryFeeMinor, paymentPreference: request.paymentPreference, upiUri: null };
-      orders.set(code, { token, placed, status: { code, status: 'new', paymentState: 'awaiting', fulfilment: request.fulfilment, items, totalMinor, deliveryFeeMinor } });
-      byKey.set(request.idempotencyKey, code);
-      return placed;
+      return placedOf(order);
     },
     async orderStatus(code: string, token: string) {
-      const order = orders.get(code);
-      if (!order || order.token !== token) throw fail('NOT_FOUND', 'Order not found.', 404);
-      return structuredClone(order.status);
+      const order = getDemoShopOrder(slug, code);
+      if (!order || order.statusToken !== token) throw fail('NOT_FOUND', 'Order not found.', 404);
+      return structuredClone(toStatus(order));
     },
   };
 
-  /** Demo-only control behind the clearly labelled "Simulate shop confirming payment" button; it has no live counterpart. */
-  const simulateConfirm = (code: string) => {
-    const order = orders.get(code);
-    if (order && order.status.status !== 'cancelled') order.status = { ...order.status, status: 'confirmed', paymentState: 'confirmed' };
-  };
-  return { api, simulateConfirm };
+  return { api };
 }
 
 export type DemoShop = ReturnType<typeof createDemoShop>;
-/** The demo shop used by the page: one per page load, so it starts empty. */
-export const demoShop: DemoShop = createDemoShop();
-export const demoShopApi: ShopApi = demoShop.api;

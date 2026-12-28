@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '@storefront/ui';
 import { StorefrontApiError } from '../../lib/api';
 import { ShopSettingsSection } from './ShopSettingsSection';
+import { setDemoOutlet } from '../../state/demo-outlet';
 import { sessionValue } from './test-support';
 
 const api = vi.hoisted(() => ({ getSettings: vi.fn(), saveSettings: vi.fn() }));
@@ -16,7 +17,7 @@ const settings = (over = {}) => ({ enabled: false, storeId: 's1', deliveryFeeMin
   upiId: 'toys@okbank', upiPayee: 'Toy Shop', contactText: 'Call us', policyText: 'No returns on sale items', lowStockThreshold: 3, updatedAt: 100, ...over });
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><ShopSettingsSection /></ToastProvider></QueryClientProvider>);
 const saveBtn = () => screen.getByRole('button', { name: 'Save shop settings' });
-beforeEach(() => { session = sessionValue(); api.getSettings.mockReset(); api.saveSettings.mockReset(); api.getSettings.mockResolvedValue(settings()); });
+beforeEach(() => { setDemoOutlet(null); session = sessionValue(); api.getSettings.mockReset(); api.saveSettings.mockReset(); api.getSettings.mockResolvedValue(settings()); });
 
 describe('Shop settings section', () => {
   it('shows saved values, with money in major units', async () => {
@@ -119,5 +120,17 @@ describe('Shop settings section', () => {
     show();
     expect(screen.getByText('Not available in the demo yet')).toBeInTheDocument();
     expect(api.getSettings).not.toHaveBeenCalled();
+  });
+
+  it('shows a read-only form in a demo outlet: every control disabled, no Save, a demo notice and the demo shop link', async () => {
+    session = sessionValue({ mode: 'demo' }); setDemoOutlet('toys');
+    api.getSettings.mockResolvedValue(settings({ enabled: true }));
+    show();
+    await screen.findByText(/changes are not kept/i);
+    expect(screen.queryByRole('button', { name: 'Save shop settings' })).toBeNull();
+    for (const box of screen.getAllByRole('switch')) expect(box).toBeDisabled();
+    for (const field of screen.getAllByRole('textbox')) expect(field).toBeDisabled();
+    expect(screen.getByRole('link', { name: /open the demo shop/i })).toHaveAttribute('href', '/shop/demo/toys');
+    expect(api.saveSettings).not.toHaveBeenCalled();
   });
 });

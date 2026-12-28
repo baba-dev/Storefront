@@ -21,6 +21,7 @@ import { DEMO_IDS, demoCategories, demoReceiptExtras } from './seed';
 import { classicProfile } from './profiles/classic';
 import { loadDemoProfile } from './profiles';
 import type { DemoSeed, DemoSlug } from './profiles/types';
+import { createDemoShopAdmin, type DemoShopAdminHost, type ReservationRecord } from './shop-admin';
 
 type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
@@ -39,6 +40,9 @@ type DB = {
   bundles?:BundleDefinition[];
   extras?: R.DemoExtras;
   profileSlug?: DemoSlug;
+  /** Demo shop orders: what each reservation took from stock (so it is taken once and given back exactly) and confirmed-payment keys. */
+  shopReserved?: Record<string, ReservationRecord>;
+  shopIdem?: Record<string, { hash: string; orderId: string }>;
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -105,6 +109,8 @@ async function gate(): Promise<void> {
 async function run<T>(fn: () => T, perm?: Parameters<typeof can>[1]): Promise<T> {
   await gate();
   if (perm && !can(db.role, perm)) fail(403, 'FORBIDDEN', 'Your role does not allow this action.');
+  // Orders placed in the demo shop hold stock like live ones; bring the shelf up to date before any register call reads it.
+  demoShopAdmin.syncReservations();
   const result = fn();
   save();
   if (fault === 'lose-response' && perm === 'sales:create') { fault = null; throw new StorefrontApiError('NETWORK_UNAVAILABLE', 'Response lost (demo simulation)', 0); }
@@ -1119,6 +1125,38 @@ const demoCashKeys=new Map<string,{hash:string;receipt:CashMovement}>();
 const demoCloseKeys=new Map<string,{key:string;hash:string}>();
 const demoOverrides=new Set<string>();
 export const demoRegistersList = () => db.registers;
+
+/** The merchant side of the demo shop, over the register demo's own state (see shop-admin.ts). */
+const shopAdminHost: DemoShopAdminHost = {
+  outlet: () => db.profileSlug ?? 'classic',
+  variantBySku: (sku) => { const hit = sku ? allVariants().find(({ v }) => v.sku === sku) : undefined; return hit ? { variantId: hit.v.id, trackStock: hit.v.trackStock } : null; },
+  onHand: (variantId) => stock(db.stores[0]!.id, variantId).onHand,
+  moveStock: (variantId, delta, reason, ref, cost) => move(db.stores[0]!.id, variantId, delta, reason, ref, undefined, cost?.unitCostMinor, cost?.costDeltaMinor),
+  costOf,
+  addSale: (order, cogs) => { db.orders.unshift(order); db.orderCogs ??= {}; db.orderCogs[order.id] = cogs; },
+  nextOrderNumber: () => {
+    db.seq += 1;
+    const store = db.stores[0];
+    const fy = fiscalYearCode(Math.floor(Date.now() / 1000), db.org.fiscalYearStartMonth ?? 4, store?.timezone ?? 'Asia/Kolkata');
+    return formatOrderNumber(fy, store?.code || store?.name || 'DEMO', db.seq - 1000);
+  },
+  newId: uid,
+  currency: () => db.org.currency,
+  storeId: () => db.stores[0]!.id,
+  get reserved() { return (db.shopReserved ??= {}); },
+  get idem() { return (db.shopIdem ??= {}); },
+  audit: addAudit,
+};
+const shopAdmin = createDemoShopAdmin(shopAdminHost);
+/** Same methods as the live shop-order endpoints, each run as one load-mutate-save step like every other demo call. */
+type ShopCore = typeof shopAdmin.core;
+const shopCall = <K extends keyof ShopCore>(name: K) => (...args: Parameters<ShopCore[K]>): Promise<ReturnType<ShopCore[K]>> =>
+  run(() => (shopAdmin.core[name] as (...a: unknown[]) => ReturnType<ShopCore[K]>)(...args), 'shop:manage');
+export const demoShopAdmin = {
+  syncReservations: shopAdmin.syncReservations,
+  getSettings: shopCall('getSettings'), saveSettings: shopCall('saveSettings'), listOrders: shopCall('listOrders'),
+  getOrder: shopCall('getOrder'), setStatus: shopCall('setStatus'), cancel: shopCall('cancel'), confirmPayment: shopCall('confirmPayment'),
+};
 
 // Demo-only simulation hooks (never present in live mode: this module is only loaded after explicit demo opt-in).
 if (typeof window !== 'undefined') (window as unknown as { __storefrontDemo?: typeof demoControls }).__storefrontDemo = demoControls;

@@ -21,6 +21,9 @@ import { applyUpdate, onUpdateAvailable } from '../../pwa/register';
 import { Brand } from '../auth/Auth';
 import { useGlobalSync } from '../register/useSync';
 import { useNewOnlineOrders } from '../shop/useNewOnlineOrders';
+import { shopAdminAvailable } from '../shop/ShopAdminGate';
+import { useDemoShopOutlet } from '../shop/useDemoOutlet';
+import { useDemoShopOrderSync } from '../shop/useDemoShopOrderSync';
 
 type Item = { key: RouteKey; to: string; label: string; icon: typeof Boxes; end?: boolean };
 const GROUPS: { title: string; items: Item[] }[] = [
@@ -168,8 +171,10 @@ export function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
   useGlobalSync();
 
-  // The demo has no shop, so its nav never offers Online orders (a direct visit still explains why).
-  const allowed = useMemo(() => GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => canAccess(me?.role ?? null, i.key) && !(i.key === 'online-orders' && mode === 'demo')) })).filter((g) => g.items.length), [me?.role, mode]);
+  // Online orders is offered in live mode and in the demo outlets that have a shop; the classic demo has none (a direct visit still explains why).
+  const demoShop = useDemoShopOutlet();
+  useDemoShopOrderSync();
+  const allowed = useMemo(() => GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => canAccess(me?.role ?? null, i.key) && !(i.key === 'online-orders' && !shopAdminAvailable(mode, demoShop))) })).filter((g) => g.items.length), [me?.role, mode, demoShop]);
   const newOnline = useNewOnlineOrders();
   const flat = useMemo(() => allowed.flatMap((g) => g.items), [allowed]);
 

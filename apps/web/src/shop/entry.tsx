@@ -21,8 +21,8 @@ const node = document.getElementById('root');
 if (!node) throw new Error('Missing application root');
 const root = createRoot(node);
 if (selectShopMode(window.location.pathname) === 'demo') {
-  // Loaded only for /shop/demo/*: live shoppers never download the demo catalogue or adapter.
-  void import('./demo-adapter').then(({ demoShop }) => root.render(<React.StrictMode><ShopApp demoShop={demoShop} /></React.StrictMode>));
+  // Loaded only for /shop/demo/*: live shoppers never download any demo code.
+  void import('./demo-entry').then(({ mountDemo }) => mountDemo(root, window.location.pathname));
 } else {
   root.render(<React.StrictMode><ShopApp /></React.StrictMode>);
 }

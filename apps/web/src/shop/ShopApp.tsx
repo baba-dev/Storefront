@@ -6,7 +6,8 @@ import { shopApi } from './shop-api';
 import { ShopBackendContext, ShopConfigContext, useShopApi, type ShopBackend } from './shop-context';
 import { reloadCart } from './cart';
 import { selectShopMode, setShopMode, shopBasename } from './shop-mode';
-import type { DemoShop } from './demo-adapter';
+import type { DemoShopSlug } from '../lib/demo-shop-slugs';
+import type { ShopApi } from './shop-api';
 import { ShopLayout, ShopMessage } from './ShopLayout';
 import { shopRoutes } from './routes';
 
@@ -42,18 +43,18 @@ function ShopGate() {
 
 /**
  * The public shop: own router, own query client, no merchant session.
- * `demoShop` is honoured ONLY when the page is under /shop/demo (the entry passes it only then). A live /shop path always uses the
+ * `demo` is honoured ONLY when the page is under /shop/demo (the entry passes it only then). A live /shop path always uses the
  * real client with the /shop basename, whatever is passed, so the demo adapter can never be reached by accident.
  */
-export function ShopApp({ demoShop }: { demoShop?: Pick<DemoShop, 'api' | 'simulateConfirm'> } = {}) {
+export function ShopApp({ demo }: { demo?: { slug: DemoShopSlug; outletName: string; api: ShopApi } } = {}) {
   const [queryClient] = useState(makeQueryClient);
-  const [{ mode, backend }] = useState(() => {
-    const demo = !!demoShop && selectShopMode(window.location.pathname) === 'demo';
-    const mode = demo ? 'demo' as const : 'live' as const;
+  const [{ mode, backend, basename }] = useState(() => {
+    const isDemo = !!demo && selectShopMode(window.location.pathname) === 'demo';
+    const mode = isDemo ? 'demo' as const : 'live' as const;
     // Demo and live share an origin: switch the storage keys before anything reads the cart or an earlier attempt.
     if (setShopMode(mode)) reloadCart();
-    const backend: ShopBackend = demo && demoShop ? { api: demoShop.api, demo: { simulateConfirm: demoShop.simulateConfirm } } : { api: shopApi, demo: null };
-    return { mode, backend };
+    const backend: ShopBackend = isDemo && demo ? { api: demo.api, demo: { slug: demo.slug, outletName: demo.outletName } } : { api: shopApi, demo: null };
+    return { mode, backend, basename: shopBasename(mode, isDemo ? demo?.slug : undefined) };
   });
   // Scopes shop-only document styles (scroll padding for the sticky header and fixed action bar) to this entry.
   useEffect(() => {
@@ -64,7 +65,7 @@ export function ShopApp({ demoShop }: { demoShop?: Pick<DemoShop, 'api' | 'simul
   return (
     <ShopBackendContext.Provider value={backend}>
       <QueryClientProvider client={queryClient}>
-        <BrowserRouter basename={shopBasename(mode)}>
+        <BrowserRouter basename={basename}>
           <ShopGate />
         </BrowserRouter>
       </QueryClientProvider>

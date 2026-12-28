@@ -40,7 +40,7 @@ Each shop is a seeded profile in `apps/web/src/api/demo/profiles/`. The same vis
 
 ## Online shop
 
-An optional public shop for the deployment's single merchant: shoppers browse, fill a cart and check out as guests at `/shop`. No payment is taken online. They pay by UPI, cash or at pickup, and the merchant confirms each payment by hand, which turns the order into a normal sale. Orders reserve real stock. `/shop/demo` is a sample shop that runs in the browser with no server.
+An optional public shop for the deployment's single merchant: shoppers browse, fill a cart and check out as guests at `/shop`. No payment is taken online. They pay by UPI, cash or at pickup, and the merchant confirms each payment by hand, which turns the order into a normal sale. Orders reserve real stock. Each demo outlet (toys, grocers, mall, pharmacy, electronics) also has its own sample shop at `/shop/demo/<outlet>` that runs in the browser with no server. Orders placed there are kept in the visitor's browser for 24 hours and appear under Online orders in that outlet's demo, where they can be confirmed (which creates a demo sale) or cancelled. Nothing reaches a real shop.
 
 The shop belongs to one organization only: the oldest one on the deployment, or the one named by the `SHOP_ORGANIZATION_ID` variable (see `docs/deployment.md`); other organizations cannot open it.
 

@@ -37,9 +37,9 @@ test.describe('demo picker', () => {
   test('lists the five shops, is keyboard reachable and passes axe', async ({ page }) => {
     await page.goto('/demo');
     for (const name of ['Tinker Town Toys', 'Green Basket Grocers', 'Orchid Square Mall', 'CareWell Pharmacy', 'Circuit City Electronics']) {
-      await expect(page.getByRole('link', { name })).toBeVisible();
+      await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
     }
-    await expect(page.locator('ul[aria-label="Demo shops"] a')).toHaveCount(5);
+    await expect(page.locator('ul[aria-label="Demo shops"] a[href^="/demo/"]')).toHaveCount(5);
     let focused = false;
     for (let i = 0; i < 12 && !focused; i++) { await page.keyboard.press('Tab'); focused = await page.evaluate(() => document.activeElement?.getAttribute('href')?.startsWith('/demo/') ?? false); }
     expect(focused).toBe(true);
@@ -186,6 +186,6 @@ test.describe('switching and resetting', () => {
     await page.getByRole('button', { name: 'Switch demo shop' }).click();
     await expect(page).toHaveURL(/\/demo$/);
     await expect(page.getByRole('heading', { name: 'Try a demo shop' })).toBeVisible();
-    await expect(page.locator('ul[aria-label="Demo shops"] a')).toHaveCount(5);
+    await expect(page.locator('ul[aria-label="Demo shops"] a[href^="/demo/"]')).toHaveCount(5);
   });
 });

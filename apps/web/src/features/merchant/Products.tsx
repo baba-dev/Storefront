@@ -25,7 +25,7 @@ import { fuzzySearch } from '../../lib/fuzzy';
 import { calculateMarginBps } from '@storefront/domain';
 import { formatMoney, minorDigits, parseMajor } from '../../lib/money';
 import { BulkCatalogEditor } from './BulkCatalogEditor';
-import { shopAdminApi } from '../../api/live';
+import { shopAdminApi } from '../../api/shop-admin';
 import { SHOP_SETTINGS_KEY } from '../shop/shop-keys';
 
 type VariantDraft = { id?: string; name: string; sku: string; barcode: string; unit: string; taxCode: string; price: string; cost: string; taxPct: string; taxMode: 'exclusive' | 'inclusive'; trackStock: boolean };

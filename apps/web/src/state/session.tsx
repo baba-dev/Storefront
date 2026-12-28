@@ -4,7 +4,8 @@ import { describeError, type FriendlyError } from '../lib/errors';
 import { loadDemoApi, loadDemoControls, liveApi, setUnauthorizedHandler, DEMO_FLAG_KEY, type Api, type Me } from '../api';
 import { cacheLastMe, DEMO_ACCOUNT_ID, listPendingSales, listPendingReturns, purgeOfflineAccount, readLastMe } from '../lib/offline-db';
 import type { DemoSlug } from '../api/demo/profiles/types';
-import { clearDemoLocalState } from './demo-reset';
+import { clearDemoLocalState, forgetConfirmedDemoShopOrders, forgetDemoShopOrders } from './demo-reset';
+import { setDemoOutlet } from './demo-outlet';
 import { hasPermission } from './permissions';
 import type { Permission } from '@storefront/domain';
 import { useConnectivity } from './connectivity';
@@ -66,6 +67,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const wantsDemo = (() => { try { return sessionStorage.getItem(DEMO_FLAG_KEY) === '1'; } catch { return false; } })();
       const target = wantsDemo ? await loadDemoApi() : liveApi;
+      setDemoOutlet(wantsDemo ? (await loadDemoControls()).profileSlug() : null);
       adopt(await target.me(), target);
       reportReachability(true);
     } catch (e) {
@@ -126,6 +128,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     },
     enterDemo: async (slug = 'classic') => {
       const demo = await loadDemoApi();
+      // Starting an outlet afresh discards its sandbox; shop orders already paid for lose their sale with it, open ones carry over.
+      setDemoOutlet(slug);
+      await forgetConfirmedDemoShopOrders();
       await (await loadDemoControls()).loadProfile(slug);
       await clearDemoLocalState();
       try { sessionStorage.setItem(DEMO_FLAG_KEY, '1'); } catch { /* ignore */ }
@@ -140,6 +145,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (unsynced > 0 && (apiRef.current.mode === 'live' || !opts?.discardUnsynced))
         return { blocked: unsynced };
       try { await apiRef.current.logout(); } catch { /* server session may already be gone; local cleanup still proceeds */ }
+      await forgetDemoShopOrders();
+      setDemoOutlet(null);
       await purgeOfflineAccount(acct);
       try { localStorage.removeItem(wsKey(acct)); sessionStorage.removeItem(DEMO_FLAG_KEY); sessionStorage.removeItem('storefront-demo-db-v1'); } catch { /* ignore */ }
       queryClient.clear();

@@ -40,7 +40,7 @@ For application rollback, restore the prior Worker and retain the extra schema a
 
 ## Online shop (migrations 0052 and 0053)
 
-The public shop is part of the same Worker; it lives at `/shop` (a sample at `/shop/demo` never calls the API). It is online-only by design: it registers no service worker and has no offline catalogue.
+The public shop is part of the same Worker; it lives at `/shop` (each demo outlet has its own sample shop at `/shop/demo/<slug>`, for `toys`, `grocers`, `mall`, `pharmacy` and `electronics`; they run entirely in the visitor's browser and never call the API. A demo order is kept in that browser for 24 hours and appears under Online orders in the same outlet's demo, where it can be confirmed or cancelled. Nothing reaches a real shop, and `/shop/demo` itself opens the toys shop). It is online-only by design: it registers no service worker and has no offline catalogue.
 
 **Order of operations.**
 1. Apply `0052_online_shop.sql` and `0053_shop_order_tax_snapshot.sql` through the protected migration workflow **before** the new Worker is deployed. Both are additive.
