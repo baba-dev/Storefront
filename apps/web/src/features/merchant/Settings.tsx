@@ -19,6 +19,7 @@ import { purgeOfflineAccount } from '../../lib/offline-db';
 import { disconnectHardwarePrinter, kickCashDrawerHardware, pairedPrinterLabel, pairSerialPrinter, pairUsbPrinter, printEscPosReceipt, printerCapabilities } from '../../lib/printer';
 import { ReceiptDesignerView } from './ReceiptDesigner';
 import { resizeLogo } from '../../lib/receipt/logo';
+import { ShopSettingsSection } from '../shop/ShopSettingsSection';
 
 const ROLE_LABEL: Record<StorefrontRole, string> = { owner: 'Owner', manager: 'Manager', cashier: 'Cashier', inventory: 'Inventory clerk' };
 
@@ -394,7 +395,7 @@ function DemoTools() {
 }
 
 export function Settings() {
-  const { me, mode } = useSession();
+  const { me, mode, can } = useSession();
   const [params, setParams] = useSearchParams();
   const [tab, setTabState] = useState<string>(() => parseSettingsTab(params.get('tab')) ?? 'business');
   /** Deep-linkable tabs mirror into ?tab= so onboarding (and bookmarks) can open them directly. */
@@ -411,6 +412,8 @@ export function Settings() {
         { id: 'receipt', label: 'Receipts', panel: <ReceiptSettings /> },
         { id: 'stores', label: 'Stores & registers', panel: <Stores /> },
         { id: 'team', label: 'Team', panel: <Team /> },
+        // The demo has no shop, so the tab is not offered there. Owners and managers only; the server re-checks.
+        ...(mode === 'live' && can('shop:manage') ? [{ id: 'shop', label: 'Online shop', panel: <ShopSettingsSection /> }] : []),
         { id: 'plan', label: 'Plan', panel: <PlanTab /> },
         { id: 'audit', label: 'Audit log', panel: <AuditTab /> },
         { id: 'prefs', label: 'Appearance & device', panel: <Appearance /> },

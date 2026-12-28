@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
   Barcode, BarChart3, Boxes, Check, ChevronDown, Command, LayoutDashboard, LogOut, Menu, Monitor, Moon, Package, PlugZap, ScanBarcode, Search, Tags,
-  Settings2, ShoppingBag, Store, Sun, Truck, Users, Wifi, WifiOff, X,
+  Globe, Settings2, ShoppingBag, Store, Sun, Truck, Users, Wifi, WifiOff, X,
 } from 'lucide-react';
 import { Banner, Button, ConfirmDialog, Dialog, Dropdown, IconButton, SearchInput, useAnnounce, useToast, type MenuEntry } from '@storefront/ui';
 import { useSession } from '../../state/session';
@@ -20,6 +20,7 @@ import { listPendingSales, listPendingReturns, useLiveQuery } from '../../lib/of
 import { applyUpdate, onUpdateAvailable } from '../../pwa/register';
 import { Brand } from '../auth/Auth';
 import { useGlobalSync } from '../register/useSync';
+import { useNewOnlineOrders } from '../shop/useNewOnlineOrders';
 
 type Item = { key: RouteKey; to: string; label: string; icon: typeof Boxes; end?: boolean };
 const GROUPS: { title: string; items: Item[] }[] = [
@@ -27,6 +28,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     { key: 'overview', to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
     { key: 'pos', to: '/pos', label: 'Point of sale', icon: ScanBarcode },
     { key: 'orders', to: '/orders', label: 'Sales & orders', icon: ShoppingBag },
+    { key: 'online-orders', to: '/online-orders', label: 'Online orders', icon: Globe },
   ] },
   { title: 'Manage', items: [
     { key: 'products', to: '/products', label: 'Products', icon: Package },
@@ -166,7 +168,9 @@ export function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
   useGlobalSync();
 
-  const allowed = useMemo(() => GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => canAccess(me?.role ?? null, i.key)) })).filter((g) => g.items.length), [me?.role]);
+  // The demo has no shop, so its nav never offers Online orders (a direct visit still explains why).
+  const allowed = useMemo(() => GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => canAccess(me?.role ?? null, i.key) && !(i.key === 'online-orders' && mode === 'demo')) })).filter((g) => g.items.length), [me?.role, mode]);
+  const newOnline = useNewOnlineOrders();
   const flat = useMemo(() => allowed.flatMap((g) => g.items), [allowed]);
 
   useEffect(() => { document.documentElement.dataset.mode = mode; document.title = `${mode === 'demo' ? '[DEMO] ' : ''}Storefront`; }, [mode]);
@@ -211,7 +215,10 @@ export function AppShell() {
               <div key={g.title} role="group" aria-label={g.title}>
                 <div className="nav-title" aria-hidden>{g.title}</div>
                 {g.items.map((i) => (
-                  <NavLink key={i.to} to={i.to} end={i.end} className="nav-link" onClick={() => setNavOpen(false)} title={i.label}><i.icon size={20} aria-hidden /><span className="nav-label">{i.label}</span></NavLink>
+                  i.key === 'online-orders' && newOnline.count > 0
+                    // The count is drawn by CSS from data-count so the link's visible text stays "Online orders", which its accessible name contains.
+                    ? <NavLink key={i.to} to={i.to} end={i.end} className="nav-link" onClick={() => setNavOpen(false)} title={i.label} aria-label={`${i.label}, ${newOnline.more ? `${newOnline.count}+` : newOnline.count} new`}><i.icon size={20} aria-hidden /><span className="nav-label">{i.label}</span><span className="nav-badge" aria-hidden data-count={newOnline.more ? `${newOnline.count}+` : String(newOnline.count)} /></NavLink>
+                    : <NavLink key={i.to} to={i.to} end={i.end} className="nav-link" onClick={() => setNavOpen(false)} title={i.label}><i.icon size={20} aria-hidden /><span className="nav-label">{i.label}</span></NavLink>
                 ))}
               </div>
             ))}

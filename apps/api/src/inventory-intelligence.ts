@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import { allocateCogsOutflow } from '@storefront/domain';
 import type { AppEnv, ApiContext } from './types';
 import { apiId, asData, fail, jsonBody, now, parseBody, principal, requirePermission, sqlError } from './types';

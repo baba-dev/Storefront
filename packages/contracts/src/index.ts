@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 export const idSchema = z.string().uuid();
 export const taxModeSchema = z.enum(['exclusive', 'inclusive']);
@@ -61,3 +61,4 @@ export * from './api';
 
 export * from './receipts';
 export * from './scans';
+export * from './shop';

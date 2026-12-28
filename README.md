@@ -38,6 +38,14 @@ Open `/demo` to pick one of five sample shops, or link straight to one with `/de
 
 Each shop is a seeded profile in `apps/web/src/api/demo/profiles/`. The same visitor always sees the same data, history ends yesterday evening, and expiry dates are relative to today. `/demo/classic` is the original generic demo, kept for tests and not listed.
 
+## Online shop
+
+An optional public shop for the deployment's single merchant: shoppers browse, fill a cart and check out as guests at `/shop`. No payment is taken online. They pay by UPI, cash or at pickup, and the merchant confirms each payment by hand, which turns the order into a normal sale. Orders reserve real stock. `/shop/demo` is a sample shop that runs in the browser with no server.
+
+The shop belongs to one organization only: the oldest one on the deployment, or the one named by the `SHOP_ORGANIZATION_ID` variable (see `docs/deployment.md`); other organizations cannot open it.
+
+Merchant steps: sign in, open **Settings, Shop**, choose the store, delivery fee and payment options (add a UPI id for UPI), switch **Shop is open** on, and share the link. New orders appear under **Online orders** (needs the `shop:manage` permission, which owners and managers have); confirm payment, move the order along or cancel it there. Every product is visible by default; hide one from its product screen. Only simple items can be bought online (no serial, batch, bundle or weighed items). The API is in `docs/api-contract.md` and the rollout notes are in `docs/deployment.md`.
+
 ## Scripts
 
 - \`pnpm dev:api\` — Wrangler local API on port 8787

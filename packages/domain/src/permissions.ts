@@ -6,7 +6,7 @@ export const permissions = [
   'sales:read', 'sales:create', 'sales:refund',
   'register:open', 'register:close',
   'reports:read', 'members:manage', 'billing:manage',
-  'integrations:manage',
+  'integrations:manage', 'shop:manage',
 ] as const;
 export type Permission = (typeof permissions)[number];
 export const rolePermissions: Record<StorefrontRole, readonly Permission[]> = {

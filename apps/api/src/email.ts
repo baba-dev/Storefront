@@ -26,7 +26,7 @@ const smtpConfigured=(e:ApiContext['env'])=>Boolean(e.SMTP_HOST&&e.SMTP_USER&&e.
 export function mailConfigured(e:ApiContext['env']):boolean{
  return Boolean(e.EMAIL_FROM&&e.APP_BASE_URL?.startsWith('https://')&&(smtpConfigured(e)||e.RESEND_API_KEY));
 }
-/** Sends a plain-text message through the configured provider (SMTP first, else Resend). Used by account mail and emailed reports. */
+/** Sends a plain-text message through the configured provider (SMTP first, else Resend). Used by account mail, emailed reports and shop order notices. */
 export async function sendText(env:Bindings,to:string,subject:string,text:string):Promise<void>{
  if(!mailConfigured(env)||!env.APP_BASE_URL)
   fail('MAIL_NOT_CONFIGURED','Transactional email provider has not been configured.',503);
@@ -71,6 +71,15 @@ export function frontendLink(c:ApiContext,kind:TokenKind,token:string,email:stri
 /** Fire-and-forget delivery: the caller's response never depends on the mail server. Failures are logged by stage only (no addresses). */
 export function sendEmailInBackground(c:ApiContext,to:string,subject:string,link:string):void{
  const job=sendEmail(c,to,subject,link).catch(err=>{console.warn('mail_background_failed code='+(err&&typeof err==='object'&&'code' in err?String((err as {code:unknown}).code):'unknown'));});
+ try{c.executionCtx.waitUntil(job);}catch{ /* no execution context (tests): the promise still runs to completion */ }
+}
+/** Header values are one line: CR/LF can never start a new header, whatever the caller passed. */
+const oneLine=(v:string)=>v.replace(/[\r\n]+/g,'');
+/** Fire-and-forget plain-text notice (order updates). Does nothing unless mail is configured; failure is logged by code only and never reaches the caller. */
+export function sendNoticeEmailInBackground(c:ApiContext,to:string,subject:string,text:string):void{
+ if(!mailConfigured(c.env))return;
+ const job=sendText(c.env,oneLine(to),oneLine(subject),text)
+  .catch(err=>{console.warn('mail_background_failed code='+(err&&typeof err==='object'&&'code' in err?String((err as {code:unknown}).code):'unknown'));});
  try{c.executionCtx.waitUntil(job);}catch{ /* no execution context (tests): the promise still runs to completion */ }
 }
 /** Unverified accounts may sign in and sell, but must not send mail from our domain (invitations, emailed receipts). */
