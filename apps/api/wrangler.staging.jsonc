@@ -19,5 +19,5 @@
   ],
   "routes": [{ "pattern": "pos.bababuilds.com", "custom_domain": true }],
   "triggers": { "crons": ["*/15 * * * *"] },
-  "vars": { "APP_ENV": "staging", "APP_BASE_URL": "https://pos.bababuilds.com" }
+  "vars": { "APP_ENV": "staging", "APP_BASE_URL": "https://pos.bababuilds.com", "SHOP_ORGANIZATION_ID": "bca43521-fda5-4e01-a640-0ab969718159" }
 }
