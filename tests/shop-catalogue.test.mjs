@@ -54,3 +54,25 @@ test('only the shop description is published; the internal description never app
  for(const path of ['/shop/products','/shop/products/e','/shop/products?q=empty'])
   assert.ok(!JSON.stringify(await s.get(path)).includes('supplier Raj'),path);
 });
+test('limit=100 works on a catalogue of more than 100 products (D1 allows 100 bound variables per statement)',async()=>{
+ const s=shop();
+ for(let n=0;n<119;n++)addProduct(s,'bulk'+n,'Bulk '+String(n).padStart(3,'0'));
+ // The in-process database has no 100-variable cap, so make it behave like D1 for the catalogue statements.
+ const prepare=s.env.DB.prepare;
+ s.env.DB.prepare=text=>{
+  const st=prepare(text),bind=st.bind;
+  st.bind=(...args)=>{
+   if(args.length>100)throw new Error('too many SQL variables');
+   return bind(...args);
+  };
+  return st;
+ };
+ for(const limit of [99,100]){
+  const r=await s.get('/shop/products?limit='+limit);
+  assert.equal(r.status,200,JSON.stringify(r));
+  assert.equal(r.data.length,limit);
+  assert.ok(r.page.cursor);
+ }
+ const next=await s.get('/shop/products?limit=100&cursor=100');
+ assert.equal(next.status,200);assert.equal(next.data.length,120-100);assert.equal(next.page.cursor,null);
+});

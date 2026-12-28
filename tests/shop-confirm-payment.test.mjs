@@ -87,3 +87,34 @@ test('the sale keeps the price, tax and cost of the moment it was placed',async(
   total_minor AS total,cost_total_minor AS cost,register_session_id AS session,cashier_id AS cashier,status FROM orders`).get()},
   {subtotal:8150,discount:0,tax:1050,rounding:0,total:9050,cost:reserve.total+600,session:null,cashier:'owner',status:'completed'});
 });
+test('cancel still works after the merchant stopped tracking stock for a reserved variant',async()=>{
+ const s=shop({stock:2}),id=await place(s);
+ assert.equal(s.stock(),0);
+ s.sql.prepare('UPDATE variants SET track_stock=0 WHERE id=?').run(variantId);
+ const r=await cancel(s,id);
+ assert.equal(r.status,200,JSON.stringify(r));
+ assert.equal(r.data.status,'cancelled');
+ assert.equal(shopOrder(s).status,'cancelled');
+ assert.equal(audits(s,'shop.order_cancelled'),1);
+ // The reservation was not released for an untracked variant, and repeating the cancel changes nothing.
+ assert.equal(s.sql.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE reason='shop_release'").get().n,0);
+ assert.equal((await cancel(s,id)).status,200);
+ assert.equal(audits(s,'shop.order_cancelled'),1);
+});
+test('cancel releases tracked lines and skips only the untracked ones in the same order',async()=>{
+ const s=shop({stock:2});
+ s.sql.exec(`INSERT INTO variants(id,organization_id,product_id,name,price_minor,currency,track_stock) VALUES('${UNTRACKED}','org','p','Spare',1000,'INR',1);
+  INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,created_at) VALUES('m2','org','store','${UNTRACKED}',3,'receipt',1)`);
+ const id=await place(s,[{variantId,quantity:2},{variantId:UNTRACKED,quantity:3}]);
+ s.sql.prepare('UPDATE variants SET track_stock=0 WHERE id=?').run(UNTRACKED);
+ assert.equal((await cancel(s,id)).status,200);
+ const released=s.sql.prepare("SELECT variant_id AS v,delta FROM stock_movements WHERE reason='shop_release'").all();
+ assert.deepEqual(released.map(r=>({...r})),[{v:variantId,delta:2}]);
+});
+test('confirming payment still works after the merchant stopped tracking stock for a reserved variant',async()=>{
+ const s=shop({stock:2}),id=await place(s);
+ s.sql.prepare('UPDATE variants SET track_stock=0 WHERE id=?').run(variantId);
+ const r=await confirm(s,id);
+ assert.equal(r.status,201,JSON.stringify(r));
+ assert.equal(shopOrder(s).payment_state,'confirmed');
+});

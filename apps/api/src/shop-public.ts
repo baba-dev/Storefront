@@ -46,12 +46,12 @@ async function loadProducts(c:ApiContext,shop:Awaited<ReturnType<typeof resolveS
  const page=rows.results.slice(0,opts.limit);
  const variants=new Map<string,VariantRow[]>();
  if(page.length){
-  const marks=page.map(()=>'?').join(',');
+  // One JSON array, not one bound variable per product: D1 allows 100 bound variables a statement and a page can hold 100 products.
   const vr=await c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.price_minor AS priceMinor,v.tax_mode AS taxMode,v.tax_rate_bps AS taxRateBps,v.track_stock AS trackStock,
    v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,v.is_bundle AS isBundle,v.measurement_mode AS measurementMode,v.quantity_scale AS quantityScale,
    COALESCE((SELECT SUM(sb.quantity) FROM stock_balances sb WHERE sb.organization_id=v.organization_id AND sb.store_id=? AND sb.variant_id=v.id),0) AS onHand
-   FROM variants v WHERE v.organization_id=? AND v.product_id IN (${marks}) ORDER BY v.price_minor,v.name,v.id`)
-   .bind(shop.storeId,shop.organizationId,...page.map(p=>p.id)).all<VariantRow>();
+   FROM variants v WHERE v.organization_id=? AND v.product_id IN (SELECT value FROM json_each(?)) ORDER BY v.price_minor,v.name,v.id`)
+   .bind(shop.storeId,shop.organizationId,JSON.stringify(page.map(p=>p.id))).all<VariantRow>();
   for(const v of vr.results)variants.set(v.productId,[...(variants.get(v.productId)??[]),v]);
  }
  const org=await c.env.DB.prepare('SELECT currency FROM organizations WHERE id=?').bind(shop.organizationId).first<{currency:string}>();

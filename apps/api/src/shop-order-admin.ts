@@ -70,7 +70,7 @@ shopOrderAdmin.post('/shop-orders/:id/cancel',async c=>{
  if(order.paymentState!=='awaiting'||order.orderId)fail('ALREADY_PAID','Payment is already confirmed. Use the returns flow instead.',409);
  const ts=now();
  // changes() chains each statement to the one before it: only the request whose update actually cancelled the order writes the
- // audit row, and only then the releases. A concurrent or repeated cancel changes nothing. The release restores the exact cost the reserve took.
+ // audit row, and only then the releases. A concurrent or repeated cancel changes nothing. The release restores the exact cost the reserve took, and skips a variant the merchant has since stopped tracking (the database refuses stock movements for those).
  const [moved]=await c.env.DB.batch([
   c.env.DB.prepare(`UPDATE shop_orders SET status='cancelled',updated_at=? WHERE id=? AND organization_id=? AND status<>'cancelled'
    AND payment_state='awaiting' AND order_id IS NULL`).bind(ts,id,p.organizationId),
@@ -79,7 +79,8 @@ shopOrderAdmin.post('/shop-orders/:id/cancel',async c=>{
    .bind(apiId(),p.organizationId,p.userId,'shop.order_cancelled',id,JSON.stringify({code:order.code,from:order.status,reason:body.reason}),ts),
   c.env.DB.prepare(`INSERT INTO stock_movements(id,organization_id,store_id,variant_id,delta,reason,reference_id,unit_cost_minor,cost_delta_minor,created_at)
    SELECT lower(hex(randomblob(16))),r.organization_id,r.store_id,r.variant_id,-r.delta,'shop_release',r.reference_id,r.unit_cost_minor,-r.cost_delta_minor,?
-   FROM stock_movements r WHERE changes()>0 AND r.organization_id=? AND r.reason='shop_reserve' AND r.reference_id=?`).bind(ts,p.organizationId,id)]);
+   FROM stock_movements r WHERE changes()>0 AND r.organization_id=? AND r.reason='shop_reserve' AND r.reference_id=?
+   AND EXISTS(SELECT 1 FROM variants v WHERE v.id=r.variant_id AND v.organization_id=r.organization_id AND v.track_stock=1)`).bind(ts,p.organizationId,id)]);
  if(!moved?.meta.changes){
   const now_=await load(c,p.organizationId,id);
   if(now_?.status!=='cancelled')fail('ALREADY_PAID','Payment is already confirmed. Use the returns flow instead.',409);
