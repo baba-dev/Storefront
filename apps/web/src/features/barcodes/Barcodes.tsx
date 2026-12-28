@@ -87,16 +87,16 @@ export function Barcodes() {
     : unsupported ? 'Bulk generation needs a server update. You can still generate codes one at a time.'
     : targets.length === 0 ? 'Every variant already has a code.' : null;
 
-  if (products.isError) return <div className="page"><PageHead title="Barcodes" /><ErrorPanel error={products.error} onRetry={() => void products.refetch()} /></div>;
-  if (products.isPending) return <div className="page"><PageHead title="Barcodes" /><LoadingBlock label="Loading products" /></div>;
+  if (products.isError) return <div className="page"><PageHead art="scanner" title="Barcodes" /><ErrorPanel error={products.error} onRetry={() => void products.refetch()} /></div>;
+  if (products.isPending) return <div className="page"><PageHead art="scanner" title="Barcodes" /><LoadingBlock label="Loading products" /></div>;
   if (coverage.total === 0) return (
-    <div className="page"><PageHead title="Barcodes" subtitle="Give every product on the shelf a code that the register can scan." />
+    <div className="page"><PageHead art="scanner" title="Barcodes" subtitle="Give every product on the shelf a code that the register can scan." />
       <div className="sf-bc-empty"><ShelfTagArt /><EmptyState title="Add products first">Barcodes belong to product variants. Add a product, then come back to generate or register its code.</EmptyState></div></div>
   );
 
   return (
     <div className="page sf-bc">
-      <PageHead title="Barcodes" subtitle="Give every product on the shelf a code that the register can scan." actions={canWrite ? (
+      <PageHead art="scanner" title="Barcodes" subtitle="Give every product on the shelf a code that the register can scan." actions={canWrite ? (
         <Button disabled={bulkReason !== null} onClick={() => setBulkOpen(true)}>{`Generate store codes for ${targets.length} ${targets.length === 1 ? 'variant' : 'variants'}`}</Button>
       ) : undefined} />
       <p className="sf-bc-headline">{withCode} of {coverage.total} variants have a barcode.</p>

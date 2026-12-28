@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, Package, ScanBarcode, ShoppingBag, TrendingUp, Undo2 } from 'lucide-react';
+import { Package, ScanBarcode, ShoppingBag, TrendingUp, Undo2 } from 'lucide-react';
 import { Banner, DataGrid, Delta, EmptyState, Panel, Stat, StatusBadge } from '@storefront/ui';
 import { Navigate } from 'react-router';
 import { useSession } from '../../state/session';
@@ -51,13 +51,9 @@ export function Overview() {
 
   return (
     <div className="page">
-      <PageHead eyebrow={store?.name} title={`Good to see you${me ? `, ${me.user.name.split(' ')[0]}` : ''}`} subtitle={mode === 'demo' ? "Your sample store at a glance. Explore, try things, make it yours." : "Your store at a glance. Sales, stock and the day ahead."}
+      <PageHead art="shopfront" eyebrow={store?.name} title={`Good to see you${me ? `, ${me.user.name.split(' ')[0]}` : ''}`} subtitle={mode === 'demo' ? "Sales and stock for your sample store." : "Today’s sales and stock across your store."}
         actions={<><Link className="sf-btn sf-btn-secondary" to="/products"><Package size={18} aria-hidden />Add product</Link><Link className="sf-btn sf-btn-primary" to="/pos"><ScanBarcode size={18} aria-hidden />Open register</Link></>} />
       {mode === 'live' && me?.role === 'owner' && me.organization ? <GettingStarted items={checklist} orgId={me.organization.id} /> : null}
-      <section className="merchant-welcome" aria-label="Your workspace">
-        <div><span className="eyebrow">READY WHEN YOU ARE</span><h2>A new day. A world of possibility.</h2><p>Keep your counter moving and your business in view.</p><Link className="welcome-link" to="/pos">Go to your register <ArrowUpRight size={16} aria-hidden /></Link></div>
-        <img src="/artwork/obsidian-retail.svg" alt="" width="180" height="270" loading="lazy" />
-      </section>
       <div className="grid-stats">
         <Stat icon={TrendingUp} label="Sales today" help="Gross sales so far today, compared with all of yesterday." delta={todayQ.data && yQ.data ? <Delta current={todayQ.data.grossSalesMinor} previous={yQ.data.grossSalesMinor} label="yesterday" /> : undefined} value={todayQ.data ? fmt(todayQ.data.grossSalesMinor) : todayQ.isError ? '—' : '…'} note={todayQ.data ? `${todayQ.data.orderCount} order${todayQ.data.orderCount === 1 ? '' : 's'}` : undefined} />
         <Stat icon={ShoppingBag} label="Gross profit (7 days)" help="Net revenue minus the cost of goods sold, compared with the 7 days before." delta={summary.data && prev.data ? <Delta current={summary.data.grossProfitMinor ?? summary.data.grossMarginMinor ?? 0} previous={prev.data.grossProfitMinor ?? prev.data.grossMarginMinor ?? 0} label="the previous 7 days" /> : undefined} value={summary.data ? fmt(summary.data.grossProfitMinor ?? summary.data.grossMarginMinor ?? summary.data.netSalesMinor) : summary.isError ? '—' : '…'} note={summary.data ? `${((summary.data.grossMarginBps ?? 0) / 100).toFixed(1)}% ex-tax · ${summary.data.orderCount} orders` : undefined} />
@@ -68,7 +64,7 @@ export function Overview() {
       <div className="grid-2">
         <Panel title="Sales, last 7 days" description="Gross sales per day">
           {summary.isPending ? <div className="sf-skeleton" style={{ height: 200 }} /> : !summary.data?.byDay?.length ? (
-            <Banner tone="info" title="Daily breakdown unavailable">The current commerce API returns verified period totals but not a daily revenue series. Showing zero-value bars would be misleading.</Banner>
+            <Banner tone="info" title="Daily breakdown unavailable">Period totals are shown above. Daily sales aren’t available for this week.</Banner>
           ) : (
             <>
               <div className="bars" role="img" aria-label={`Bar chart of daily sales. ${days.map((d) => `${d}: ${fmt(byDay.get(d) ?? 0)}`).join('; ')}`}>

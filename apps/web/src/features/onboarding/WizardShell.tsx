@@ -1,8 +1,13 @@
+import { CounterArt, type RetailObject } from '../../components/PageHead';
 import type { ReactNode } from 'react';
 import { Check, MailCheck } from 'lucide-react';
 import { Button } from '@storefront/ui';
 import { Brand } from '../auth/Auth';
 import type { StepId } from './progress';
+
+const stepArt: Record<StepId, RetailObject> = {
+  business: 'store', tax: 'chart', products: 'bags', register: 'scanner', ready: 'basket', receipts: 'printer',
+};
 
 export type ShellStep = { id: StepId; label: string };
 
@@ -30,7 +35,10 @@ export function WizardShell({ steps, current, doneIds, emailVerified, email, onS
           );
         })}
       </ol>
-      <div className="ob-card" key={current}>{children}</div>
+      <div className="ob-card" key={current}>
+        <CounterArt item={stepArt[current]} />
+        {children}
+      </div>
     </main>
   );
 }

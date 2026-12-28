@@ -59,7 +59,7 @@ export function Reports() {
 
   return (
     <div className="page">
-      <PageHead eyebrow="Insights" title="Reports" subtitle={`${storeName || 'This store'} · ${valid ? describePeriod(period, locale) : 'Choose a valid date range'}`}
+      <PageHead art="chart" eyebrow="Insights" title="Reports" subtitle={`${storeName || 'This store'} · ${valid ? describePeriod(period, locale) : 'Choose a valid date range'}`}
         actions={<><SavedViews scope="reports" current={viewFilters} hasFilters active={null} onApply={(_n, f) => patch({ tab: String(f.tab ?? 'overview'), range: String(f.range ?? '7d'), compare: f.compare === false ? '0' : null, from: f.from ? String(f.from) : null, to: f.to ? String(f.to) : null })} />
           <Button variant="secondary" icon={<Printer size={18} aria-hidden />} onClick={() => window.print()}>Print</Button></>} />
       <div className="report-bar sf-no-print">

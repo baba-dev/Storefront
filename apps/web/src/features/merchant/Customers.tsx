@@ -98,7 +98,7 @@ export function Customers() {
   });
   return (
     <div className="page">
-      <PageHead title="Customers" subtitle="People who shop with you." actions={<Button icon={<Plus size={18} aria-hidden />} onClick={() => setSel('new')}>Add customer</Button>} />
+      <PageHead art="cards" title="Customers" subtitle="People who shop with you." actions={<Button icon={<Plus size={18} aria-hidden />} onClick={() => setSel('new')}>Add customer</Button>} />
       <Panel flush>
         <FilterBar searchLabel="Search" placeholder="Name, email or phone" search={q} onSearch={(v) => touch(() => setQ(v))} chips={chips} onClear={() => touch(() => { setQ(''); setSegment('all'); setContact('any'); })}
           actions={<><SavedViews scope="customers" current={{ q, segment, contact }} active={viewName} hasFilters={chips.length > 0} onApply={apply} /><Button variant="secondary" icon={<Download size={18} aria-hidden />} disabled={!rows.length} onClick={exportCsv}>Export CSV</Button></>}

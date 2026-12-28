@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  Button, Combobox, DataGrid, Delta, Dialog, Dropdown, Field, FilterChips, InfoTip, Input, NumericKeypad, Segmented, Stat, StatusBadge, Tabs, ToastProvider, Tooltip, useToast, applyKey,
+  AnnouncerProvider, useAnnounce, Button, Combobox, DataGrid, Delta, Dialog, Dropdown, Field, FilterChips, InfoTip, Input, NumericKeypad, Segmented, Stat, StatusBadge, Tabs, ToastProvider, Tooltip, useToast, applyKey,
 } from './index';
 
 describe('Button', () => {
@@ -285,5 +285,29 @@ describe('Segmented and FilterChips', () => {
   it('renders nothing when no filter is active', () => {
     const { container } = render(<FilterChips chips={[]} />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('AnnouncerProvider', () => {
+  it('delivers both priorities and cancels queued announcements when unmounted', () => {
+    function Actions() {
+      const announce = useAnnounce();
+      return <button onClick={() => { announce('Added'); announce('Stock low', true); }}>Add</button>;
+    }
+    vi.useFakeTimers();
+    try {
+      const view = render(<AnnouncerProvider><Actions /></AnnouncerProvider>);
+      const button = screen.getByRole('button');
+      fireEvent.click(button);
+      act(() => { vi.advanceTimersByTime(30); });
+      expect(screen.getByRole('status')).toHaveTextContent('Added');
+      expect(screen.getByRole('alert')).toHaveTextContent('Stock low');
+      fireEvent.click(button);
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+      view.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
