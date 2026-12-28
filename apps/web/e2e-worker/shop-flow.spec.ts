@@ -3,6 +3,7 @@ import {expect,request as newRequest,test,devices,type APIRequestContext,type Br
 import {get,post,put,registerMerchant,type Merchant} from './support';
 // The shopper journey in a real phone-sized browser against the real Worker + D1: browse, cart, checkout with UPI, the
 // "waiting for the shop" page, the merchant confirming, and the page updating by itself. Nothing is mocked.
+// The merchant side (queue, confirm payment) is driven through the API here; the merchant screens are covered by shop-admin-ui.spec.ts.
 // API behaviour (stock races, replays, tax) is in shop-orders.spec.ts; this file is only about what a shopper can see and do.
 const base='http://localhost:8787';
 const settings=(m:Merchant,over:Record<string,unknown>={})=>({
@@ -22,7 +23,8 @@ async function expectNoPaidClaim(page:Page){
  expect(await page.locator('body').innerText()).not.toMatch(PAID_WORDS);
 }
 async function scan(page:Page,label:string){
- await page.waitForTimeout(500); // let entrance transitions settle: axe samples colours mid-fade otherwise
+ // Axe samples colours mid-fade, so wait until no finite animation or transition is still running.
+ await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity).length),{message:'animations settled'}).toBe(0);
  const results=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
  const bad=results.violations.filter(v=>v.impact==='serious'||v.impact==='critical');
  expect(bad.map(v=>v.id+': '+v.nodes.slice(0,3).map(n=>n.target.join(' ')).join(' | ')),label).toEqual([]);
@@ -246,7 +248,8 @@ test.describe('shop shopper journey',()=>{
    await page.goto('/shop/p/'+mug.id);
    await expect(page.getByRole('heading',{level:1,name:'Flow Mug'})).toBeVisible();
    await page.getByRole('contentinfo').scrollIntoViewIfNeeded();
-   await page.waitForTimeout(500);
+   await page.waitForLoadState('networkidle');
+   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
    const cls=await page.evaluate(()=>(window as unknown as {__cls:number}).__cls);
    expect(cls).toBeLessThan(0.02);
   }finally{await ctx.close();}

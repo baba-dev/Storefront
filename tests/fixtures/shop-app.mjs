@@ -47,8 +47,8 @@ export function shop({stock=1}={}){
   return {status:r.status,...await r.json()};
  };
  // A public (signed-out) read of the shop API, e.g. '/shop/products?q=x'.
- const get=async path=>{
-  const r=await app.fetch(new Request('http://shop.test/api/v1'+path,{headers:{'cf-connecting-ip':'shopper'}}),env,{waitUntil:p=>jobs.push(p),passThroughOnException(){}});
+ const get=async(path,headers={})=>{
+  const r=await app.fetch(new Request('http://shop.test/api/v1'+path,{headers:{'cf-connecting-ip':'shopper',...headers}}),env,{waitUntil:p=>jobs.push(p),passThroughOnException(){}});
   return {status:r.status,...await r.json()};
  };
  // A signed-in merchant request; the session row is written directly because signing in is not under test.

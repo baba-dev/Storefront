@@ -55,7 +55,7 @@ The public shop is part of the same Worker; it lives at `/shop` (a sample at `/s
 - `TURNSTILE_SECRET`: **do not set it yet.** The shop UI has no Turnstile widget, so every shop order would be refused with `403 BOT_CHECK_FAILED` until a widget ships. The server side is ready and tested.
 
 **Things to know before opening the shop.**
-- The status link token is an HMAC keyed with `SESSION_PEPPER`. Rotating the pepper kills every issued status link (shoppers can still be found by order code in the merchant queue).
+- The status link token is an HMAC keyed with `SESSION_PEPPER`, but only its hash is stored at placement. Rotating the pepper leaves links already issued working. Links emailed after the rotation for orders placed before it, and the token returned when an old order's placement is replayed, are derived with the new pepper and give 404.
 - While the shop is closed, every public shop endpoint, including order status pages, returns 404. Existing orders are unreachable to shoppers until it is reopened.
 - A filled hidden `website` field (the honeypot) returns a fake success and creates no order. Browser autofill can fill it on rare occasions, which would drop a real shopper's cart.
 - Unpaid orders hold their stock until the merchant cancels them. There is no automatic expiry.
