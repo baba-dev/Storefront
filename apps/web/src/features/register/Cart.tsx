@@ -1,3 +1,4 @@
+import { CounterArt } from '../../components/PageHead';
 import { useState } from 'react';
 import { Minus, Percent, Pause, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -126,7 +127,7 @@ export function CartPanel({ open, onCloseSheet, onPay, onHold, onClear, stock, b
         </div>
       </div>
       {cart.lines.length === 0 ? (
-        <div className="sf-empty" style={{ flex: 1 }}><div className="sf-empty-icon"><Plus size={26} aria-hidden /></div><h3>Cart is empty</h3><p>Scan a barcode or tap a product to start a sale.</p></div>
+        <div className="sf-empty" style={{ flex: 1 }}><CounterArt item="basket" /><h3>Cart is empty</h3><p>Scan a barcode or tap a product to start a sale.</p></div>
       ) : (
         <ul className="cart-lines" aria-label="Cart items">
           {cart.lines.map((l) => {

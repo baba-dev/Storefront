@@ -1,3 +1,4 @@
+import { PageHead } from '../../components/PageHead';
 import { useEffect, useState } from 'react';
 import { StorefrontApiError } from '../../lib/api';
 import { clearDrawerPending, findUnconfirmedClose, readDrawerPending, stageDrawerPending, type PendingDrawerMovement, type PendingDrawerClose } from '../../state/cash-requests';
@@ -59,8 +60,8 @@ export function OpenShift({ registers, registerId, onPick }: { registers: Regist
     catch (e) { setError(describeError(e)); } finally { setBusy(false); }
   };
   return (
-    <div className="page" style={{ maxWidth: 560 }}>
-      <div><div className="eyebrow">Start your day</div><h1>Open a shift</h1><p>Count the cash in the drawer and enter the opening float.</p></div>
+    <div className="page shift-page">
+      <PageHead art="store" eyebrow="Start your day" title="Open a shift" subtitle="Count the cash in the drawer and enter the opening float." />
       {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
       {recovery ? <div className="sf-panel stack" style={{padding:20}}>
         <Banner tone="warn" title="Unconfirmed previous shift close">This register may already have closed. The original close reference was recovered from this browser. Confirm that previous close before opening a new shift or recording new cash movements.</Banner>

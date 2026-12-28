@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
   Barcode, BarChart3, Boxes, Check, ChevronDown, Command, LayoutDashboard, LogOut, Menu, Monitor, Moon, Package, PlugZap, ScanBarcode, Search, Tags,
-  Globe, Settings2, ShoppingBag, Store, Sun, Truck, Users, Wifi, WifiOff,
+  Globe, Settings2, ShoppingBag, Store, Sun, Truck, Users, Wifi, WifiOff, X,
 } from 'lucide-react';
 import { Banner, Button, ConfirmDialog, Dialog, Dropdown, IconButton, SearchInput, useAnnounce, useToast, type MenuEntry } from '@storefront/ui';
 import { useSession } from '../../state/session';
@@ -51,7 +51,7 @@ export function DemoBanner() {
   if (mode !== 'demo') return null;
   return (
     <div className="demo-banner sf-no-print" role="region" aria-label="Demo mode notice">
-      <span>DEMO MODE — sample data only. No real sales, payments or customers.</span>
+      <span>DEMO MODE — sample data only<span className="demo-explainer">. No real sales, payments or customers.</span></span>
       <DemoGuide />
       <Button size="sm" variant="secondary" onClick={async () => { await signOut({ discardUnsynced: true }); navigate('/signin'); }}>Exit demo</Button>
     </div>
@@ -79,7 +79,7 @@ export function ConnectivityIndicator() {
   const pending = useLiveQuery(() => listPendingSales(accountId).then((r) => r.length), [accountId], 0);
   const online = browserOnline && serviceReachable;
   return (
-    <Link to="/pos" className={`conn ${online ? '' : 'off'}`} title={online ? 'Connected to Storefront' : 'Not connected — unsynced sales are kept on this device'} style={{ textDecoration: 'none', color: 'inherit' }}>
+    <Link to="/pos" aria-label={`${online ? 'Online' : 'Offline'}${pending ? ` · ${pending} unsynced` : ''}`} className={`conn ${online ? '' : 'off'}`} title={online ? 'Connected to Storefront' : 'Not connected — unsynced sales are kept on this device'} style={{ textDecoration: 'none', color: 'inherit' }}>
       <span className="conn-dot" aria-hidden />
       {online ? <Wifi size={15} aria-hidden /> : <WifiOff size={15} aria-hidden />}
       <span className="conn-text">{online ? 'Online' : 'Offline'}{pending ? ` · ${pending} unsynced` : ''}</span>
@@ -147,6 +147,20 @@ export function AppShell() {
   }, []);
   const effectiveDark = theme === 'system' ? systemDark : theme === 'dark';
   const [navOpen, setNavOpen] = useState(false);
+  const menuToggle = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const closeNav = () => {
+    setNavOpen(false);
+    requestAnimationFrame(() => menuToggle.current?.focus());
+  };
+  useEffect(() => {
+    if (!navOpen) return;
+    closeButton.current?.focus();
+    const wide = window.matchMedia('(min-width: 801px)');
+    const dismiss = () => setNavOpen(false);
+    wide.addEventListener('change', dismiss);
+    return () => wide.removeEventListener('change', dismiss);
+  }, [navOpen]);
   // Register rail: expand only on deliberate pointer movement, never for a cursor merely parked over it.
   const [railHot, setRailHot] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -192,9 +206,10 @@ export function AppShell() {
       <a href="#main" className="sf-skip-link">Skip to content</a>
       <DemoBanner />
       <div className="app">
-        {navOpen ? <button className="scrim" aria-label="Close menu" onClick={() => setNavOpen(false)} /> : null}
-        <aside className="sidebar sf-no-print" data-open={navOpen} data-hot={railHot} aria-label="Primary" onPointerMove={(e) => { if (!railHot && (e.movementX || e.movementY)) setRailHot(true); }} onPointerLeave={() => setRailHot(false)}>
-          <Link to="/" className="brand" aria-label="Storefront home"><span className="brand-mark"><Store size={20} aria-hidden /></span><strong>Storefront</strong></Link>
+        {navOpen ? <button className="scrim" aria-label="Close menu" tabIndex={-1} onClick={closeNav} /> : null}
+        <aside id="primary-sidebar" onKeyDown={e => { if (navOpen && e.key === 'Escape') closeNav(); }} className="sidebar sf-no-print" data-open={navOpen} data-hot={railHot} aria-label="Primary" onPointerMove={(e) => { if (!railHot && (e.movementX || e.movementY)) setRailHot(true); }} onPointerLeave={() => setRailHot(false)}>
+          <IconButton ref={closeButton} className="nav-close" label="Close navigation" onClick={closeNav}><X size={20} /></IconButton>
+          <Link to="/" onClick={() => setNavOpen(false)} className="brand" aria-label="Storefront home"><span className="brand-mark"><Store size={20} aria-hidden /></span><strong>Storefront</strong></Link>
           <nav className="nav" aria-label="Main navigation">
             {allowed.map((g) => (
               <div key={g.title} role="group" aria-label={g.title}>
@@ -202,19 +217,19 @@ export function AppShell() {
                 {g.items.map((i) => (
                   i.key === 'online-orders' && newOnline.count > 0
                     // The count is drawn by CSS from data-count so the link's visible text stays "Online orders", which its accessible name contains.
-                    ? <NavLink key={i.to} to={i.to} end={i.end} className="nav-link" title={i.label} aria-label={`${i.label}, ${newOnline.more ? `${newOnline.count}+` : newOnline.count} new`}><i.icon size={20} aria-hidden /><span className="nav-label">{i.label}</span><span className="nav-badge" aria-hidden data-count={newOnline.more ? `${newOnline.count}+` : String(newOnline.count)} /></NavLink>
-                    : <NavLink key={i.to} to={i.to} end={i.end} className="nav-link" title={i.label}><i.icon size={20} aria-hidden /><span className="nav-label">{i.label}</span></NavLink>
+                    ? <NavLink key={i.to} to={i.to} end={i.end} className="nav-link" onClick={() => setNavOpen(false)} title={i.label} aria-label={`${i.label}, ${newOnline.more ? `${newOnline.count}+` : newOnline.count} new`}><i.icon size={20} aria-hidden /><span className="nav-label">{i.label}</span><span className="nav-badge" aria-hidden data-count={newOnline.more ? `${newOnline.count}+` : String(newOnline.count)} /></NavLink>
+                    : <NavLink key={i.to} to={i.to} end={i.end} className="nav-link" onClick={() => setNavOpen(false)} title={i.label}><i.icon size={20} aria-hidden /><span className="nav-label">{i.label}</span></NavLink>
                 ))}
               </div>
             ))}
           </nav>
-          <div className="sidebar-foot"><button type="button" className="nav-link" aria-label="Quick search Ctrl K" title="Quick search (Ctrl K)" style={{ width: '100%', border: 0, background: 'transparent' }} onClick={() => setPaletteOpen(true)} ><Command size={20} aria-hidden /><span className="nav-label">Quick search <kbd className="k">Ctrl K</kbd></span></button></div>
+          <div className="sidebar-foot"><button type="button" className="nav-link" aria-label="Quick search Ctrl K" title="Quick search (Ctrl K)" style={{ width: '100%', border: 0, background: 'transparent' }} onClick={() => { setNavOpen(false); setPaletteOpen(true); }} ><Command size={20} aria-hidden /><span className="nav-label">Quick search <kbd className="k">Ctrl K</kbd></span></button></div>
         </aside>
-        <div className="app-main">
+        <div className="app-main" inert={navOpen}>
           <header className="topbar sf-no-print">
             <div className="topbar-left">
-              <IconButton label="Open navigation" className="menu-toggle" onClick={() => setNavOpen(true)}><Menu size={22} /></IconButton>
-              <Dropdown align="left" triggerClassName="sf-btn sf-btn-ghost store-btn" triggerLabel={`Store: ${store?.name ?? 'none'}. Change store`} trigger={<><span>{store?.name ?? 'No store'}</span><ChevronDown size={16} aria-hidden /></>} entries={storeEntries} />
+              <IconButton ref={menuToggle} aria-controls="primary-sidebar" aria-expanded={navOpen} label="Open navigation" className="menu-toggle" onClick={() => setNavOpen(true)}><Menu size={22} /></IconButton>
+              <Dropdown align="left" triggerClassName="sf-btn sf-btn-ghost store-btn" triggerLabel={`Store: ${store?.name ?? 'none'}. Change store`} trigger={<><Store size={18} aria-hidden /><span>{store?.name ?? 'No store'}</span><ChevronDown size={16} aria-hidden /></>} entries={storeEntries} />
             </div>
             <div className="topbar-right">
               <span id="topbar-actions" className="topbar-actions" />

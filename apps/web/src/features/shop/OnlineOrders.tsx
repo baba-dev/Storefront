@@ -35,7 +35,7 @@ function OnlineOrdersList() {
 
   return (
     <div className="page">
-      <PageHead title="Online orders" subtitle="Orders placed through your public shop. Stock is held for each order until you cancel it." />
+      <PageHead art="basket" title="Online orders" subtitle="Orders placed through your public shop. Stock is held for each order until you cancel it." />
       <Panel flush>
         <div className="toolbar" style={{ display: 'grid', gap: 12 }}>
           <SearchInput icon={<Search size={18} aria-hidden />} aria-label="Search loaded orders by code, customer or phone" placeholder="Search code, customer or phone" value={q} onChange={(e) => setQ(e.target.value)} />

@@ -75,7 +75,7 @@ function Detail() {
     <div className="page">
       <Link className="link row" to="/online-orders" style={{ width: 'fit-content' }}><ArrowLeft size={16} aria-hidden /> Online orders</Link>
       <div ref={topRef} tabIndex={-1} style={{ outline: 'none' }}>
-      <PageHead title={`Order ${o.code}`} subtitle={`Placed ${whenLabel(o.createdAt)} · ${fulfilmentLabel[o.fulfilment]} · ${preferenceLabel[o.paymentPreference]}`}
+      <PageHead art="basket" title={`Order ${o.code}`} subtitle={`Placed ${whenLabel(o.createdAt)} · ${fulfilmentLabel[o.fulfilment]} · ${preferenceLabel[o.paymentPreference]}`}
         actions={<div className="row"><StatusBadge tone={statusTone(o.status)}>{statusLabel[o.status]}</StatusBadge><StatusBadge tone={paymentStateTone(o.paymentState)}>{paymentStateLabel[o.paymentState]}</StatusBadge></div>} />
       </div>
       {q.isRefetchError ? <Banner tone="warn" title="Could not refresh this order">What you see may be out of date. <Button size="sm" variant="secondary" onClick={() => void q.refetch()}>Try again</Button></Banner> : null}

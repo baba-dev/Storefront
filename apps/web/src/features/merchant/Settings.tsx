@@ -405,7 +405,7 @@ export function Settings() {
   const org = me.organization;
   return (
     <div className="page">
-      <PageHead title="Settings" subtitle={org.name} />
+      <PageHead art="gears" title="Settings" subtitle={org.name} />
       <Tabs label="Settings sections" value={tab} onChange={setTab} items={[
         { id: 'business', label: 'Business', panel: <Business /> },
         { id: 'tax', label: 'Tax & rounding', panel: <Tax /> },

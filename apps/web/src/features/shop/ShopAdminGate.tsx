@@ -7,7 +7,7 @@ import { useSession } from '../../state/session';
 export function DemoShopUnavailable({ title = 'Online orders' }: { title?: string }) {
   return (
     <div className="page">
-      <PageHead title={title} />
+      <PageHead art="basket" title={title} />
       <Banner tone="demo" title="Not available in the demo yet">
         The online shop is not part of the demo, so there are no shop orders to show here. Demo mode never contacts a real shop. Sign in with a real account to take and manage online orders.
       </Banner>
