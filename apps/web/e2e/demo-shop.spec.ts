@@ -17,8 +17,12 @@ test.describe('demo shop', () => {
     await page.getByRole('link', { name: 'Shop all products' }).click();
     await expect(banner).toBeVisible();
     await page.getByRole('link', { name: 'Plush dino' }).first().click();
+    // Wait for the product page itself: while the list is still mounted every card has its own "Add to cart" button.
+    await expect(page).toHaveURL(/\/shop\/demo\/p\/[0-9a-f-]+$/);
+    const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { level: 1, name: 'Plush dino' })).toBeVisible();
     await expect(banner).toBeVisible();
-    await page.getByRole('button', { name: /Add to cart/ }).click();
+    await main.getByRole('button', { name: /Add to cart/ }).click();
     await page.getByRole('link', { name: /^Cart/ }).click();
     await expect(banner).toBeVisible();
     await page.getByRole('link', { name: 'Checkout' }).first().click();

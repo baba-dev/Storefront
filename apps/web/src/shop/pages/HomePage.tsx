@@ -31,8 +31,8 @@ export function HomePage() {
         <h1 id="shop-hero-h">{config.name}</h1>
         {config.contactText && <p className="shop-prose shop-hero-text">{config.contactText}</p>}
         <Link to="/products" className="shop-btn">Shop all products</Link>
-        {/* Decorative: the same storefront illustration the merchant app uses, from the shared static artwork. */}
-        <div className="shop-hero-scene" aria-hidden="true"><span className="shop-hero-orbit" /><img src="/artwork/shopfront-v1.webp" width="1200" height="800" alt="" decoding="async" /></div>
+        {/* Decorative: the same storefront illustration the merchant app uses (a CSS background from 800px up, so phones never download it). */}
+        <div className="shop-hero-scene" aria-hidden="true"><span className="shop-hero-orbit" /></div>
       </section>
 
       {(categories.data?.length ?? 0) > 0 && (
