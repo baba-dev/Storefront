@@ -1,5 +1,5 @@
 import {Hono} from 'hono';
-import {z} from 'zod';
+import * as z from 'zod';
 import type {AppEnv} from './types';
 import {apiId,asData,fail,jsonBody,now,parseBody,requirePermission} from './types';
 import {sha256,throttle} from './security';

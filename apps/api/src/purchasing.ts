@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import { allocateLandedCost, prorateLineLandedCost } from '@storefront/domain';
 import type { AppEnv } from './types';
 import { asData,apiId,now,fail,jsonBody,parseBody,principal,requirePermission,sqlError } from './types';

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import { can, allocateCogsOutflow, generateStoreCode, isValidEan13, encodeBarcode, scanCodeKey } from '@storefront/domain';
 import { barcodeLinkSchema, barcodeSourceSchema, barcodePromotionSchema, scanLookupSchema, productInputSchema } from '@storefront/contracts';
 import { pepper, sha256 } from './security';

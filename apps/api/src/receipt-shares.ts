@@ -1,6 +1,6 @@
 import {receiptSettings,receiptProducts,shareImages} from './receipt-presentation';
 import {Hono} from 'hono';
-import {z} from 'zod';
+import * as z from 'zod';
 import type {AppEnv,ApiContext} from './types';
 import {asData,fail,jsonBody,now,parseBody,requirePermission} from './types';
 import {pepper,sha256,throttle} from './security';

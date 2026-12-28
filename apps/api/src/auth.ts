@@ -2,7 +2,7 @@ import { barcodeValueSchema, receiptTemplateSchema, storeContactSchema } from '@
 import { receiptSettings } from './receipt-presentation';
 import { Hono } from 'hono';
 import { currencyMinorDigits, normalizeStoreCode } from '@storefront/domain';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AppEnv } from './types';
 import { apiId,now,asData,fail,jsonBody,pageLimit,parseBody,principal,requirePermission,sqlError } from './types';
 import { PASSWORD_KEY_PATTERN,hashCredential,verifyCredential,hashPin,verifyPin,issueSession,applySessionCookie,clearSessionCookie,throttle,authenticated,requireOrigin,randomToken,sha256,pepper } from './security';

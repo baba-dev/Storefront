@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 const idSchema = z.string().uuid();
 const currencySchema = z.string().regex(/^[A-Z]{3}$/);

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import { calculateMarginBps } from '@storefront/domain';
 import type { ApiContext, AppEnv, Bindings } from './types';
 import { apiId, asData, fail, jsonBody, now, pageLimit, parseBody, principal, requirePermission, sqlError } from './types';
