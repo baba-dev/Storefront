@@ -308,7 +308,7 @@ export function Products() {
 
   return (
     <div className="page">
-      <PageHead title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={
+      <PageHead art="bags" title="Products" subtitle="Your catalog: products, variants, SKUs, barcodes and prices." actions={
         <div className="row">
           <Button variant="secondary" icon={<Printer size={18} aria-hidden />} disabled={rows.length === 0} onClick={() => { const { ids, truncated } = variantIdsForSelection(products.data ?? [], selected, 200); if (truncated) toast.show('Only the first 200 variants were sent to the labels page. Print the rest in a second batch.'); navigate('/labels', { state: { variantIds: ids } }); }}>Print labels</Button>
           {can('catalog:price') ? <><Button variant="secondary" icon={<Upload size={18} aria-hidden />} onClick={() => setImporting(true)}>Import Excel / CSV</Button><Button icon={<Plus size={18} aria-hidden />} onClick={() => setEditing('new')}>New product</Button></> : null}
@@ -337,7 +337,7 @@ export function Products() {
             footer={<span>{rows.length} product{rows.length === 1 ? '' : 's'}</span>}
             columns={[
               ...(canWrite ? [{ key: 'sel', header: 'Select', render: (p: Product) => <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><Checkbox aria-label={`Select ${p.name}`} label={<span className="sf-sr-only">Select {p.name}</span>} checked={selected.has(p.id)} onChange={() => toggle(p.id)} /></span> }] : []),
-              { key: 'n', header: 'Product', sortValue: (p) => p.name, render: (p) => <div className="catalog-product"><ProductArtwork compact name={p.name} variantId={p.variants[0]?.id} imageUrl={p.imageUrl} /><div><span className="cell-strong">{p.name}</span><span className="cell-sub">{p.variants.length} variant{p.variants.length === 1 ? '' : 's'} · {p.variants.map((v) => v.sku).join(', ')}</span></div></div> },
+              { key: 'n', header: 'Product', sortValue: (p) => p.name, render: (p) => <div className="catalog-product"><ProductArtwork compact name={p.name} category={catName.get(p.categoryId ?? '')} variantId={p.variants[0]?.id} imageUrl={p.imageUrl} /><div><span className="cell-strong">{p.name}</span><span className="cell-sub">{p.variants.length} variant{p.variants.length === 1 ? '' : 's'} · {p.variants.map((v) => v.sku).join(', ')}</span></div></div> },
               { key: 'c', header: 'Category', sortValue: (p) => catName.get(p.categoryId ?? '') ?? '', render: (p) => catName.get(p.categoryId ?? '') ?? <span className="muted">Uncategorised</span> },
               { key: 'p', header: 'Price', align: 'right', sortValue: (p) => Math.min(...p.variants.map((v) => v.priceMinor)), render: (p) => { const ps = p.variants.map((v) => v.priceMinor); const lo = Math.min(...ps); const hi = Math.max(...ps); return lo === hi ? fmt(lo) : `${fmt(lo)} – ${fmt(hi)}`; } },
               { key: 's', header: 'Status', render: (p) => <StatusBadge tone={p.active ? 'success' : 'neutral'}>{p.active ? 'Active' : 'Inactive'}</StatusBadge> },

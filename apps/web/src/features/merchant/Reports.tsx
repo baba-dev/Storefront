@@ -59,8 +59,8 @@ export function Reports() {
 
   return (
     <div className="page">
-      <PageHead title="Reports" subtitle={`Sales, COGS and margin performance for ${me?.stores.find((s) => s.id === storeId)?.name ?? 'this store'}.`} actions={<Button variant="secondary" icon={<Download size={18} aria-hidden />} disabled={!summary.data} onClick={exportCsv}>Export CSV</Button>} />
-      <Panel><div className="row" style={{ alignItems: 'flex-end' }}>
+      <PageHead art="chart" title="Reports" subtitle={`Sales, COGS and margin performance for ${me?.stores.find((s) => s.id === storeId)?.name ?? 'this store'}.`} actions={<Button variant="secondary" icon={<Download size={18} aria-hidden />} disabled={!summary.data} onClick={exportCsv}>Export CSV</Button>} />
+      <Panel><div className="report-controls">
         <Field label="Store"><Select value={storeId} onChange={(e) => setStore(e.target.value)}>{(me?.stores ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
         <Field label="Period"><Select value={preset} onChange={(e) => choose(e.target.value)}>{PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</Select></Field>
         <Field label="From"><Input type="date" value={from} max={to} onChange={(e) => { setPreset('custom'); setFrom(e.target.value); }} /></Field>

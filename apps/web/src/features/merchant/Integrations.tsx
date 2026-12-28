@@ -46,7 +46,7 @@ export function Integrations() {
 
   return (
     <div className="page">
-      <PageHead title="WooCommerce" subtitle="Optionally keep an existing WooCommerce store in step with Storefront." />
+      <PageHead art="links" title="WooCommerce" subtitle="Optionally keep an existing WooCommerce store in step with Storefront." />
       {mode === 'demo' ? <Banner tone="demo" title="Demo only.">This sandbox simulates the connection screens; no real WooCommerce store is contacted.</Banner> : null}
       <Dialog open={webhookSetup!==null} onClose={()=>setWebhookSetup(null)}
         title="Finish WooCommerce webhook setup"

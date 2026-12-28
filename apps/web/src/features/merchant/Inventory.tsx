@@ -405,7 +405,7 @@ export function Inventory() {
   if (!storeId) return <div className="page"><EmptyState title="Choose a store">Pick a store from the top bar to manage its inventory.</EmptyState></div>;
   return (
     <div className="page">
-      <PageHead title="Inventory" subtitle={`Stock, replenishment, counts and product tracking for ${me?.stores.find((s) => s.id === storeId)?.name ?? 'this store'}.`} />
+      <PageHead art="boxes" title="Inventory" subtitle={`Stock, replenishment, counts and product tracking for ${me?.stores.find((s) => s.id === storeId)?.name ?? 'this store'}.`} />
       <Tabs label="Inventory sections" value={tab} onChange={setTab} items={[
         { id: 'stock', label: 'Stock', panel: <StockTab storeId={storeId} /> },
         { id: 'reorder', label: 'Reorder', panel: <InventoryReorder storeId={storeId} /> },

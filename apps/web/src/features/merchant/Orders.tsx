@@ -43,7 +43,7 @@ export function Orders() {
 
   return (
     <div className="page">
-      <PageHead title="Sales & orders" subtitle={lookup ? 'Find the original sale, then choose Return items.' : 'Every sale recorded by the server for this store.'} />
+      <PageHead art="printer" title="Sales & orders" subtitle={lookup ? 'Find the original sale, then choose Return items.' : 'Every sale recorded by the server for this store.'} />
       {can('sales:refund')&&pending.length>0?<Banner tone="warn" title="Refund or exchange recovery required"><ul className="list">{pending.map(row=><li key={row.key}><Link to={'/orders/'+row.orderId}>Recover {row.orderNumber}</Link></li>)}</ul>Do not pay out again. Recover the original request.</Banner>:null}
       {lookup ? <Banner tone="info" title="Returns.">Search by receipt number or customer, open the sale and choose “Return items”.</Banner> : null}
       <Panel flush>
@@ -216,7 +216,7 @@ export function OrderDetail() {
         const fullyReturned = o.lines.every((l) => (l.returnedQuantity ?? 0) >= l.quantity);
         return (
           <>
-            <PageHead eyebrow={formatDateTime(o.createdAt)} title={`Order ${o.number}`} subtitle={<><StatusBadge tone={statusTone(o.status)}>{statusLabel(o.status)}</StatusBadge> {o.customerName ? `· ${o.customerName}` : '· Walk-in customer'}{o.cashier ? ` · cashier ${o.cashier}` : ''}</>}
+            <PageHead art="printer" eyebrow={formatDateTime(o.createdAt)} title={`Order ${o.number}`} subtitle={<><StatusBadge tone={statusTone(o.status)}>{statusLabel(o.status)}</StatusBadge> {o.customerName ? `· ${o.customerName}` : '· Walk-in customer'}{o.cashier ? ` · cashier ${o.cashier}` : ''}</>}
               actions={<><Button variant="secondary" icon={<Printer size={18} aria-hidden />} onClick={async () => { await receipt.refetch(); setRcpt(true); }} loading={receipt.isFetching}>Receipt</Button>
                 {can('sales:refund')&&!exchangePending ? <Button variant="secondary" icon={<RotateCcw size={18} aria-hidden />} disabled={fullyReturned&&!pending} onClick={() => setRet(true)}>{pending?'Recover refund':'Return items'}</Button> : null}{mode==='live'&&can('sales:refund')&&can('sales:create')&&(!pending||exchangePending)?<Button variant="secondary" disabled={fullyReturned&&!exchangePending} onClick={()=>setExchange(true)}>{exchangePending?'Recover exchange':'Exchange items'}</Button>:null}</>} />
             {receipt.isError ? <ErrorPanel error={receipt.error} /> : null}

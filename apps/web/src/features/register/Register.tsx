@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, preload } from 'react-dom';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Clock, LayoutGrid, List, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
+import { Check, Clock, SlidersHorizontal, LayoutGrid, List, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
 import { Banner, Button, Dialog, Dropdown, EmptyState, LoadingBlock, SearchInput, StatusBadge, useAnnounce, useToast } from '@storefront/ui';
 import { StorefrontApiError } from '../../lib/api';
 import { useSession } from '../../state/session';
@@ -20,7 +20,7 @@ import { CartPanel } from './Cart';
 import { CashMovementDialog, CloseShift, NoSaleDrawerDialog, OpenShift, ShiftHistoryDialog, ShiftReportDialog } from './Shift';
 import { PayDialog } from './PayDialog';
 import { UnsyncedSales } from './Unsynced';
-import { ProductArtwork } from '../../components/ProductArtwork';
+import { hasDemoCategoryArt, ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
 import { useScanHandler } from '../../lib/scan/ScanProvider';
@@ -35,7 +35,11 @@ import { useRegisterOwnership } from './ownership';
 import { quantityAllowed, knownQuantityLimit } from './quantity';
 
 export function Register() {
-  const {accountId,organizationId,workspace}=useSession();
+  const { accountId, organizationId, workspace, mode } = useSession();
+  // Fetch the sprite while the shift opens so the first scan needn't compete with tile loading.
+  if (mode === 'demo' && hasDemoCategoryArt(workspace.storeId)) {
+    preload('/artwork/categories-v1.webp', { as: 'image' });
+  }
   return <RegisterWorkspace key={JSON.stringify([accountId,organizationId,workspace.storeId,workspace.registerId])}/>;
 }
 
@@ -49,6 +53,7 @@ function RegisterWorkspace() {
   const shortcutPreset = usePrefs((s) => s.registerShortcuts);
   const keys = shortcutKeys(shortcutPreset);
   const registerDensity = usePrefs((s) => s.registerDensity);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const setRegisterDensity = usePrefs((s) => s.setRegisterDensity);
   const setScannerMode = usePrefs((s) => s.setScannerMode);
   const online = useConnectivity((s) => s.browserOnline && s.serviceReachable);
@@ -143,6 +148,7 @@ function RegisterWorkspace() {
       catch (e) { if (e instanceof StorefrontApiError && (e.status === 0 || e.status >= 500)) { const cached = await getJsonCache<Category[]>(scopeKey, 'categories'); if (cached) return cached; } throw e; }
     },
   });
+  const categoryNames = useMemo(() => new Map(categoriesQ.data?.map(c => [c.id, c.name])), [categoriesQ.data]);
   const remote=useRemoteCatalog(storeScope,search,category,online&&!onlyFavorites&&!scanOnly);
   const catalog=useMemo(()=>{if(!search.trim()||onlyFavorites||scanOnly||!remote.data)return baseCatalog;const map=new Map(baseCatalog.map(p=>[p.variantId,p]));for(const p of remote.data)map.set(p.variantId,p);return [...map.values()];},[baseCatalog,remote.data,search,onlyFavorites,scanOnly]);
   const scanIndex = useMemo(() => buildScanIndex(catalog), [catalog]);
@@ -166,6 +172,12 @@ function RegisterWorkspace() {
     announce(`${item.name} added. Quantity ${qty}.`);
     if (scanned && qty > inCart && usePrefs.getState().scanSound) playScanSound();
   }, [cart, stockQ.data, toast, announce,key]);
+
+  function selectProduct(item: Sellable) {
+    addItem(item);
+    // Preserve scanner focus without raising the virtual keyboard for touch sales.
+    if (window.matchMedia('(pointer: fine)').matches) searchRef.current?.focus({ preventScroll: true });
+  }
 
   const handleCodeRef = useRef<(c: string) => void>(() => undefined);
   const reportUnknown = useUnknownCode(useCallback((c: string) => handleCodeRef.current(c), []));
@@ -283,15 +295,20 @@ function RegisterWorkspace() {
       <h1 className="sf-sr-only">Point of sale</h1>
       <section className="pos-main" aria-label="Products">
         <div className="pos-bar">
-          <SearchInput ref={searchRef} className="pos-search" icon={<Search size={18} aria-hidden />} shortcut="/" aria-label="Search products by name, SKU or barcode" placeholder={scanOnly?'Scan barcode or SKU, then Enter':'Search or scan (name, SKU, barcode)'}
+          <SearchInput ref={searchRef} className="pos-search" icon={<Search size={18} aria-hidden />} shortcut="/" aria-label="Search products by name, SKU or barcode" placeholder={scanOnly?'Scan barcode or SKU':'Search products or scan'}
             value={search} onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter'&&!e.nativeEvent.isComposing&&!e.repeat) { e.preventDefault(); if (search.trim()) void handleCode(search, scanOnly?undefined:uniqueNameMatch(onlyFavorites ? catalog.filter(item=>favorites.ids.includes(item.variantId)) : category ? catalog.filter(item => item.categoryId === category) : catalog, search)); } if (e.key === 'Escape') {setSearch('');setScanOnly(false);} }} />
-          <Button variant={scanOnly?'secondary':'ghost'} aria-pressed={scanOnly} onClick={()=>{setScanOnly(!scanOnly);setSearch('');searchRef.current?.focus();}} title="Exact barcode or SKU only">Focus scanner</Button>
-          <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
-          <CustomerDisplayControl key={session.id} shiftId={session.id} active={ready&&!!session&&!modalBusy} lines={cart.lines} total={fmt(totals.totalMinor)} demo={api.mode==='demo'} confirmed={payOpen?displaySale:null}/>
-          <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => {setHeldSearch('');setHeldOpen(true);}}>Held{held.length ? ` (${held.length})` : ''}</Button>
-          {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
-          <Button variant="ghost" icon={<LockKeyhole size={18} aria-hidden />} onClick={() => setLocked(true)} title="Lock register or switch cashier">Lock</Button>
+          <div className="register-tools">
+            <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => {setHeldSearch('');setHeldOpen(true);}}>Held{held.length ? ` (${held.length})` : ''}</Button>
+            {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
+            <Button variant="ghost" icon={<LockKeyhole size={18} aria-hidden />} onClick={() => setLocked(true)} title="Lock register or switch cashier">Lock</Button>
+            <Button className="register-more" variant="secondary" icon={<SlidersHorizontal size={17} aria-hidden />} aria-expanded={toolsOpen} aria-controls="register-devices" onClick={() => setToolsOpen(!toolsOpen)}>Tools</Button>
+            <div id="register-devices" data-open={toolsOpen}>
+              <Button variant={scanOnly?'secondary':'ghost'} aria-pressed={scanOnly} onClick={()=>{setScanOnly(!scanOnly);setSearch('');searchRef.current?.focus();}} title="Exact barcode or SKU only">Focus scanner</Button>
+              <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
+              <CustomerDisplayControl key={session.id} shiftId={session.id} active={ready&&!!session&&!modalBusy} lines={cart.lines} total={fmt(totals.totalMinor)} demo={api.mode==='demo'} confirmed={payOpen?displaySale:null}/>
+            </div>
+          </div>
         </div>
         {topbarSlot ? createPortal(
   <Dropdown triggerClassName="sf-btn sf-btn-secondary" trigger={<><Clock size={18} aria-hidden /><span className="topbar-reports-label">Reports</span><span className="sf-sr-only"> and shift options for {registerName}</span></>} entries={[
@@ -335,9 +352,9 @@ function RegisterWorkspace() {
                     return (
                       <tr key={p.variantId} data-in-cart={inCart > 0} data-out={out}>
                         <td>
-                          <button type="button" className="product-row-btn" disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
-                            <span className="product-row-art"><ProductArtwork name={p.productName} variantId={p.variantId} imageUrl={p.imageUrl} compact /></span>
-                            <strong>{p.productName}{variant ? <span className="sf-sr-only"> — {variant}</span> : null}</strong>
+                          <button type="button" className="product-row-btn" disabled={out} onClick={() => selectProduct(p)}>
+                            <span className="product-row-art"><ProductArtwork name={p.productName} category={categoryNames.get(p.categoryId ?? '')} variantId={p.variantId} imageUrl={p.imageUrl} compact /></span>
+                            <strong>{p.productName}{variant ? <span className="sf-sr-only compact-variant"> — {variant}</span> : null}</strong>
                           </button>
                         </td>
                         <td className="muted">{variant || '—'}</td>
@@ -359,8 +376,8 @@ function RegisterWorkspace() {
                 const inCart = quantityByVariant.get(p.variantId) ?? 0;
                 return (
                   <li key={p.variantId}>
-                    <button type="button" className="product-card" data-in-cart={inCart > 0} style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
-                      <ProductArtwork name={p.productName} variantId={p.variantId} imageUrl={p.imageUrl} />
+                    <button type="button" className="product-card" data-in-cart={inCart > 0} style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => selectProduct(p)}>
+                      <ProductArtwork name={p.productName} category={categoryNames.get(p.categoryId ?? '')} variantId={p.variantId} imageUrl={p.imageUrl} />
                       {inCart > 0 ? <span className="product-cart-count" aria-hidden="true"><Check size={14} />{inCart} in cart</span> : null}
                       <span className="product-body">
                         <strong>{p.productName}</strong>
