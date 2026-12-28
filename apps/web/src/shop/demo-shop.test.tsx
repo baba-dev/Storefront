@@ -37,7 +37,7 @@ describe('demo shop banner', () => {
     await screen.findByRole('region', { name: 'Demo shop notice' });
     const banner = bannerOf();
     expect(within(banner).getByText(BANNER)).toBeVisible();
-    expect(within(banner).getByRole('link', { name: /Leave the demo/ })).toHaveAttribute('href', '/demo');
+    expect(within(banner).getByRole('link', { name: 'Back to the demo picker' })).toHaveAttribute('href', '/demo');
     expect(within(banner).queryByRole('button')).toBeNull();
     expect(document.title.startsWith('[DEMO]')).toBe(true);
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -107,5 +107,21 @@ describe('demo shop flow, no network', () => {
     openDemo('/shop/demo/order/DEMO-UNKNOWN#tok');
     expect(await screen.findByRole('heading', { name: /couldn.t find this order/ })).toBeVisible();
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('explains a reloaded demo order instead of showing the live not-found copy', async () => {
+    openDemo('/shop/demo/order/DEMO-UNKNOWN#tok');
+    await screen.findByRole('heading', { name: /couldn.t find this order/ });
+    expect(screen.getByText('Demo orders are kept only until you reload or leave this page, so this order is gone. Start a new demo order from the shop.')).toBeVisible();
+    expect(screen.queryByText(/secret part/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Back to the demo shop' })).toHaveAttribute('href', '/shop/demo/products');
+  });
+
+  it('does not advertise payment methods the demo does not run on the home page', async () => {
+    openDemo('/shop/demo');
+    await screen.findByRole('heading', { name: 'Good to know' });
+    expect(screen.queryByText('Pay by UPI')).toBeNull();
+    expect(screen.queryByText('Cash on delivery')).toBeNull();
+    expect(screen.getByText('Pick up in store')).toBeVisible();
   });
 });

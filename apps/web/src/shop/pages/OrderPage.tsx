@@ -130,8 +130,20 @@ function Headline({ order, demo }: { order: ShopOrderStatus; demo: boolean }) {
   return <><h1 id="order-h">Order received</h1><p className="shop-lead">Waiting for the shop to confirm your payment. Your order status: <strong>{STATUS_LABEL[order.status]}</strong>.</p></>;
 }
 
-function NotFound() {
+function NotFound({ demo }: { demo: boolean }) {
   useShopPageTitle('Order not found');
+  if (demo) {
+    // Demo orders live only in memory, so a reload is the usual way to land here: say so instead of blaming the link.
+    return (
+      <section className="shop-page shop-center" aria-labelledby="order-h">
+        <div className="shop-state">
+          <h1 id="order-h">We couldn&rsquo;t find this order</h1>
+          <p className="shop-muted">Demo orders are kept only until you reload or leave this page, so this order is gone. Start a new demo order from the shop.</p>
+          <Link to="/products" className="shop-btn">Back to the demo shop</Link>
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="shop-page shop-center" aria-labelledby="order-h">
       <div className="shop-state">
@@ -168,8 +180,8 @@ export function OrderPage({ pollMs = ORDER_POLL_MS }: { pollMs?: number }) {
     retry: (n, e) => !(e instanceof StorefrontApiError && e.status >= 400 && e.status < 500) && n < 2,
   });
 
-  if (!code || !token) return <NotFound />;
-  if (query.error instanceof StorefrontApiError && query.error.status === 404) return <NotFound />;
+  if (!code || !token) return <NotFound demo={demo} />;
+  if (query.error instanceof StorefrontApiError && query.error.status === 404) return <NotFound demo={demo} />;
   if (!query.data) {
     if (query.error) {
       return (

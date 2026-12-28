@@ -7,7 +7,7 @@ export function DemoBanner() {
         <span> Nothing here is ordered, charged or delivered.</span>
       </p>
       {/* A normal link, not a router link: leaving the demo means leaving the shop entry. */}
-      <a className="shop-demo-banner-exit" href="/demo">Leave the demo</a>
+      <a className="shop-demo-banner-exit" href="/demo">Back to the demo picker</a>
     </div>
   );
 }

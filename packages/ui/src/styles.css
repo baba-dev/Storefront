@@ -48,6 +48,46 @@
   --shadow: 0 12px 30px rgba(0, 0, 0, .25);
   --shadow-pop: 0 18px 50px rgba(0, 0, 0, .5);
 }
+/* Obsidian Ember screen palette, shared by the merchant app and the public shop. Print keeps the neutral tokens above
+   so receipts and labels never pick up the brand tints. */
+@media screen {
+  :root {
+    font-family: 'Plus Jakarta Sans Variable', system-ui, sans-serif;
+    --surface-soft: #f6f5f4;
+    --line: #e6e3e0;
+    --ink: #211f1e;
+    --ink-soft: #433f3c;
+    --muted: #675f59;
+    --brand: #a33804;
+    --brand-soft: #fff0e4;
+    --brand-edge: #dc7135;
+    --accent: #b33b00;
+    --accent-end: #c54908;
+    --shadow: 0 2px 3px #44210705, 0 8px 20px -14px #50250322;
+    --paper: #fffaf5;
+    --sunset: #ffce9c;
+    --rim: #efceb4;
+    --orbit: #db6f302e;
+  }
+  :root[data-theme="dark"] {
+    --surface: #151515;
+    --surface-soft: #202020;
+    --surface-raised: #1b1b1b;
+    --line: #333231;
+    --muted: #bdb8b5;
+    --brand: #ffac74;
+    --brand-soft: #352218;
+    --brand-edge: #ed8c4c;
+    --accent: #ffad68;
+    --accent-hover: #ffbb80;
+    --accent-end: #ff843e;
+    --on-accent: #231305;
+    --paper: #1f1b19;
+    --sunset: #74351a;
+    --rim: #593725;
+    --orbit: #ffb57b40;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   :root { --dur: 0ms; --dur-base: 0ms; --dur-slow: 0ms; }
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }

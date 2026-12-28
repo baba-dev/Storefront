@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ProductGrid, ProductSkeletons } from '../components/ProductCard';
-import { useShopApi, useShopConfig, useShopMoney } from '../shop-context';
+import { useIsDemoShop, useShopApi, useShopConfig, useShopMoney } from '../shop-context';
 import { useShopPageTitle } from '../use-page-title';
 
 const TINTS = ['brand', 'info', 'success', 'warn'] as const;
@@ -10,14 +10,16 @@ export function HomePage() {
   const shopApi = useShopApi();
   const config = useShopConfig();
   const money = useShopMoney();
+  const demo = useIsDemoShop();
   useShopPageTitle('Home');
   const categories = useQuery({ queryKey: ['shop', 'categories'], queryFn: ({ signal }) => shopApi.categories(signal) });
   const arrivals = useQuery({ queryKey: ['shop', 'products', 'home-new'], queryFn: ({ signal }) => shopApi.products({ sort: 'new', limit: 8 }, signal) });
 
   // Only facts the merchant has actually configured; nothing promotional is invented here.
   const facts: string[] = [];
-  if (config.upiEnabled) facts.push('Pay by UPI');
-  if (config.codEnabled) facts.push('Cash on delivery');
+  // The demo config enables every method so the demo checkout can show them, but the demo takes no payment: say nothing about paying.
+  if (config.upiEnabled && !demo) facts.push('Pay by UPI');
+  if (config.codEnabled && !demo) facts.push('Cash on delivery');
   if (config.pickupEnabled) facts.push('Pick up in store');
   if (config.freeDeliveryOverMinor != null) facts.push(`Free delivery over ${money(config.freeDeliveryOverMinor)}`);
   const showStrip = Boolean(config.policyText) || facts.length > 0;
@@ -29,6 +31,8 @@ export function HomePage() {
         <h1 id="shop-hero-h">{config.name}</h1>
         {config.contactText && <p className="shop-prose shop-hero-text">{config.contactText}</p>}
         <Link to="/products" className="shop-btn">Shop all products</Link>
+        {/* Decorative: the same storefront illustration the merchant app uses, from the shared static artwork. */}
+        <div className="shop-hero-scene" aria-hidden="true"><span className="shop-hero-orbit" /><img src="/artwork/shopfront-v1.webp" width="1200" height="800" alt="" decoding="async" /></div>
       </section>
 
       {(categories.data?.length ?? 0) > 0 && (

@@ -7,6 +7,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import '@storefront/ui/styles.css';
+import '@fontsource-variable/plus-jakarta-sans';
 import './shop.css';
 import { ShopApp } from './ShopApp';
 import { applyTheme, usePrefs } from '../state/prefs';
