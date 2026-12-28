@@ -49,7 +49,7 @@ export type BulkBarcodeResult = { variantId: Id; status: 'generated' | 'already_
 export type Product = {
   id: Id; name: string; categoryId?: Id | null; brand?: string | null; description?: string | null; imageUrl?: string | null; active: boolean;
   /** Online shop fields (live API only). Absent in demo data; the shop defaults to showing every product. */
-  shopVisible?: boolean; shopDescription?: string | null; shopSort?: number | null;
+  shopVisible?: boolean; shopFeatured?: boolean; shopDescription?: string | null; shopSort?: number | null;
   variants: Variant[];
 };
 export type InventoryItem = {
@@ -360,10 +360,10 @@ export interface Api {
   getProduct(id: Id): Promise<Product>;
   createProduct(body: {
     name: string; categoryId?: Id | null; brand?: string | null; description?: string | null;
-    shopVisible?: boolean; shopDescription?: string | null; shopSort?: number | null;
+    shopVisible?: boolean; shopFeatured?: boolean; shopDescription?: string | null; shopSort?: number | null;
     variants: (Omit<Variant, 'id' | 'productId'> & { initialStock?: number; lowStockThreshold?: number })[];
   }): Promise<Product>;
-  updateProduct(id: Id, body: Partial<Pick<Product, 'name' | 'categoryId' | 'brand' | 'description' | 'active' | 'shopVisible' | 'shopDescription' | 'shopSort'>>): Promise<Product>;
+  updateProduct(id: Id, body: Partial<Pick<Product, 'name' | 'categoryId' | 'brand' | 'description' | 'active' | 'shopVisible' | 'shopFeatured' | 'shopDescription' | 'shopSort'>>): Promise<Product>;
   createVariant(body: { productId: Id } & Omit<Variant, 'id' | 'productId'>): Promise<Variant>;
   generateVariantBarcode(id: Id): Promise<{ barcode: string }>;
   /** 1–100 variants per call. Never changes a variant that already has a primary code; each id gets its own status. */

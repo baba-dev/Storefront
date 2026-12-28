@@ -11,7 +11,7 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0
 const CAT_A = uuid(901); const CAT_B = uuid(902);
 const categories = [{ id: CAT_A, name: 'Trains' }, { id: CAT_B, name: 'Puzzles' }];
 const mk = (n: number, over: Partial<ShopProduct> = {}): ShopProduct => ({
-  id: uuid(n), name: `Toy ${n}`, description: `About toy ${n}\nSecond line <b>not html</b>`, categoryId: CAT_A, imageUrl: null, currency: 'INR', fromPriceMinor: 10000 + n,
+  id: uuid(n), name: `Toy ${n}`, description: `About toy ${n}\nSecond line <b>not html</b>`, categoryId: CAT_A, imageUrl: null, currency: 'INR', fromPriceMinor: 10000 + n, featured: false,
   variants: [{ id: uuid(1000 + n), name: 'Default', priceMinor: 10000 + n, taxMode: 'inclusive', taxRateBps: 0, stock: 'in_stock', sellable: true }], ...over,
 });
 
@@ -113,7 +113,7 @@ describe('ProductPage', () => {
     variants: [
       { id: uuid(71), name: 'Small', priceMinor: 10000, taxMode: 'exclusive', taxRateBps: 1800, stock: 'in_stock', sellable: true },
       { id: uuid(72), name: 'Large', priceMinor: 20000, taxMode: 'exclusive', taxRateBps: 1800, stock: 'low', sellable: true },
-    ], fromPriceMinor: 10000,
+    ], fromPriceMinor: 10000, featured: false,
   });
 
   it('lets the shopper pick a variant, updates price and adds the chosen variant x quantity', async () => {

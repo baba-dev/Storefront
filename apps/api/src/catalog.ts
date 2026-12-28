@@ -42,10 +42,12 @@ const productPatch=z.object({
  categoryId:id.nullish(),
  imageAssetId:id.nullish(),
  shopVisible:z.boolean().optional(),
+ shopFeatured:z.boolean().optional(),
  shopDescription:z.string().trim().max(2000).nullish(),
  shopSort:z.number().int().min(-1000000).max(1000000).nullish()
 });
-const shopFields=<T extends Record<string,unknown>>(row:T)=>({...row,shopVisible:row.shopVisible===1||row.shopVisible===true});
+const shopFields=<T extends Record<string,unknown>>(row:T)=>({...row,shopVisible:row.shopVisible===1||row.shopVisible===true,
+ shopFeatured:row.shopFeatured===1||row.shopFeatured===true});
 async function belongsToStore(c:ApiContext,storeId:string):Promise<void>{
  const p=principal(c);
  const row=await c.env.DB.prepare('SELECT 1 AS ok FROM stores WHERE id=? AND organization_id=?').bind(storeId,p.organizationId).first();
@@ -69,7 +71,7 @@ catalog.get('/products',async c=>{
  const p=requirePermission(c,'catalog:read');const search=(c.req.query('search')??'').slice(0,120).trim();
  const categoryId=c.req.query('categoryId')??'',cursor=c.req.query('cursor')??'',limit=pageLimit(c.req.query('limit'));
  const pattern='%'+search.replaceAll('%','\\%').replaceAll('_','\\_')+'%';
- const rows=await c.env.DB.prepare(`SELECT p.id,p.name,p.description,p.brand,p.status,p.category_id AS categoryId,p.image_asset_id AS imageAssetId,p.created_at AS createdAt,p.shop_visible AS shopVisible,p.shop_description AS shopDescription,p.shop_sort AS shopSort,
+ const rows=await c.env.DB.prepare(`SELECT p.id,p.name,p.description,p.brand,p.status,p.category_id AS categoryId,p.image_asset_id AS imageAssetId,p.created_at AS createdAt,p.shop_visible AS shopVisible,p.shop_featured AS shopFeatured,p.shop_description AS shopDescription,p.shop_sort AS shopSort,
  v.id AS variantId,v.name AS variantName,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,
  (SELECT COALESCE(SUM(sb.quantity),0) FROM stock_balances sb WHERE sb.organization_id=p.organization_id AND sb.variant_id=v.id) AS stock
  FROM products p LEFT JOIN variants v ON v.id=(
@@ -86,7 +88,7 @@ catalog.post('/products',async c=>{
   categoryId:id.nullish(),variantName:z.string().max(180).optional(),barcode:z.string().max(80).optional(),
   description:z.string().trim().max(1000).nullish(),brand:z.string().trim().max(120).nullish(),
   unit:z.string().trim().min(1).max(24).default('pcs'),taxCode:z.string().trim().max(32).nullish(),
-  shopVisible:z.boolean().default(true),shopDescription:z.string().trim().max(2000).nullish(),shopSort:z.number().int().min(-1000000).max(1000000).nullish()
+  shopVisible:z.boolean().default(true),shopFeatured:z.boolean().default(false),shopDescription:z.string().trim().max(2000).nullish(),shopSort:z.number().int().min(-1000000).max(1000000).nullish()
  }));
  const org=await c.env.DB.prepare('SELECT currency FROM organizations WHERE id=?').bind(p.organizationId).first<{currency:string}>();
  if(body.currency!==org?.currency)fail('CURRENCY_MISMATCH','Product currency must match organization currency.',422);
@@ -99,17 +101,17 @@ catalog.post('/products',async c=>{
  const productId=apiId(),variantId=apiId(),ts=now();
  try{
  await c.env.DB.batch([
-  c.env.DB.prepare('INSERT INTO products(id,organization_id,category_id,name,description,brand,status,created_at,shop_visible,shop_description,shop_sort) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-  .bind(productId,p.organizationId,body.categoryId??null,body.name,body.description??null,body.brand??null,'active',ts,body.shopVisible?1:0,body.shopDescription??null,body.shopSort??null),
+  c.env.DB.prepare('INSERT INTO products(id,organization_id,category_id,name,description,brand,status,created_at,shop_visible,shop_description,shop_sort,shop_featured) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+  .bind(productId,p.organizationId,body.categoryId??null,body.name,body.description??null,body.brand??null,'active',ts,body.shopVisible?1:0,body.shopDescription??null,body.shopSort??null,body.shopFeatured?1:0),
   c.env.DB.prepare('INSERT INTO variants(id,organization_id,product_id,sku,barcode,name,unit,tax_code,price_minor,cost_minor,currency,track_stock,tax_rate_bps,tax_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
   .bind(variantId,p.organizationId,productId,body.sku??null,body.barcode??null,body.variantName??body.name,body.unit,body.taxCode??null,body.priceMinor,body.costMinor??0,body.currency,1,body.taxable?body.taxRateBps:0,body.taxMode),
   c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,created_at) VALUES(?,?,?,?,?,?)').bind(apiId(),p.organizationId,p.userId,'product.created',productId,ts)
  ]);
  }catch(err){sqlError(err);}
- return c.json(asData({id:productId,variantId,name:body.name,sku:body.sku,priceMinor:body.priceMinor,currency:body.currency,shopVisible:body.shopVisible}),201);
+ return c.json(asData({id:productId,variantId,name:body.name,sku:body.sku,priceMinor:body.priceMinor,currency:body.currency,shopVisible:body.shopVisible,shopFeatured:body.shopFeatured}),201);
 });
 catalog.get('/products/:id',async c=>{
- const p=requirePermission(c,'catalog:read');const item=await c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt,shop_visible AS shopVisible,shop_description AS shopDescription,shop_sort AS shopSort FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<Record<string,unknown>>();
+ const p=requirePermission(c,'catalog:read');const item=await c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,created_at AS createdAt,shop_visible AS shopVisible,shop_featured AS shopFeatured,shop_description AS shopDescription,shop_sort AS shopSort FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<Record<string,unknown>>();
  if(!item)fail('NOT_FOUND','Product not found.',404);
  const variants=await c.env.DB.prepare(`SELECT v.id,v.product_id AS productId,v.name,v.sku,v.barcode,v.unit,v.tax_code AS taxCode,v.price_minor AS priceMinor,v.cost_minor AS costMinor,v.tax_rate_bps AS taxRateBps,v.tax_mode AS taxMode,v.currency,v.track_stock AS trackStock,v.tracking_mode AS trackingMode,v.batch_tracking AS batchTracking,v.measurement_mode AS measurementMode,v.quantity_scale AS quantityScale,v.price_basis_quantity AS priceBasisQuantity,v.quantity_step AS quantityStep,v.scale_plu AS scalePlu,v.is_bundle AS isBundle,${aliasJson('v')} FROM variants v WHERE v.product_id=? AND v.organization_id=?`).bind(c.req.param('id'),p.organizationId).all<Record<string,unknown>>();
  const rows=variants.results.map(withAliases);
@@ -117,7 +119,7 @@ catalog.get('/products/:id',async c=>{
 });
 catalog.patch('/products/:id',async c=>{
  const p=requirePermission(c,'catalog:write'),body=parseBody(await jsonBody(c),productPatch);
- const row=await c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,shop_visible AS shopVisible,shop_description AS shopDescription,shop_sort AS shopSort FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<{id:string;name:string;description:string|null;brand:string|null;status:string;categoryId:string|null;imageAssetId:string|null;shopVisible:number;shopDescription:string|null;shopSort:number|null}>();
+ const row=await c.env.DB.prepare('SELECT id,name,description,brand,status,category_id AS categoryId,image_asset_id AS imageAssetId,shop_visible AS shopVisible,shop_featured AS shopFeatured,shop_description AS shopDescription,shop_sort AS shopSort FROM products WHERE id=? AND organization_id=?').bind(c.req.param('id'),p.organizationId).first<{id:string;name:string;description:string|null;brand:string|null;status:string;categoryId:string|null;imageAssetId:string|null;shopVisible:number;shopFeatured:number;shopDescription:string|null;shopSort:number|null}>();
  if(!row)fail('NOT_FOUND','Product not found.',404);
  if(body.categoryId){
   const cat=await c.env.DB.prepare('SELECT 1 FROM categories WHERE id=? AND organization_id=?').bind(body.categoryId,p.organizationId).first();
@@ -134,10 +136,11 @@ catalog.patch('/products/:id',async c=>{
   categoryId:body.categoryId===undefined?row.categoryId:body.categoryId,
   imageAssetId:body.imageAssetId===undefined?row.imageAssetId:body.imageAssetId,
   shopVisible:body.shopVisible===undefined?row.shopVisible===1:body.shopVisible,
+  shopFeatured:body.shopFeatured===undefined?row.shopFeatured===1:body.shopFeatured,
   shopDescription:body.shopDescription===undefined?row.shopDescription:(body.shopDescription??null),
   shopSort:body.shopSort===undefined?row.shopSort:(body.shopSort??null)};
- try{await c.env.DB.prepare('UPDATE products SET name=?,description=?,brand=?,status=?,category_id=?,image_asset_id=?,shop_visible=?,shop_description=?,shop_sort=? WHERE id=? AND organization_id=?')
-  .bind(next.name,next.description,next.brand,next.status,next.categoryId,next.imageAssetId,next.shopVisible?1:0,next.shopDescription,next.shopSort,row.id,p.organizationId).run();}catch(error){sqlError(error);}
+ try{await c.env.DB.prepare('UPDATE products SET name=?,description=?,brand=?,status=?,category_id=?,image_asset_id=?,shop_visible=?,shop_description=?,shop_sort=?,shop_featured=? WHERE id=? AND organization_id=?')
+  .bind(next.name,next.description,next.brand,next.status,next.categoryId,next.imageAssetId,next.shopVisible?1:0,next.shopDescription,next.shopSort,next.shopFeatured?1:0,row.id,p.organizationId).run();}catch(error){sqlError(error);}
  return c.json(asData({id:row.id,...next}));
 });
 catalog.get('/catalog/scan-lookup',async c=>{

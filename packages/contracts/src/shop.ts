@@ -28,6 +28,8 @@ export const shopProductSchema = z.object({
   imageUrl: z.string().nullable(),
   currency: currencySchema,
   fromPriceMinor: z.number().int().nonnegative().safe(),
+  // Picked by the merchant for the shop's home page.
+  featured: z.boolean().default(false),
   variants: z.array(shopVariantSchema),
 });
 export type ShopProduct = z.infer<typeof shopProductSchema>;
@@ -43,6 +45,9 @@ export const shopConfigSchema = z.object({
   pickupEnabled: z.boolean(),
   codEnabled: z.boolean(),
   upiEnabled: z.boolean(),
+  // Blank means the shop welcomes shoppers with its own name.
+  heroTitle: z.string().default(''),
+  heroTagline: z.string().default(''),
   contactText: z.string(),
   policyText: z.string(),
 });
@@ -130,6 +135,8 @@ export const shopSettingsInputSchema = z.object({
   codEnabled: z.boolean(),
   upiId: z.string().trim().regex(/^[\w.\-]{2,256}@[a-zA-Z]{2,64}$/).nullable(),
   upiPayee: plain(80).nullable(),
+  heroTitle: plain(80).default(''),
+  heroTagline: plain(160).default(''),
   contactText: plain(2000),
   policyText: plain(8000),
   lowStockThreshold: z.number().int().min(0).max(1000),

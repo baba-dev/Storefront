@@ -8,7 +8,7 @@ import { ShopConfigContext } from '../shop-context';
 import { ProductCard } from './ProductCard';
 import { StockBadge } from './StockBadge';
 
-const config: ShopConfig = { name: 'Shop', currency: 'INR', deliveryFeeMinor: 0, freeDeliveryOverMinor: null, pickupEnabled: true, codEnabled: true, upiEnabled: false, contactText: '', policyText: '' };
+const config: ShopConfig = { name: 'Shop', currency: 'INR', deliveryFeeMinor: 0, freeDeliveryOverMinor: null, pickupEnabled: true, codEnabled: true, upiEnabled: false, heroTitle: '', heroTagline: '', contactText: '', policyText: '' };
 const V1 = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
 const V2 = '1c0f6a64-6f1e-4b8e-8f5b-0d7f0a5b0c11';
 const P1 = '5a4f3b52-0a43-4b1d-9b7b-3a1c3a8a7d22';
@@ -16,7 +16,7 @@ const P1 = '5a4f3b52-0a43-4b1d-9b7b-3a1c3a8a7d22';
 const variant = (over: Partial<ShopProduct['variants'][number]> = {}): ShopProduct['variants'][number] =>
   ({ id: V1, name: 'Red', priceMinor: 249900, taxMode: 'inclusive', taxRateBps: 0, stock: 'in_stock', sellable: true, ...over });
 const product = (over: Partial<ShopProduct> = {}): ShopProduct =>
-  ({ id: P1, name: 'Wooden train', description: null, categoryId: null, imageUrl: null, currency: 'INR', fromPriceMinor: 249900, variants: [variant()], ...over });
+  ({ id: P1, name: 'Wooden train', description: null, categoryId: null, imageUrl: null, currency: 'INR', fromPriceMinor: 249900, featured: false, variants: [variant()], ...over });
 
 function show(p: ShopProduct) {
   return render(<MemoryRouter><ShopConfigContext.Provider value={config}><ProductCard product={p} /></ShopConfigContext.Provider></MemoryRouter>);

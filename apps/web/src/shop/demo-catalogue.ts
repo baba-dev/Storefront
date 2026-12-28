@@ -24,7 +24,7 @@ export const DEMO_CONFIG: ShopConfig = {
   pickupEnabled: true,
   codEnabled: true,
   upiEnabled: true,
-  contactText: 'This is a demonstration shop with made-up products. Nobody is behind this page, so nothing you do here will be read or answered.',
+  heroTitle: '', heroTagline: '', contactText: 'This is a demonstration shop with made-up products. Nobody is behind this page, so nothing you do here will be read or answered.',
   policyText: 'Demo shop. Nothing on this site can be ordered, and no payment is ever needed.',
 };
 
@@ -36,7 +36,7 @@ function product(name: string, categoryId: string, description: string, variants
     id: id(3, pn * 10 + i), name: v.name ?? 'Default', priceMinor: v.priceMinor, taxMode: 'inclusive' as const, taxRateBps: 1200,
     stock: v.stock ?? ('in_stock' as ShopStockState), sellable: v.sellable ?? true,
   }));
-  return { id: id(2, pn), name, description, categoryId, imageUrl: null, currency: 'INR', fromPriceMinor: Math.min(...vs.map((v) => v.priceMinor)), variants: vs };
+  return { id: id(2, pn), name, description, categoryId, imageUrl: null, currency: 'INR', fromPriceMinor: Math.min(...vs.map((v) => v.priceMinor)), featured: false, variants: vs };
 }
 
 /** Newest first: the "new" sort keeps this order. */

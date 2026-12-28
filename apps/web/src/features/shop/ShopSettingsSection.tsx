@@ -15,7 +15,7 @@ import './shop-admin.css';
 
 // Mirror the server's limits (packages/contracts shopSettingsInputSchema). The server stays the authority.
 const UPI_ID = /^[\w.\-]{2,256}@[a-zA-Z]{2,64}$/;
-const LIMITS = { payee: 80, contact: 2000, policy: 8000, lowStock: 1000 };
+const LIMITS = { payee: 80, heroTitle: 80, heroTagline: 160, contact: 2000, policy: 8000, lowStock: 1000 };
 
 /** Settings → Shop. Owner and manager only; in the demo there is no shop, so it says so instead of pretending. */
 export function ShopSettingsSection() {
@@ -50,6 +50,8 @@ function SettingsForm({ initial }: { initial: ShopSettings }) {
   const [upiOn, setUpiOn] = useState(initial.upiId !== null);
   const [upiId, setUpiId] = useState(initial.upiId ?? '');
   const [payee, setPayee] = useState(initial.upiPayee ?? '');
+  const [heroTitle, setHeroTitle] = useState(initial.heroTitle);
+  const [heroTagline, setHeroTagline] = useState(initial.heroTagline);
   const [contact, setContact] = useState(initial.contactText);
   const [policy, setPolicy] = useState(initial.policyText);
   const [lowStock, setLowStock] = useState(String(initial.lowStockThreshold));
@@ -68,7 +70,7 @@ function SettingsForm({ initial }: { initial: ShopSettings }) {
 
   const body: ShopSettingsInput | null = feeMinor === null || (freeOn && freeMinor === null) || upiBad || lowBad ? null : {
     enabled, storeId, deliveryFeeMinor: feeMinor, freeDeliveryOverMinor: freeOn ? freeMinor : null, pickupEnabled: pickup, codEnabled: cod,
-    upiId: upiOn ? upiValue : null, upiPayee: upiOn && payee.trim() ? payee.trim() : null, contactText: contact.trim(), policyText: policy.trim(), lowStockThreshold: lowN,
+    upiId: upiOn ? upiValue : null, upiPayee: upiOn && payee.trim() ? payee.trim() : null, heroTitle: heroTitle.trim(), heroTagline: heroTagline.trim(), contactText: contact.trim(), policyText: policy.trim(), lowStockThreshold: lowN,
   };
   const { updatedAt: _u, ...savedBody } = initial;
   const changed = !body || JSON.stringify(body) !== JSON.stringify({ ...savedBody, contactText: savedBody.contactText.trim(), policyText: savedBody.policyText.trim() });
@@ -108,6 +110,12 @@ function SettingsForm({ initial }: { initial: ShopSettings }) {
           {stores.length > 1 ? (
             <Field label="Sell stock from" hint="Orders reserve and release stock in this store."><Select value={storeId} disabled={busy} onChange={(e) => setStoreId(e.target.value)}>{stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
           ) : null}
+        </div>
+      </Panel>
+      <Panel title="Shop front page" description="The first words shoppers see, beside the animated shopfront.">
+        <div className="stack">
+          <Field label="Headline" hint={`Leave empty to welcome shoppers with your business name. ${heroTitle.length}/${LIMITS.heroTitle}`}><Input value={heroTitle} maxLength={LIMITS.heroTitle} disabled={busy} onChange={(e) => setHeroTitle(e.target.value)} /></Field>
+          <Field label="Tagline" hint={`One short line under the headline. ${heroTagline.length}/${LIMITS.heroTagline}`}><Input value={heroTagline} maxLength={LIMITS.heroTagline} disabled={busy} onChange={(e) => setHeroTagline(e.target.value)} /></Field>
         </div>
       </Panel>
       <Panel title="Delivery and pickup" description="How shoppers can receive their order.">

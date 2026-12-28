@@ -5,12 +5,12 @@ import type { ShopOrderStatus, ShopProduct } from '@storefront/contracts';
 import { ShopApp } from '../ShopApp';
 import { useCart } from '../cart';
 
-const config = { name: 'Corner Shop', currency: 'INR', deliveryFeeMinor: 4000, freeDeliveryOverMinor: 100000, pickupEnabled: true, codEnabled: true, upiEnabled: true, contactText: 'Call 98765', policyText: '' };
+const config = { name: 'Corner Shop', currency: 'INR', deliveryFeeMinor: 4000, freeDeliveryOverMinor: 100000, pickupEnabled: true, codEnabled: true, upiEnabled: true, heroTitle: '', heroTagline: '', contactText: 'Call 98765', policyText: '' };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const P1 = uuid(1), V1 = uuid(11), P2 = uuid(2), V2 = uuid(12);
 const product = (id: string, vid: string, name: string, price: number, over: Partial<ShopProduct['variants'][number]> = {}): ShopProduct => ({
-  id, name, description: null, categoryId: null, imageUrl: null, currency: 'INR', fromPriceMinor: price,
+  id, name, description: null, categoryId: null, imageUrl: null, currency: 'INR', fromPriceMinor: price, featured: false,
   variants: [{ id: vid, name: 'Default', priceMinor: price, taxMode: 'inclusive', taxRateBps: 0, stock: 'in_stock', sellable: true, ...over }],
 });
 let catalogue = [product(P1, V1, 'Wooden train', 25000), product(P2, V2, 'Puzzle', 12000)];

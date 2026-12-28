@@ -41,6 +41,7 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
   const shopFields = mode === 'live';
   const shopSettings = useQuery({ queryKey: SHOP_SETTINGS_KEY, queryFn: () => shopAdminApi.getSettings(), enabled: open && shopFields && can('shop:manage'), staleTime: 30_000 });
   const [shopVisible, setShopVisible] = useState(product?.shopVisible ?? true);
+  const [shopFeatured, setShopFeatured] = useState(product?.shopFeatured ?? false);
   const [shopDescription, setShopDescription] = useState(product?.shopDescription ?? '');
   const [shopSort, setShopSort] = useState(product?.shopSort != null ? String(product.shopSort) : '');
   const shopSortValue = shopSort.trim() === '' ? null : /^-?\d+$/.test(shopSort.trim()) && Math.abs(Number(shopSort)) <= 1_000_000 ? Number(shopSort) : undefined;
@@ -98,12 +99,12 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
       if (!product) {
         if(!canPrice) throw new Error('Only owners or managers can create priced products.');
         const created = await api.createProduct({ name: name.trim(), categoryId: categoryId || null, brand: brand.trim() || null, description: description.trim() || null,
-          ...(shopFields ? { shopVisible, shopDescription: shopDescription.trim() || null, shopSort: shopSortValue ?? null } : {}),
+          ...(shopFields ? { shopVisible, shopFeatured, shopDescription: shopDescription.trim() || null, shopSort: shopSortValue ?? null } : {}),
           variants: variants.map((v, i) => ({ name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, unit: v.unit.trim() || 'pcs', taxCode: v.taxCode.trim() || null, priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, currency, taxRateBps: parsed[i]!.tax ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode: v.taxMode, trackStock: v.trackStock })) });
         createdId = created.id;
       } else {
         await api.updateProduct(product.id, { name: name.trim(), categoryId: categoryId || null, brand: brand.trim() || null, description: description.trim() || null, active,
-          ...(shopFields ? { shopVisible, shopDescription: shopDescription.trim() || null, shopSort: shopSortValue ?? null } : {}) });
+          ...(shopFields ? { shopVisible, shopFeatured, shopDescription: shopDescription.trim() || null, shopSort: shopSortValue ?? null } : {}) });
         for (const [i, v] of variants.entries()) {
           const body = { name: v.name.trim(), sku: v.sku.trim(), barcode: v.barcode.trim() || null, unit: v.unit.trim() || 'pcs', taxCode: v.taxCode.trim() || null, trackStock: v.trackStock,
             ...(canPrice ? { priceMinor: parsed[i]!.price!, costMinor: parsed[i]!.cost ?? 0, taxRateBps: parsed[i]!.tax, taxMode: v.taxMode } : {}) };
@@ -172,6 +173,8 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
               {shopSettings.data && !shopSettings.data.enabled ? <Banner tone="info" title="Your shop is closed">Nothing is visible to shoppers yet. These choices apply as soon as you open the shop in Settings.</Banner> : null}
               <Switch checked={shopVisible} disabled={readOnly} onChange={(e) => setShopVisible(e.target.checked)} label="Show in shop" />
               <span className="sf-hint">{shopVisible ? 'Shoppers can see and order this product.' : 'Hidden from the shop. It is still sold at the register.'}</span>
+              <Switch checked={shopFeatured && shopVisible} disabled={readOnly || !shopVisible} onChange={(e) => setShopFeatured(e.target.checked)} label="Feature in shop" />
+              <span className="sf-hint">Shown in the Featured row on your shop's home page.</span>
               <Field label="Shop description" hint={`The only text shoppers see. The internal description is never shown in the shop. ${shopDescription.length}/2000`}><Textarea value={shopDescription} maxLength={2000} disabled={readOnly} onChange={(e) => setShopDescription(e.target.value)} style={{ minHeight: 72 }} /></Field>
               <Field label="Shop sort order" error={shopSortValue === undefined ? 'Use a whole number, or leave it empty.' : null} hint="Lower numbers come first. Leave empty to sort by name."><Input inputMode="numeric" value={shopSort} disabled={readOnly} onChange={(e) => setShopSort(e.target.value)} style={{ maxWidth: 160 }} /></Field>
             </div>

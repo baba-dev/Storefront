@@ -6,7 +6,7 @@ import {shopBindingEnforced,shopOrganizationId} from './shop-binding';
 export const shopPublic=new Hono<AppEnv>();
 const CATALOG_CACHE='public, max-age=60, stale-while-revalidate=300';
 export type ShopSettingsRow={enabled:number;storeId:string;deliveryFeeMinor:number;freeDeliveryOverMinor:number|null;pickupEnabled:number;
- codEnabled:number;upiId:string|null;upiPayee:string|null;contactText:string;policyText:string;lowStockThreshold:number};
+ codEnabled:number;upiId:string|null;upiPayee:string|null;heroTitle:string;heroTagline:string;contactText:string;policyText:string;lowStockThreshold:number};
 // The enabled shop row of the organization the shop is bound to is the only source of organization and store; request input is never
 // consulted, and another organization's enabled row is never served (see shop-binding.ts).
 export async function resolveShop(c:ApiContext):Promise<{organizationId:string;storeId:string;settings:ShopSettingsRow}>{
@@ -14,7 +14,7 @@ export async function resolveShop(c:ApiContext):Promise<{organizationId:string;s
  if(bound===null)fail('SHOP_DISABLED','The online shop is not open.',404);
  const row=await c.env.DB.prepare(`SELECT organization_id AS organizationId,enabled,store_id AS storeId,delivery_fee_minor AS deliveryFeeMinor,
   free_delivery_over_minor AS freeDeliveryOverMinor,pickup_enabled AS pickupEnabled,cod_enabled AS codEnabled,upi_id AS upiId,upi_payee AS upiPayee,
-  contact_text AS contactText,policy_text AS policyText,low_stock_threshold AS lowStockThreshold FROM shop_settings WHERE enabled=1 AND (?1 IS NULL OR organization_id=?1) LIMIT 1`)
+  hero_title AS heroTitle,hero_tagline AS heroTagline,contact_text AS contactText,policy_text AS policyText,low_stock_threshold AS lowStockThreshold FROM shop_settings WHERE enabled=1 AND (?1 IS NULL OR organization_id=?1) LIMIT 1`)
   .bind(bound??null).first<ShopSettingsRow&{organizationId:string}>();
  if(!row)fail('SHOP_DISABLED','The online shop is not open.',404);
  const {organizationId,...settings}=row!;
@@ -29,14 +29,14 @@ export function stockState(trackStock:boolean,onHand:number,lowThreshold:number)
  return onHand<=lowThreshold?'low':'in_stock';
 }
 const publicCache=(c:ApiContext)=>c.header('Cache-Control',CATALOG_CACHE);
-type ProductRow={id:string;name:string;description:string|null;categoryId:string|null;imageId:string|null};
+type ProductRow={id:string;name:string;description:string|null;categoryId:string|null;imageId:string|null;featured:number};
 type VariantRow=SellableRow&{id:string;productId:string;name:string;priceMinor:number;taxMode:'inclusive'|'exclusive';taxRateBps:number;trackStock:number;onHand:number};
 async function loadProducts(c:ApiContext,shop:Awaited<ReturnType<typeof resolveShop>>,opts:{id?:string;q?:string;category?:string;sort?:string;limit:number;offset:number}){
  // ORDER BY comes from this fixed allow-list, never from request text.
  const fromPrice='(SELECT MIN(v.price_minor) FROM variants v WHERE v.product_id=p.id AND v.organization_id=p.organization_id)';
  const orderBy=opts.sort==='price_asc'?fromPrice+',p.name,p.id':opts.sort==='price_desc'?fromPrice+' DESC,p.name,p.id':opts.sort==='new'?'p.created_at DESC,p.name,p.id':'COALESCE(p.shop_sort,2147483647),p.name,p.id';
  const like='%'+(opts.q??'').replaceAll('\\','\\\\').replaceAll('%','\\%').replaceAll('_','\\_')+'%';
- const rows=await c.env.DB.prepare(`SELECT p.id,p.name,NULLIF(p.shop_description,'') AS description,p.category_id AS categoryId,m.id AS imageId
+ const rows=await c.env.DB.prepare(`SELECT p.id,p.name,NULLIF(p.shop_description,'') AS description,p.category_id AS categoryId,m.id AS imageId,p.shop_featured AS featured
   FROM products p LEFT JOIN media_assets m ON m.id=p.image_asset_id AND m.organization_id=p.organization_id
   WHERE p.organization_id=? AND p.status='active' AND p.shop_visible=1
   AND EXISTS(SELECT 1 FROM variants v WHERE v.product_id=p.id AND v.organization_id=p.organization_id)
@@ -61,7 +61,7 @@ async function loadProducts(c:ApiContext,shop:Awaited<ReturnType<typeof resolveS
    stock:stockState(v.trackStock===1,v.onHand,shop.settings.lowStockThreshold),sellable:sellableVariant(v)}));
   return {id:p.id,name:p.name,description:p.description,categoryId:p.categoryId,
    imageUrl:p.imageId?'/api/v1/shop/media/'+p.imageId:null,currency,
-   fromPriceMinor:vs.reduce((min,v)=>Math.min(min,v.priceMinor),vs[0]?.priceMinor??0),variants:vs};
+   fromPriceMinor:vs.reduce((min,v)=>Math.min(min,v.priceMinor),vs[0]?.priceMinor??0),featured:p.featured===1,variants:vs};
  });
  return {products,hasMore:rows.results.length>opts.limit};
 }
@@ -70,7 +70,7 @@ shopPublic.get('/shop/config',async c=>{
  const org=await c.env.DB.prepare('SELECT name,currency FROM organizations WHERE id=?').bind(shop.organizationId).first<{name:string;currency:string}>();
  const s=shop.settings;
  const data:ShopConfig={name:org?.name??'',currency:org?.currency??'INR',deliveryFeeMinor:s.deliveryFeeMinor,freeDeliveryOverMinor:s.freeDeliveryOverMinor,
-  pickupEnabled:s.pickupEnabled===1,codEnabled:s.codEnabled===1,upiEnabled:!!s.upiId,contactText:s.contactText,policyText:s.policyText};
+  pickupEnabled:s.pickupEnabled===1,codEnabled:s.codEnabled===1,upiEnabled:!!s.upiId,heroTitle:s.heroTitle,heroTagline:s.heroTagline,contactText:s.contactText,policyText:s.policyText};
  publicCache(c);
  return c.json(asData(data));
 });
