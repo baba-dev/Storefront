@@ -12,8 +12,8 @@ const mockFetch = (res: Response) => {
   return fn;
 };
 const init = (fn: ReturnType<typeof mockFetch>) => fn.mock.calls[0]![1];
-const config = { name: 'Toys', currency: 'INR', deliveryFeeMinor: 4000, freeDeliveryOverMinor: null, pickupEnabled: true, codEnabled: true, upiEnabled: false, contactText: 'Hi', policyText: '' };
-const product = { id: ID, name: 'Train', description: null, categoryId: null, imageUrl: null, currency: 'INR', fromPriceMinor: 2500,
+const config = { name: 'Toys', currency: 'INR', deliveryFeeMinor: 4000, freeDeliveryOverMinor: null, pickupEnabled: true, codEnabled: true, upiEnabled: false, heroTitle: '', heroTagline: '', contactText: 'Hi', policyText: '' };
+const product = { id: ID, name: 'Train', description: null, categoryId: null, imageUrl: null, currency: 'INR', fromPriceMinor: 2500, featured: false,
   variants: [{ id: ID, name: 'Red', priceMinor: 2500, taxMode: 'exclusive', taxRateBps: 0, stock: 'in_stock', sellable: true }] };
 
 afterEach(() => vi.unstubAllGlobals());

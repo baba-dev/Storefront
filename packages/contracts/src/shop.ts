@@ -37,6 +37,18 @@ export type ShopProduct = z.infer<typeof shopProductSchema>;
 export const shopCategorySchema = z.object({ id: idSchema, name: z.string() });
 export type ShopCategory = z.infer<typeof shopCategorySchema>;
 
+// How many products each filter choice would show, with the shopper's other filters unchanged. A category missing here has none.
+const countSchema = z.number().int().nonnegative();
+export const shopFacetsSchema = z.object({
+  total: countSchema,
+  priceMinMinor: countSchema.safe(),
+  priceMaxMinor: countSchema.safe(),
+  inStock: countSchema,
+  featured: countSchema,
+  categories: z.array(z.object({ id: idSchema, count: countSchema })),
+});
+export type ShopFacets = z.infer<typeof shopFacetsSchema>;
+
 export const shopConfigSchema = z.object({
   name: z.string(),
   currency: currencySchema,
