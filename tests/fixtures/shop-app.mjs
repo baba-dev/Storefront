@@ -46,6 +46,11 @@ export function shop({stock=1}={}){
    headers:{'content-type':'application/json','cf-connecting-ip':ip}}),env,{waitUntil:p=>jobs.push(p),passThroughOnException(){}});
   return {status:r.status,...await r.json()};
  };
+ // A public (signed-out) read of the shop API, e.g. '/shop/products?q=x'.
+ const get=async path=>{
+  const r=await app.fetch(new Request('http://shop.test/api/v1'+path,{headers:{'cf-connecting-ip':'shopper'}}),env,{waitUntil:p=>jobs.push(p),passThroughOnException(){}});
+  return {status:r.status,...await r.json()};
+ };
  // A signed-in merchant request; the session row is written directly because signing in is not under test.
  const token='unit-session',csrf='unit-csrf';
  sql.exec(`INSERT INTO users(id,email,created_at) VALUES('owner','owner@toys.test',1);
@@ -57,6 +62,6 @@ export function shop({stock=1}={}){
    headers:{'content-type':'application/json',cookie:'storefront_session='+token,'x-csrf-token':csrf,...headers}}),env,{waitUntil:p=>jobs.push(p),passThroughOnException(){}});
   return {status:r.status,...await r.json()};
  };
- return {sql,env,post,merchant,flush:async()=>{await Promise.all(jobs.splice(0));},before:(at,run)=>hooks.push({at,run}),pending:()=>hooks.length,
+ return {sql,env,post,get,merchant,flush:async()=>{await Promise.all(jobs.splice(0));},before:(at,run)=>hooks.push({at,run}),pending:()=>hooks.length,
   stock:()=>sql.prepare('SELECT quantity FROM stock_balances').get().quantity,orders:()=>sql.prepare('SELECT COUNT(*) AS n FROM shop_orders').get().n};
 }

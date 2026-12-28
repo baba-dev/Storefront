@@ -130,6 +130,8 @@ async function placeOrder(c:ApiContext,firstShop:Shop,body:ShopOrderRequest,hash
   let priced:ReturnType<typeof priceShopLines>;
   try{priced=priceShopLines(rows,body.items,shop.settings,body.fulfilment);}
   catch(e){return fail('INVALID_CHECKOUT',e instanceof Error?e.message:'Invalid order.',422);}
+  // A UPI link can only carry rupees; a shop in another currency has no way to be paid this way, so say so now.
+  if(body.paymentPreference==='upi'&&priced.currency!=='INR')fail('PAYMENT_UNAVAILABLE','This payment option is not available.',422);
   const code=orderCode();
   const placed={code,totalMinor:priced.totalMinor,deliveryFeeMinor:priced.deliveryFeeMinor,paymentPreference:body.paymentPreference};
   // A filled honeypot gets an ordinary-looking answer and no order. It never carries a payment link: nobody may pay for nothing.

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShopApp } from './ShopApp';
@@ -9,7 +9,7 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 const V1 = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
 
 beforeEach(() => { useCart.setState({ lines: [] }); window.scrollTo = vi.fn(); });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 function open(path: string, res: Response | Promise<Response>) {
   window.history.pushState({}, '', path);
@@ -61,10 +61,13 @@ describe('ShopApp shell', () => {
   it('titles the error state', async () => {
     window.history.pushState({}, '', '/shop');
     vi.stubGlobal('fetch', vi.fn(async () => json(500, { error: { code: 'BOOM', message: 'x' } })));
+    // The query retries twice with a 1 s then 2 s back-off; the clock is faked so the test does not wait for it.
+    vi.useFakeTimers();
     render(<ShopApp />);
-    await screen.findByRole('button', { name: 'Try again' }, { timeout: 8000 });
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
     expect(document.title).toBe('We could not open the shop · Online shop');
-  }, 15000);
+  });
 
   it('offers a retry when the shop cannot be reached', async () => {
     window.history.pushState({}, '', '/shop');
@@ -72,11 +75,13 @@ describe('ShopApp shell', () => {
       .mockRejectedValueOnce(new TypeError('offline')).mockRejectedValueOnce(new TypeError('offline')).mockRejectedValueOnce(new TypeError('offline'))
       .mockResolvedValue(json(200, { data: config }));
     vi.stubGlobal('fetch', fn);
+    vi.useFakeTimers();
     render(<ShopApp />);
-    const retry = await screen.findByRole('button', { name: 'Try again' }, { timeout: 8000 });
-    await userEvent.click(retry);
-    expect(await screen.findByRole('link', { name: /Fundoo Toys/ })).toBeVisible();
-  }, 15000);
+    await act(() => vi.advanceTimersByTimeAsync(3500));
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(screen.getByRole('link', { name: /Fundoo Toys/ })).toBeVisible();
+  });
 
   it('submitting search navigates to /products?q=', async () => {
     open('/shop', json(200, { data: config }));

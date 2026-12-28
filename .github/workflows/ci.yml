@@ -27,8 +27,8 @@ jobs:
         run: pnpm install --no-frozen-lockfile
       - name: Signed egress and SSRF unit tests
         run: node --test tests/woo-egress.test.mjs tests/report-window.test.mjs
-      - name: Online shop in-process tests (order replay races, payment confirmation, email, bot check)
-        run: node --test tests/shop-order-replay.test.mjs tests/shop-confirm-payment.test.mjs tests/shop-email.test.mjs tests/shop-bot-check.test.mjs
+      - name: Online shop in-process tests (order replay races, payment confirmation, email, bot check, catalogue, payment options)
+        run: node --test tests/shop-order-replay.test.mjs tests/shop-confirm-payment.test.mjs tests/shop-email.test.mjs tests/shop-bot-check.test.mjs tests/shop-catalogue.test.mjs tests/shop-payment-options.test.mjs
       - name: Full API authorization inventory
         run: node tests/verify-route-policy.mjs
       - name: Validate deployment workflows (actionlint v1.7.12, pinned SHA-256)
