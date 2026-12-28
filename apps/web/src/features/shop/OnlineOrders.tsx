@@ -5,6 +5,7 @@ import { Search, Store } from 'lucide-react';
 import { Banner, Button, EmptyState, LoadingBlock, Panel, SearchInput, StatusBadge, Table } from '@storefront/ui';
 import type { ShopOrderStatusValue } from '@storefront/contracts';
 import { shopAdminApi } from '../../api/live';
+import { formatMoney } from '../../lib/money';
 import { useMoney } from '../../components/useMoney';
 import { PageHead } from '../../components/PageHead';
 import { ErrorPanel } from '../../components/QueryBoundary';
@@ -16,7 +17,7 @@ import './shop-admin.css';
 export function OnlineOrders() { return <LiveOnly><OnlineOrdersList /></LiveOnly>; }
 
 function OnlineOrdersList() {
-  const { fmt } = useMoney();
+  const { locale } = useMoney();
   const navigate = useNavigate();
   const [status, setStatus] = useState<ShopOrderStatusValue | 'all'>('all');
   const [q, setQ] = useState('');
@@ -44,7 +45,7 @@ function OnlineOrdersList() {
             ))}
           </div>
         </div>
-        {orders.isPending ? <LoadingBlock rows={5} label="Loading online orders" /> : orders.isError ? (
+        {orders.isPending ? <LoadingBlock rows={5} label="Loading online orders" /> : orders.isError && !orders.data ? (
           <div style={{ padding: 16 }}><ErrorPanel error={orders.error} onRetry={() => void orders.refetch()} /></div>
         ) : rows.length === 0 ? (
           <EmptyState icon={Store} title={q.trim() ? 'No matching orders' : status === 'all' ? 'No online orders yet' : `No ${statusLabel[status].toLowerCase()} orders`}>
@@ -58,7 +59,7 @@ function OnlineOrdersList() {
                 <th scope="col">Status</th><th scope="col" className="sf-right">Total</th><th scope="col">Placed</th>
               </tr></thead>
               <tbody className="shop-orders-body">
-                {rows.map((o) => <OrderRow key={o.id} o={o} fmt={fmt} onOpen={() => navigate(`/online-orders/${o.id}`)} />)}
+                {rows.map((o) => <OrderRow key={o.id} o={o} fmt={(n) => formatMoney(n, o.currency, locale)} onOpen={() => navigate(`/online-orders/${o.id}`)} />)}
               </tbody>
             </Table>
             <div className="sf-table-foot row-between">
@@ -68,7 +69,7 @@ function OnlineOrdersList() {
           </>
         )}
       </Panel>
-      {orders.isFetchNextPageError ? <Banner tone="danger" title="Could not load more orders">Try again in a moment.</Banner> : null}
+      {orders.isError && orders.data ? <Banner tone="danger" title={orders.isFetchNextPageError ? 'Could not load more orders' : 'Could not refresh the list'} actions={<Button size="sm" variant="secondary" onClick={() => void (orders.isFetchNextPageError ? orders.fetchNextPage() : orders.refetch())}>Try again</Button>}>The orders already loaded are still shown.</Banner> : null}
     </div>
   );
 }

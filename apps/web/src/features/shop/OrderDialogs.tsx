@@ -4,6 +4,7 @@ import { Banner, Button, Dialog, Field, Input, Textarea, useToast } from '@store
 import { shopAdminApi } from '../../api/live';
 import { StorefrontApiError } from '../../lib/api';
 import { describeError } from '../../lib/errors';
+import { formatMoney } from '../../lib/money';
 import { useMoney } from '../../components/useMoney';
 import type { AdminShopOrderDetail, ConfirmPaymentMethod } from './shop-admin-types';
 
@@ -14,15 +15,19 @@ const METHODS: { id: ConfirmPaymentMethod; label: string; hint: string }[] = [
 ];
 
 /** The sale's id when the server says the order is already paid: ALREADY_PAID carries it in details. */
+/** A lost response or a 5xx: the server may or may not have committed, so this is neither success nor a definite failure. */
+const outcomeUnknown = (e: unknown): boolean => e instanceof StorefrontApiError && (e.status === 0 || e.status >= 500);
+
 const existingSaleId = (e: StorefrontApiError): string | null => (Array.isArray(e.details) && typeof e.details[0] === 'string' ? e.details[0] : null);
 
 export function ConfirmPaymentDialog({ order, open, onClose, onDone, onStale }: Props) {
-  const { fmt } = useMoney();
+  const { locale } = useMoney();
+  const fmt = (n: number) => formatMoney(n, order.currency, locale);
   const toast = useToast();
   const [method, setMethod] = useState<ConfirmPaymentMethod | null>(null);
   const [reference, setReference] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; message: string } | null>(null);
   const [already, setAlready] = useState<{ saleId: string | null } | null>(null);
   // A synchronous latch: two clicks in the same tick must not both reach the server.
   const inFlight = useRef(false);
@@ -43,16 +48,22 @@ export function ConfirmPaymentDialog({ order, open, onClose, onDone, onStale }: 
     } catch (e) {
       if (e instanceof StorefrontApiError && e.code === 'ALREADY_PAID') { setAlready({ saleId: existingSaleId(e) }); onStale(); }
       else {
-        if (e instanceof StorefrontApiError && e.code === 'ORDER_CANCELLED') onStale();
-        setError(describeError(e).message);
+        if (outcomeUnknown(e)) {
+          // Keep the idempotency key (attempt ref) so a retry replays the same sale, and refresh to see what the server did.
+          setError({ title: 'Payment result unknown', message: 'We could not tell whether the payment was recorded. The order is being refreshed. It is safe to try again: the same request will not be recorded twice.' });
+          onStale();
+        } else {
+          if (e instanceof StorefrontApiError && e.code === 'ORDER_CANCELLED') onStale();
+          setError({ title: 'Payment was not confirmed', message: describeError(e).message });
+        }
       }
     } finally { inFlight.current = false; setBusy(false); }
   };
 
   return (
     <Dialog open={open} onClose={onClose} dismissible={!busy} title="Confirm payment"
-      description={`Order ${order.code} · ${fmt(order.totalMinor)}. Only confirm once you have actually received the money.`}
-      footer={already ? <Button onClick={onClose}>Close</Button> : <><Button variant="secondary" onClick={onClose} disabled={busy}>Not yet</Button><Button loading={busy} disabled={!method} onClick={() => void submit()}>Confirm payment received</Button></>}>
+      description={`Order ${order.code} · ${fmt(order.totalMinor)}. Only confirm once the money has actually reached you.`}
+      footer={already ? <Button onClick={onClose}>Close</Button> : <><Button variant="secondary" onClick={onClose} disabled={busy}>Not yet</Button><Button loading={busy} disabled={!method} onClick={() => void submit()}>Confirm payment</Button></>}>
       <div className="stack">
         {already ? (
           <Banner tone="warn" title="This order was already marked as paid">
@@ -61,9 +72,9 @@ export function ConfirmPaymentDialog({ order, open, onClose, onDone, onStale }: 
           </Banner>
         ) : (
           <>
-            {error ? <Banner tone="danger" title="Payment was not confirmed">{error}</Banner> : null}
+            {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
             <fieldset className="shop-methods">
-              <legend className="sf-label">How was it paid?</legend>
+              <legend className="sf-label">Payment method</legend>
               {METHODS.map((m) => (
                 <label key={m.id} className="shop-method" data-checked={method === m.id}>
                   <input type="radio" name="payment-method" value={m.id} checked={method === m.id} disabled={busy} onChange={() => setMethod(m.id)} />
@@ -84,7 +95,7 @@ export function ConfirmPaymentDialog({ order, open, onClose, onDone, onStale }: 
 export function CancelOrderDialog({ order, open, onClose, onDone, onStale }: Props) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; message: string } | null>(null);
   const [paidMeanwhile, setPaidMeanwhile] = useState(false);
   const inFlight = useRef(false);
   useEffect(() => { if (open) { setReason(''); setError(null); setPaidMeanwhile(false); setBusy(false); inFlight.current = false; } }, [open]);
@@ -95,7 +106,8 @@ export function CancelOrderDialog({ order, open, onClose, onDone, onStale }: Pro
     try { onDone(await shopAdminApi.cancel(order.id, trimmed)); }
     catch (e) {
       if (e instanceof StorefrontApiError && e.code === 'ALREADY_PAID') { setPaidMeanwhile(true); onStale(); }
-      else setError(describeError(e).message);
+      else if (outcomeUnknown(e)) { setError({ title: 'Cancel result unknown', message: 'We could not tell whether the order was cancelled. It is being refreshed. It is safe to try again: cancelling twice releases stock only once.' }); onStale(); }
+      else setError({ title: 'The order was not cancelled', message: describeError(e).message });
     } finally { inFlight.current = false; setBusy(false); }
   };
   return (
@@ -107,7 +119,7 @@ export function CancelOrderDialog({ order, open, onClose, onDone, onStale }: Pro
           <Banner tone="warn" title="Payment was confirmed in the meantime">This order can no longer be cancelled. To refund it, use the returns flow on its sale in Sales &amp; orders.</Banner>
         ) : (
           <>
-            {error ? <Banner tone="danger" title="The order was not cancelled">{error}</Banner> : null}
+            {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
             <Field label="Reason" required hint="Kept in the audit log. Up to 500 characters."><Textarea value={reason} maxLength={500} disabled={busy} onChange={(e) => setReason(e.target.value)} style={{ minHeight: 88 }} data-autofocus /></Field>
           </>
         )}

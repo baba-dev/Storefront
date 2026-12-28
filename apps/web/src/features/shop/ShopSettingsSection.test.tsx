@@ -49,6 +49,13 @@ describe('Shop settings section', () => {
     expect(api.saveSettings.mock.calls[0]![0]).toEqual({ enabled: true, storeId: 's1', deliveryFeeMinor: 5050, freeDeliveryOverMinor: null, pickupEnabled: true, codEnabled: true,
       upiId: 'toys@okbank', upiPayee: 'Toy Shop', contactText: 'Call us', policyText: 'No returns on sale items', lowStockThreshold: 3 });
   });
+  it('keeps focus on the page after saving, on the status message', async () => {
+    api.saveSettings.mockImplementation(async (b) => ({ ...b, updatedAt: 200 }));
+    show(); const u = userEvent.setup();
+    await u.click(await screen.findByRole('switch', { name: 'Shop is open' }));
+    await u.click(saveBtn());
+    await waitFor(() => expect(screen.getByText('No unsaved changes')).toHaveFocus());
+  });
   it('sends the free-delivery threshold when set', async () => {
     api.saveSettings.mockImplementation(async (b) => ({ ...b, updatedAt: 200 }));
     show(); const u = userEvent.setup();

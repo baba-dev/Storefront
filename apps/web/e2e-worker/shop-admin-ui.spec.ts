@@ -43,9 +43,9 @@ test('merchant confirms one online order and cancels another from the screens; c
   await page.getByRole('link',{name:new RegExp('Order '+keep.code)}).click();
   await page.getByRole('button',{name:'Confirm payment'}).click();
   const dialog=page.getByRole('dialog',{name:'Confirm payment'});
-  await expect(dialog.getByRole('button',{name:'Confirm payment received'})).toBeDisabled();
+  await expect(dialog.getByRole('button',{name:'Confirm payment'})).toBeDisabled();
   await dialog.getByRole('radio',{name:/UPI/}).check();
-  await dialog.getByRole('button',{name:'Confirm payment received'}).dblclick();
+  await dialog.getByRole('button',{name:'Confirm payment'}).dblclick();
   await expect(page.getByRole('link',{name:'View the sale for this order'})).toBeVisible();
   expect(confirms).toBe(1);
   expect((await get<{data:unknown[]}>(page.request,'/orders')).data).toHaveLength(1);

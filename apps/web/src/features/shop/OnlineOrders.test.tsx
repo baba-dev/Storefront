@@ -69,6 +69,13 @@ describe('Online orders list', () => {
     await screen.findByText('SH-0999');
     expect(api.listOrders).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: '1:o1' }));
   });
+  it('keeps the loaded rows when Load more fails', async () => {
+    api.listOrders.mockResolvedValueOnce({ data: [order()], page: { cursor: '1:o1' } }).mockRejectedValueOnce(new StorefrontApiError('HTTP_500', 'boom', 500));
+    show(); const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Could not load more orders')).toBeInTheDocument();
+    expect(screen.getByText('SH-1001')).toBeInTheDocument();
+  });
   it('shows an error with a retry, not stale rows', async () => {
     api.listOrders.mockRejectedValueOnce(new StorefrontApiError('HTTP_500', 'boom', 500)).mockResolvedValueOnce({ data: [order()], page: { cursor: null } });
     show(); const u = userEvent.setup();

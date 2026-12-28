@@ -18,8 +18,7 @@ export const detail = (over: Partial<AdminShopOrderDetail> = {}): AdminShopOrder
 export function Where() { const l = useLocation(); return <output aria-label="location">{l.pathname}</output>; }
 
 /** Renders at `path` inside the providers the shop admin screens use. */
-export function renderAt(ui: ReactElement, { path, route = path }: { path: string; route?: string }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+export function renderAt(ui: ReactElement, { path, route = path, qc = new QueryClient({ defaultOptions: { queries: { retry: false } } }) }: { path: string; route?: string; qc?: QueryClient }) {
   return render(
     <QueryClientProvider client={qc}><AnnouncerProvider><ToastProvider>
       <MemoryRouter initialEntries={[path]}><Routes><Route path={route} element={ui} /><Route path="*" element={<Where />} /></Routes></MemoryRouter>

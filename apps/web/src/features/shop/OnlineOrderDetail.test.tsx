@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +11,7 @@ let session: Record<string, unknown> = {};
 vi.mock('../../api/live', () => ({ shopAdminApi: api }));
 vi.mock('../../state/session', () => ({ useSession: () => session }));
 
-const show = (over = {}) => { api.getOrder.mockResolvedValue(detail(over)); return renderAt(<OnlineOrderDetail />, { path: '/online-orders/o1', route: '/online-orders/:id' }); };
+const show = (over = {}, qc?: QueryClient) => { api.getOrder.mockResolvedValue(detail(over)); return renderAt(<OnlineOrderDetail />, { path: '/online-orders/o1', route: '/online-orders/:id', qc }); };
 beforeEach(() => { session = sessionValue(); Object.values(api).forEach((f) => f.mockReset()); });
 
 describe('Online order detail', () => {
@@ -33,6 +34,17 @@ describe('Online order detail', () => {
     expect(api.setStatus).toHaveBeenCalledWith('o1', 'ready');
     expect(screen.queryByRole('button', { name: /Mark as shipped/ })).not.toBeInTheDocument();
   });
+  it('INVALID_STATUS_TRANSITION explains the order changed and refetches', async () => {
+    api.setStatus.mockRejectedValue(new StorefrontApiError('INVALID_STATUS_TRANSITION', 'That status change is not allowed for this order.', 409));
+    show(); const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: 'Accept order' }));
+    expect(await screen.findByText(/changed somewhere else/)).toBeInTheDocument();
+    await waitFor(() => expect(api.getOrder).toHaveBeenCalledTimes(2));
+  });
+  it('shows amounts in the order\'s own currency', async () => {
+    show({ currency: 'USD', totalMinor: 9000 });
+    expect((await screen.findAllByText(/\$90\.00|US\$90\.00/)).length).toBeGreaterThan(0);
+  });
   it('a delivery order is shipped, not made ready', async () => {
     show({ status: 'packed' });
     expect(await screen.findByRole('button', { name: 'Mark as shipped' })).toBeInTheDocument();
@@ -43,7 +55,7 @@ describe('Confirm payment dialog', () => {
   const open = async () => { const u = userEvent.setup(); await u.click(await screen.findByRole('button', { name: 'Confirm payment' })); return { u, dialog: await screen.findByRole('dialog', { name: 'Confirm payment' }) }; };
   it('keeps submit disabled until a method is chosen', async () => {
     show(); const { u, dialog } = await open();
-    const submit = within(dialog).getByRole('button', { name: 'Confirm payment received' });
+    const submit = within(dialog).getByRole('button', { name: 'Confirm payment' });
     expect(submit).toBeDisabled();
     await u.click(within(dialog).getByRole('radio', { name: /UPI/ }));
     expect(submit).toBeEnabled();
@@ -58,10 +70,10 @@ describe('Confirm payment dialog', () => {
     show(); const { u, dialog } = await open();
     await u.click(within(dialog).getByRole('radio', { name: /UPI/ }));
     await u.type(within(dialog).getByRole('textbox', { name: /Reference/ }), 'UTR123');
-    await u.dblClick(within(dialog).getByRole('button', { name: 'Confirm payment received' }));
+    await u.dblClick(within(dialog).getByRole('button', { name: 'Confirm payment' }));
     expect(api.confirmPayment).toHaveBeenCalledTimes(1);
     expect(api.confirmPayment).toHaveBeenCalledWith('o1', { idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/), method: 'manual_upi', reference: 'UTR123' });
-    expect(within(dialog).getByRole('button', { name: /Confirm payment received/ })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: /^Confirm payment$/ })).toBeDisabled();
     await act(async () => { finish(detail({ paymentState: 'confirmed', status: 'confirmed', orderId: 'sale1' })); });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
@@ -71,17 +83,20 @@ describe('Confirm payment dialog', () => {
     expect(screen.queryByText('Payment confirmed')).not.toBeInTheDocument();
     await u.click(within(dialog).getByRole('radio', { name: /Cash/ }));
     expect(within(dialog).getByText(/not part of any drawer's expected cash/i)).toBeInTheDocument();
-    await u.click(within(dialog).getByRole('button', { name: 'Confirm payment received' }));
+    await u.click(within(dialog).getByRole('button', { name: 'Confirm payment' }));
     expect((await screen.findAllByText('Payment confirmed')).length).toBeGreaterThan(0);
     expect(await screen.findByRole('link', { name: /View the sale/ })).toHaveAttribute('href', '/orders/sale1');
     expect(screen.queryByRole('button', { name: 'Confirm payment' })).not.toBeInTheDocument();
   });
-  it('reuses the key for a retry of the same request and changes it when the request changes', async () => {
+  it('on a lost response says the result is unknown, refetches, reuses the key for a retry and rotates it when the request changes', async () => {
     api.confirmPayment.mockRejectedValue(new StorefrontApiError('NETWORK_UNAVAILABLE', 'x', 0));
     show(); const { u, dialog } = await open();
     await u.click(within(dialog).getByRole('radio', { name: /UPI/ }));
-    const go = () => u.click(within(dialog).getByRole('button', { name: 'Confirm payment received' }));
-    await go(); await waitFor(() => expect(within(dialog).getByText('Payment was not confirmed')).toBeInTheDocument());
+    const go = () => u.click(within(dialog).getByRole('button', { name: 'Confirm payment' }));
+    await go(); await waitFor(() => expect(within(dialog).getByText('Payment result unknown')).toBeInTheDocument());
+    expect(within(dialog).getByText(/safe to try again/i)).toBeInTheDocument();
+    expect(within(dialog).queryByText('Payment was not confirmed')).not.toBeInTheDocument();
+    await waitFor(() => expect(api.getOrder).toHaveBeenCalledTimes(2)); // the order is refetched to see what the server did
     await go(); await waitFor(() => expect(api.confirmPayment).toHaveBeenCalledTimes(2));
     const [a, b] = api.confirmPayment.mock.calls.map((c) => c[1].idempotencyKey);
     expect(a).toBe(b);
@@ -93,7 +108,7 @@ describe('Confirm payment dialog', () => {
     api.confirmPayment.mockRejectedValue(new StorefrontApiError('ALREADY_PAID', 'Payment is already confirmed for this order.', 409, ['sale-77']));
     show(); const { u, dialog } = await open();
     await u.click(within(dialog).getByRole('radio', { name: /UPI/ }));
-    await u.click(within(dialog).getByRole('button', { name: 'Confirm payment received' }));
+    await u.click(within(dialog).getByRole('button', { name: 'Confirm payment' }));
     expect(await within(dialog).findByText('This order was already marked as paid')).toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: 'View the existing sale' })).toHaveAttribute('href', '/orders/sale-77');
     expect(screen.queryByText('Payment confirmed')).not.toBeInTheDocument();
@@ -104,10 +119,60 @@ describe('Confirm payment dialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'Confirm payment' })).toHaveFocus();
   });
-  it('is not offered once payment is confirmed or the order is cancelled', async () => {
+  it('is not offered once payment is confirmed', async () => {
     show({ paymentState: 'confirmed', orderId: 's1', status: 'confirmed' });
     await screen.findByRole('heading', { name: 'Order SH-1001' });
     expect(screen.queryByRole('button', { name: 'Confirm payment' })).not.toBeInTheDocument();
+  });
+  it('is not offered for a cancelled order, which has no actions at all', async () => {
+    show({ status: 'cancelled' });
+    await screen.findByRole('heading', { name: 'Order SH-1001' });
+    expect(screen.queryByRole('button', { name: 'Confirm payment' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel order' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Accept order|Mark/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/this order is cancelled/)).toBeInTheDocument();
+  });
+  it('ORDER_CANCELLED shows the server message and refetches', async () => {
+    api.confirmPayment.mockRejectedValue(new StorefrontApiError('ORDER_CANCELLED', 'This order was cancelled. Payment cannot be confirmed.', 409));
+    show(); const { u, dialog } = await open();
+    await u.click(within(dialog).getByRole('radio', { name: /UPI/ }));
+    await u.click(within(dialog).getByRole('button', { name: 'Confirm payment' }));
+    expect(await within(dialog).findByText('This order was cancelled. Payment cannot be confirmed.')).toBeInTheDocument();
+    await waitFor(() => expect(api.getOrder).toHaveBeenCalledTimes(2));
+  });
+  it('never uses "paid" or "payment received" before payment is confirmed', async () => {
+    show(); const { dialog } = await open();
+    expect(dialog.textContent).not.toMatch(/\bpaid\b|payment received/i);
+    expect(document.body.textContent).not.toMatch(/\bpaid\b|payment received/i);
+  });
+  it('a failed refetch keeps the dialog open with the ALREADY_PAID sale link', async () => {
+    api.confirmPayment.mockRejectedValue(new StorefrontApiError('ALREADY_PAID', 'x', 409, ['sale-77']));
+    show(); const { u, dialog } = await open();
+    api.getOrder.mockRejectedValue(new StorefrontApiError('HTTP_500', 'boom', 500));
+    await u.click(within(dialog).getByRole('radio', { name: /UPI/ }));
+    await u.click(within(dialog).getByRole('button', { name: 'Confirm payment' }));
+    await waitFor(() => expect(api.getOrder).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Could not refresh this order')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Confirm payment' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'View the existing sale' })).toHaveAttribute('href', '/orders/sale-77');
+  });
+  it('refreshes sales and report data after a confirm', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    api.confirmPayment.mockResolvedValue(detail({ paymentState: 'confirmed', status: 'confirmed', orderId: 'sale1' }));
+    show({}, qc); const { u, dialog } = await open();
+    await u.click(within(dialog).getByRole('radio', { name: /UPI/ }));
+    await u.click(within(dialog).getByRole('button', { name: 'Confirm payment' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ['orders'] }));
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['report'] });
+  });
+  it('moves focus to the page top once the opener is gone', async () => {
+    api.confirmPayment.mockResolvedValue(detail({ paymentState: 'confirmed', status: 'confirmed', orderId: 'sale1' }));
+    show(); const { u, dialog } = await open();
+    await u.click(within(dialog).getByRole('radio', { name: /UPI/ }));
+    await u.click(within(dialog).getByRole('button', { name: 'Confirm payment' }));
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(document.activeElement?.contains(screen.getByRole('heading', { name: 'Order SH-1001' }))).toBe(true);
   });
 });
 
@@ -139,6 +204,29 @@ describe('Cancel order dialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect((await screen.findAllByText('Cancelled')).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Cancel order' })).not.toBeInTheDocument();
+  });
+  it('refreshes stock data after a cancel', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    api.cancel.mockResolvedValue(detail({ status: 'cancelled' }));
+    show({}, qc); const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: 'Cancel order' }));
+    const dialog = await screen.findByRole('dialog');
+    await u.type(within(dialog).getByRole('textbox', { name: /Reason/ }), 'no stock');
+    await u.click(within(dialog).getByRole('button', { name: 'Cancel order' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ['inventory-full'] }));
+    for (const k of ['inventory', 'movements', 'valuation']) expect(spy).toHaveBeenCalledWith({ queryKey: [k] });
+  });
+  it('a 5xx on cancel says the result is unknown, refetches and keeps the reason', async () => {
+    api.cancel.mockRejectedValue(new StorefrontApiError('HTTP_503', 'down', 503));
+    show(); const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: 'Cancel order' }));
+    const dialog = await screen.findByRole('dialog');
+    await u.type(within(dialog).getByRole('textbox', { name: /Reason/ }), 'no stock');
+    await u.click(within(dialog).getByRole('button', { name: 'Cancel order' }));
+    expect(await within(dialog).findByText('Cancel result unknown')).toBeInTheDocument();
+    await waitFor(() => expect(api.getOrder).toHaveBeenCalledTimes(2));
+    expect(within(dialog).getByRole('textbox', { name: /Reason/ })).toHaveValue('no stock');
   });
   it('explains when payment was confirmed in the meantime', async () => {
     api.cancel.mockRejectedValue(new StorefrontApiError('ALREADY_PAID', 'Payment is already confirmed. Use the returns flow instead.', 409));

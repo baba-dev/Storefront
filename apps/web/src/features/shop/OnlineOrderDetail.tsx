@@ -1,15 +1,15 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, Mail, MapPin, Phone } from 'lucide-react';
-import { Banner, Button, LoadingBlock, Panel, StatusBadge, Table } from '@storefront/ui';
+import { Banner, Button, LoadingBlock, Panel, StatusBadge, Table, useToast } from '@storefront/ui';
 import { shopAdminApi } from '../../api/live';
 import { StorefrontApiError } from '../../lib/api';
 import { describeError } from '../../lib/errors';
+import { formatMoney } from '../../lib/money';
 import { useMoney } from '../../components/useMoney';
 import { PageHead } from '../../components/PageHead';
 import { ErrorPanel } from '../../components/QueryBoundary';
-import { useToast } from '@storefront/ui';
 import { LiveOnly } from './ShopAdminGate';
 import { CancelOrderDialog, ConfirmPaymentDialog } from './OrderDialogs';
 import type { AdminShopOrderDetail } from './shop-admin-types';
@@ -23,7 +23,7 @@ export function OnlineOrderDetail() { return <LiveOnly title="Online order"><Det
 
 function Detail() {
   const { id = '' } = useParams();
-  const { fmt } = useMoney();
+  const { locale } = useMoney();
   const qc = useQueryClient();
   const toast = useToast();
   const [dialog, setDialog] = useState<'confirm' | 'cancel' | null>(null);
@@ -31,17 +31,30 @@ function Detail() {
   const [error, setError] = useState<string | null>(null);
   const q = useQuery({ queryKey: ['shop-order', id], queryFn: () => shopAdminApi.getOrder(id) });
 
+  const topRef = useRef<HTMLDivElement>(null);
+  const inv = (...keys: string[]) => keys.map((k) => qc.invalidateQueries({ queryKey: [k] }));
   const refreshLists = () => Promise.all([qc.invalidateQueries({ queryKey: ['shop-orders'] }), qc.invalidateQueries({ queryKey: NEW_ORDERS_KEY })]);
-  const adopt = (o: AdminShopOrderDetail) => { qc.setQueryData(['shop-order', id], o); void refreshLists(); };
+  // Cancelling gives stock back; confirming creates a sale. Other screens may hold a fresh-looking copy (default staleTime 30s).
+  const stockKeys = ['inventory-full', 'inventory', 'movements', 'valuation'], saleKeys = ['orders', 'report'];
+  const adopt = (o: AdminShopOrderDetail, kind: 'status' | 'confirm' | 'cancel') => {
+    qc.setQueryData(['shop-order', id], o);
+    void refreshLists();
+    if (kind === 'cancel') void Promise.all(inv(...stockKeys));
+    if (kind === 'confirm') void Promise.all(inv(...saleKeys));
+  };
+  // The server may have changed either side, so refresh both.
+  const stale = () => { void q.refetch(); void refreshLists(); void Promise.all(inv(...stockKeys, ...saleKeys)); };
+  // The opener button disappears on success; hand focus to the top of the page instead of dropping it on <body>.
+  const settled = () => { window.setTimeout(() => topRef.current?.focus(), 0); };
 
-  if (q.isPending) return <div className="page"><LoadingBlock rows={6} label="Loading online order" /></div>;
-  if (q.isError) return (
+  if (!q.data) return q.isPending ? <div className="page"><LoadingBlock rows={6} label="Loading online order" /></div> : (
     <div className="page">
       <Link className="link row" to="/online-orders"><ArrowLeft size={16} aria-hidden /> Online orders</Link>
       <ErrorPanel error={q.error} onRetry={() => void q.refetch()} />
     </div>
   );
   const o = q.data;
+  const fmt = (n: number) => formatMoney(n, o.currency, locale);
   const next = o.status === 'cancelled' ? null : nextStatus(o.status, o.fulfilment);
   const paid = o.paymentState === 'confirmed' || !!o.orderId;
   const cancelled = o.status === 'cancelled';
@@ -50,7 +63,7 @@ function Detail() {
   const advance = async () => {
     if (!next || advancing) return;
     setAdvancing(true); setError(null);
-    try { adopt(await shopAdminApi.setStatus(o.id, next)); toast.show(`Order ${o.code} is now ${statusLabel[next].toLowerCase()}`); }
+    try { adopt(await shopAdminApi.setStatus(o.id, next), 'status'); toast.show(`Order ${o.code} is now ${statusLabel[next].toLowerCase()}`); }
     catch (e) {
       const f = describeError(e);
       setError(e instanceof StorefrontApiError && e.code === 'INVALID_STATUS_TRANSITION' ? 'This order changed somewhere else, so that step is no longer valid. The page has been refreshed.' : f.message);
@@ -61,8 +74,11 @@ function Detail() {
   return (
     <div className="page">
       <Link className="link row" to="/online-orders" style={{ width: 'fit-content' }}><ArrowLeft size={16} aria-hidden /> Online orders</Link>
+      <div ref={topRef} tabIndex={-1} style={{ outline: 'none' }}>
       <PageHead title={`Order ${o.code}`} subtitle={`Placed ${whenLabel(o.createdAt)} · ${fulfilmentLabel[o.fulfilment]} · ${preferenceLabel[o.paymentPreference]}`}
         actions={<div className="row"><StatusBadge tone={statusTone(o.status)}>{statusLabel[o.status]}</StatusBadge><StatusBadge tone={paymentStateTone(o.paymentState)}>{paymentStateLabel[o.paymentState]}</StatusBadge></div>} />
+      </div>
+      {q.isRefetchError ? <Banner tone="warn" title="Could not refresh this order">What you see may be out of date. <Button size="sm" variant="secondary" onClick={() => void q.refetch()}>Try again</Button></Banner> : null}
       {error ? <Banner tone="danger" title="That did not go through">{error}</Banner> : null}
       <div className="grid-2">
         <div className="stack">
@@ -133,8 +149,8 @@ function Detail() {
           </Panel>
         </div>
       </div>
-      <ConfirmPaymentDialog order={o} open={dialog === 'confirm'} onClose={() => setDialog(null)} onDone={(updated) => { adopt(updated); setDialog(null); }} onStale={() => { void q.refetch(); void refreshLists(); }} />
-      <CancelOrderDialog order={o} open={dialog === 'cancel'} onClose={() => setDialog(null)} onDone={(updated) => { adopt(updated); setDialog(null); }} onStale={() => { void q.refetch(); void refreshLists(); }} />
+      <ConfirmPaymentDialog order={o} open={dialog === 'confirm'} onClose={() => setDialog(null)} onDone={(updated) => { adopt(updated, 'confirm'); setDialog(null); settled(); }} onStale={stale} />
+      <CancelOrderDialog order={o} open={dialog === 'cancel'} onClose={() => setDialog(null)} onDone={(updated) => { adopt(updated, 'cancel'); setDialog(null); settled(); }} onStale={stale} />
     </div>
   );
 }

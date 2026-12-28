@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Store } from 'lucide-react';
 import { Banner, Button, Field, Input, LoadingBlock, Panel, Select, StatusBadge, Switch, Textarea, useToast } from '@storefront/ui';
@@ -10,7 +10,6 @@ import { minorDigits, parseMajor } from '../../lib/money';
 import { useMoney } from '../../components/useMoney';
 import { ErrorPanel } from '../../components/QueryBoundary';
 import { useSession } from '../../state/session';
-import { DemoShopUnavailable } from './ShopAdminGate';
 import { SHOP_SETTINGS_KEY } from './shop-keys';
 import './shop-admin.css';
 
@@ -30,7 +29,7 @@ function LoadedSettings() {
   const q = useQuery({ queryKey: SHOP_SETTINGS_KEY, queryFn: () => shopAdminApi.getSettings() });
   if (q.isPending) return <Panel title="Online shop"><LoadingBlock rows={5} label="Loading shop settings" /></Panel>;
   if (q.isError) return <Panel title="Online shop"><ErrorPanel error={q.error} onRetry={() => void q.refetch()} /></Panel>;
-  return <SettingsForm key={q.data.updatedAt ?? 'new'} initial={q.data} />;
+  return <SettingsForm initial={q.data} />;
 }
 
 function SettingsForm({ initial }: { initial: ShopSettings }) {
@@ -55,6 +54,7 @@ function SettingsForm({ initial }: { initial: ShopSettings }) {
   const [policy, setPolicy] = useState(initial.policyText);
   const [lowStock, setLowStock] = useState(String(initial.lowStockThreshold));
   const [busy, setBusy] = useState(false);
+  const savedRef = useRef<HTMLSpanElement>(null);
   const [error, setError] = useState<{ title: string; message: string } | null>(null);
 
   const feeMinor = parseMajor(fee, currency, locale);
@@ -81,6 +81,7 @@ function SettingsForm({ initial }: { initial: ShopSettings }) {
       const saved = await shopAdminApi.saveSettings(body);
       qc.setQueryData(SHOP_SETTINGS_KEY, saved);
       void qc.invalidateQueries({ queryKey: ['catalog'] });
+      window.setTimeout(() => savedRef.current?.focus(), 0); // the Save button is about to be disabled
       toast.show(saved.enabled ? 'Shop settings saved. Your shop is open.' : 'Shop settings saved. Your shop is closed.');
     } catch (e) {
       if (e instanceof StorefrontApiError && e.code === 'SHOP_ALREADY_ENABLED') setError({ title: 'Your shop could not be opened', message: 'Another shop is already enabled on this deployment. Only one shop can be open at a time, so close that one first.' });
@@ -144,7 +145,7 @@ function SettingsForm({ initial }: { initial: ShopSettings }) {
       </Panel>
       <div className="row">
         <Button loading={busy} disabled={!canSave} icon={<Store size={18} aria-hidden />} onClick={() => void save()}>Save shop settings</Button>
-        {!changed && !busy ? <span className="muted">No unsaved changes</span> : null}
+        <span ref={savedRef} tabIndex={-1} role="status" className="muted" style={{ outline: 'none' }}>{!changed && !busy ? 'No unsaved changes' : ''}</span>
       </div>
     </div>
   );
