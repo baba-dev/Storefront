@@ -2,6 +2,7 @@ import {Hono} from 'hono';
 import type {ShopConfig,ShopProduct,ShopStockState} from '@storefront/contracts';
 import type {AppEnv,ApiContext} from './types';
 import {asData,fail,pageLimit} from './types';
+import {bestSellerIds} from './shop-best-sellers';
 import {FROM_PRICE,filterSql,noFilters,parseShopFilters,shopFacets,type ShopFilters} from './shop-filters';
 import {shopBindingEnforced,shopOrganizationId} from './shop-binding';
 export const shopPublic=new Hono<AppEnv>();
@@ -33,15 +34,16 @@ export function stockState(trackStock:boolean,onHand:number,lowThreshold:number)
 const publicCache=(c:ApiContext)=>c.header('Cache-Control',CATALOG_CACHE);
 type ProductRow={id:string;name:string;description:string|null;categoryId:string|null;imageId:string|null;featured:number};
 type VariantRow=SellableRow&{id:string;productId:string;name:string;priceMinor:number;taxMode:'inclusive'|'exclusive';taxRateBps:number;trackStock:number;onHand:number};
-async function loadProducts(c:ApiContext,shop:Awaited<ReturnType<typeof resolveShop>>,opts:{id?:string;filters?:ShopFilters;sort?:string;limit:number;offset:number}){
+async function loadProducts(c:ApiContext,shop:Awaited<ReturnType<typeof resolveShop>>,opts:{id?:string;ids?:string[];filters?:ShopFilters;sort?:string;limit:number;offset:number}){
  // ORDER BY comes from this fixed allow-list, never from request text.
  const orderBy=opts.sort==='price_asc'?FROM_PRICE+',p.name,p.id':opts.sort==='price_desc'?FROM_PRICE+' DESC,p.name,p.id':opts.sort==='new'?'p.created_at DESC,p.name,p.id':'COALESCE(p.shop_sort,2147483647),p.name,p.id';
+ const ids=opts.ids?JSON.stringify(opts.ids):null;
  const {where,args}=filterSql(opts.filters??noFilters,shop);
  const rows=await c.env.DB.prepare(`SELECT p.id,p.name,NULLIF(p.shop_description,'') AS description,p.category_id AS categoryId,m.id AS imageId,p.shop_featured AS featured
   FROM products p LEFT JOIN media_assets m ON m.id=p.image_asset_id AND m.organization_id=p.organization_id
-  WHERE ${where} AND (?='' OR p.id=?)
+  WHERE ${where} AND (?='' OR p.id=?) AND (? IS NULL OR p.id IN (SELECT value FROM json_each(?)))
   ORDER BY ${orderBy} LIMIT ? OFFSET ?`)
-  .bind(...args,opts.id??'',opts.id??'',opts.limit+1,opts.offset).all<ProductRow>();
+  .bind(...args,opts.id??'',opts.id??'',ids,ids,opts.limit+1,opts.offset).all<ProductRow>();
  const page=rows.results.slice(0,opts.limit);
  const variants=new Map<string,VariantRow[]>();
  if(page.length){
@@ -93,6 +95,14 @@ shopPublic.get('/shop/facets',async c=>{
  const data=await shopFacets(c.env.DB,parseShopFilters(name=>c.req.query(name)),shop);
  publicCache(c);
  return c.json(asData(data));
+});
+// Only the order is published, never how many were sold.
+shopPublic.get('/shop/best-sellers',async c=>{
+ const shop=await resolveShop(c),ids=await bestSellerIds(c,shop.organizationId);
+ const {products}=ids.length?await loadProducts(c,shop,{ids,limit:ids.length,offset:0}):{products:[]};
+ const rank=new Map(ids.map((id,i)=>[id,i]));
+ publicCache(c);
+ return c.json(asData(products.sort((a,b)=>rank.get(a.id)!-rank.get(b.id)!).slice(0,8)));
 });
 shopPublic.get('/shop/products/:id',async c=>{
  const shop=await resolveShop(c);

@@ -96,3 +96,67 @@ test('counts for a search nothing matches are zero, not empty',async()=>{
  const f=await facets(catalogue(),'q=zzz');
  assert.deepEqual([f.total,f.priceMinMinor,f.priceMaxMinor,f.inStock,f.featured],[0,0,0,0,0]);
 });
+
+// Best sellers. Orders are written directly: how a sale is rung up is not under test here.
+const DAY=86400,today=()=>Math.floor(Date.now()/1000);
+const sell=(s,variantId,quantity,{status='completed',at=today()-DAY,refund=0}={})=>{
+ const n=crypto.randomUUID();
+ s.sql.prepare("INSERT OR IGNORE INTO users(id,email,created_at) VALUES('till','till@toys.test',1)").run();
+ s.sql.prepare("INSERT INTO orders(id,organization_id,store_id,cashier_id,status,currency,subtotal_minor,total_minor,created_at) VALUES(?,'org','store','till',?,'INR',0,0,?)").run('o'+n,status,at);
+ s.sql.prepare("INSERT INTO order_items(id,order_id,variant_id,name_snapshot,quantity,unit_price_minor,total_minor) VALUES(?,?,?,'x',?,0,0)").run('i'+n,'o'+n,variantId,quantity);
+ if(refund){
+  s.sql.prepare("INSERT INTO refunds(id,organization_id,order_id,actor_id,amount_minor,reason,method,created_at) VALUES(?,'org',?,'till',0,'x','external_card',?)").run('r'+n,'o'+n,at);
+  s.sql.prepare("INSERT INTO refund_items(id,refund_id,order_item_id,quantity,amount_minor) VALUES(?,?,?,?,0)").run('ri'+n,'r'+n,'i'+n,refund);
+ }
+};
+const best=async s=>{const r=await s.get('/shop/best-sellers');assert.equal(r.status,200,JSON.stringify(r));return r.data.map(p=>p.name).join('');};
+test('best sellers are ranked by units sold, across all of a product\'s variants',async()=>{
+ const s=catalogue();add(s,'e','E',[{price:1000,stock:1},{price:2000,stock:1}]);
+ sell(s,'a-v0',5);sell(s,'b-v0',9);sell(s,'e-v0',6);sell(s,'e-v1',4);
+ assert.equal(await best(s),'EBA');
+});
+test('returned units do not count, and a fully returned product drops out',async()=>{
+ const s=catalogue();
+ sell(s,'a-v0',5);sell(s,'b-v0',9,{status:'partially_returned',refund:6});sell(s,'c-v0',4,{status:'returned',refund:4});
+ assert.equal(await best(s),'AB');
+});
+test('only finished sales from the last 90 days count',async()=>{
+ const s=catalogue();
+ sell(s,'a-v0',1);sell(s,'b-v0',9,{at:today()-91*DAY});sell(s,'c-v0',9,{status:'voided'});
+ assert.equal(await best(s),'A');
+});
+test('weighed products do not count: 500 grams is not 500 sales',async()=>{
+ const s=catalogue();add(s,'w','W',[{price:100,measure:'weighted',scale:1000}]);
+ sell(s,'w-v0',500);sell(s,'a-v0',1);
+ assert.equal(await best(s),'A');
+});
+test('another organization\'s sales never reach this shop',async()=>{
+ const s=catalogue();
+ s.sql.exec("INSERT INTO organizations(id,name,currency,created_at) VALUES('org2','Other','INR',2)");
+ sell(s,'a-v0',1);s.sql.exec("UPDATE orders SET organization_id='org2'");
+ assert.equal(await best(s),'');
+});
+test('no sales means an empty list, and no sales figure is ever published',async()=>{
+ const s=catalogue();
+ assert.equal(await best(s),'');
+ sell(s,'a-v0',7);
+ const text=JSON.stringify((await s.get('/shop/best-sellers')).data);
+ assert.doesNotMatch(text,/units|quantity|sold/i);
+});
+test('at most eight best sellers are listed',async()=>{
+ const s=catalogue();
+ for(let i=0;i<10;i++){add(s,'z'+i,'Z',[{price:100}]);sell(s,`z${i}-v0`,1);}
+ assert.equal((await s.get('/shop/best-sellers')).data.length,8);
+});
+test('the ranking is remembered, but a product hidden since then disappears at once',async t=>{
+ const s=catalogue(),kept=new Map();
+ t.after(()=>{delete globalThis.caches;});
+ globalThis.caches={default:{match:async k=>kept.get(String(k))?.clone(),put:async(k,r)=>{kept.set(String(k),r);}}};
+ sell(s,'a-v0',5);sell(s,'b-v0',9);
+ assert.equal(await best(s),'BA');await s.flush();
+ assert.equal(kept.size,1);
+ sell(s,'a-v0',50);
+ assert.equal(await best(s),'BA','the ranking comes from the cache');
+ s.sql.exec("UPDATE products SET shop_visible=0 WHERE id='b'");
+ assert.equal(await best(s),'A');
+});
