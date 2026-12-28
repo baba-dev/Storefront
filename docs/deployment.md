@@ -37,3 +37,27 @@ This document is for **development/preview environments only**. PR-A is not auth
 Back up D1 and rehearse the restore before applying 0049 then 0050 through the protected workflow. Both are additive. Verify a standard and a gift link, store membership, a legacy label, a new SF label, one weighted lookup and a rejected second approval on staging. Check the optional MEDIA binding with a small logo. Existing labels are preserved. To detect pre-existing overlap without exposing identifiers, count rows from `exact_scale_codes e JOIN variants v ON v.organization_id=e.organization_id AND v.scale_plu=e.plu` for the affected organization. Review matches with the merchant before changing identifiers.
 
 For application rollback, restore the prior Worker and retain the extra schema and issued codes. Old clients should use auto/Code 128 for SF labels. Do not drop the reservation triggers during live writes. If schema restoration is required, pause writes and reconcile post-backup transactions under the restore runbook.
+
+## Online shop (migrations 0052 and 0053)
+
+The public shop is part of the same Worker; it lives at `/shop` (a sample at `/shop/demo` never calls the API). It is online-only by design: it registers no service worker and has no offline catalogue.
+
+**Order of operations.**
+1. Apply `0052_online_shop.sql` and `0053_shop_order_tax_snapshot.sql` through the protected migration workflow **before** the new Worker is deployed. Both are additive.
+2. Deploy the Worker.
+3. Only then let the merchant open the shop (Settings, Shop, "Shop is open"). Orders placed by a Worker that ran between the two migrations would carry no tax snapshot.
+4. Dev databases that applied the earlier names (`0051_online_shop`, `0052_shop_order_tax_snapshot`) must be rebuilt: delete the local D1 state and run `pnpm db:local` from scratch. (`0051_reporting.sql` belongs to main.)
+
+**Merchant settings.** Pick the fulfilment store and at least one of pickup, cash on delivery or UPI. For UPI enter the UPI id (for example `shopname@bank`) and payee name; payment links are rupee-only, and a UPI order in another currency is refused. Only one shop can be open per deployment (`409 SHOP_ALREADY_ENABLED`).
+
+**Optional configuration.**
+- `APP_BASE_URL` (https) is needed for the status link in order emails; without it shoppers who gave an email get no link and rely on the page they were sent to. Email itself needs the mail provider settings described above.
+- `TURNSTILE_SECRET`: **do not set it yet.** The shop UI has no Turnstile widget, so every shop order would be refused with `403 BOT_CHECK_FAILED` until a widget ships. The server side is ready and tested.
+
+**Things to know before opening the shop.**
+- The status link token is an HMAC keyed with `SESSION_PEPPER`. Rotating the pepper kills every issued status link (shoppers can still be found by order code in the merchant queue).
+- While the shop is closed, every public shop endpoint, including order status pages, returns 404. Existing orders are unreachable to shoppers until it is reopened.
+- A filled hidden `website` field (the honeypot) returns a fake success and creates no order. Browser autofill can fill it on rare occasions, which would drop a real shopper's cart.
+- Unpaid orders hold their stock until the merchant cancels them. There is no automatic expiry.
+- Order placement is throttled to 5 orders per client address per 15 minutes. The key is the full IPv6 address, so a person with a whole /64 can get around it, and a shop behind one shared address (an office) shares the allowance.
+- Payment is never taken online. The merchant confirms it by hand, which creates a normal sale.

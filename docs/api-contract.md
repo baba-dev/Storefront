@@ -66,6 +66,50 @@ Design: `docs/superpowers/specs/2026-12-26-reporting-and-management-design.md`. 
 - Web client alignment and the next adoption steps: `docs/handoffs/pr-b-barcode-request.md`.
 - Bulk store-code generation (`POST /variants/barcode/generate-bulk`, requested, not yet built): see the "Bulk store-code generation" section of `docs/handoffs/pr-b-barcode-request.md`.
 
+## Online shop (migrations 0052 and 0053)
+
+Design: `docs/superpowers/specs/2026-12-26-online-shop-design.md`. Request and response schemas are in `packages/contracts/src/shop.ts`; read them there rather than from this summary. One deployment serves one shop: the public endpoints never take an organization or store from the request, they use the single row of `shop_settings` with `enabled=1`. While no shop is enabled **every** public shop endpoint, including the order status page, answers `404 SHOP_DISABLED`.
+
+**Public endpoints** (no session; `GET /api/v1/shop/*`, `POST /api/v1/shop/orders`):
+- `GET /shop/config` returns `ShopConfig` (name, currency, delivery fee, free-delivery threshold, `pickupEnabled`, `codEnabled`, `upiEnabled`, `contactText`, `policyText`). Cacheable (`public, max-age=60, stale-while-revalidate=300`), as are the next four.
+- `GET /shop/categories` returns categories that hold at least one visible product.
+- `GET /shop/products?q=&category=&sort=&limit=&cursor=` returns `ShopProduct[]` with `page.cursor` (an offset; null at the end; `limit` 1-100, default 30). `q` is a substring of the name (at most 80 characters; `%`, `_` and `\` match literally). `sort` is `price_asc`, `price_desc` or `new`; absent or any other value gives the merchant's order (`shopSort`, then name). Only active products with `shop_visible=1` appear. Each variant carries price, tax mode and rate (so a cart can estimate; the server total stays authoritative), a coarse `stock` (`in_stock`, `low`, `out`; never a count) and `sellable`.
+- `GET /shop/products/:id` returns one `ShopProduct`; a hidden, archived or unknown product is `404 NOT_FOUND`.
+- `GET /shop/media/:id` streams the image of a visible product (`immutable`, one year); anything else is `404 NOT_FOUND`.
+- `POST /shop/orders` places an order and reserves stock (`shop_reserve` movements). Body: `ShopOrderRequest` with a client-generated UUID `idempotencyKey`, `items:[{variantId,quantity}]` (1-30 lines, quantity 1-20, no repeated variant), `fulfilment` (`delivery` needs `address`), `paymentPreference` (`upi`, `cod`, `pickup`; `pickup` needs `fulfilment:'pickup'`), `customer:{name,phone,email?}`, optional `turnstileToken`, and the honeypot `website`. The client never sends a price; the server prices, taxes and adds the delivery fee. Answers `201 {data:{code,statusToken,totalMinor,deliveryFeeMinor,paymentPreference,upiUri}}` with `Cache-Control: no-store`. Replaying the **same** key and body returns `200` with the same code and token (stock reserved once); the same key with a different body is `409 DUPLICATE_IDEMPOTENCY_CONFLICT`. A replay is answered before the rate limit and the bot check. `upiUri` is `upi://pay?...` for UPI orders in INR and null otherwise.
+- `GET /shop/orders/:code` with header `X-Order-Token: <statusToken>` returns `ShopOrderStatus` (status, `paymentState` `awaiting|confirmed`, fulfilment, item names, totals), `no-store`. A wrong token and an unknown code are the same `404 NOT_FOUND`. The token is an HMAC of the order id keyed with `SESSION_PEPPER`; it is never stored, so rotating the pepper invalidates every status link. A shop order is not "paid" until `paymentState` is `confirmed`; the shop UI never says paid or payment received before that.
+
+**Merchant endpoints** (session + `X-CSRF-Token`; all require permission `shop:manage`, held by owner and manager; a cashier gets `403`):
+- `GET /shop-settings` (defaults when never saved), `PUT /shop-settings` with `ShopSettingsInput`. Enabling needs pickup, cash on delivery or a UPI id, else `422 VALIDATION_ERROR`; a store of another organization is `422 VALIDATION_ERROR`; enabling while another organization's shop is enabled is `409 SHOP_ALREADY_ENABLED`.
+- `GET /shop-orders?status=&limit=&cursor=` (newest first; cursor `<created_at>:<id>`; an unknown status or malformed cursor is `422 VALIDATION_ERROR`) and `GET /shop-orders/:id` (adds items with SKU and unit price, and the address).
+- `POST /shop-orders/:id/status {status}` moves forward one step: `new` to `confirmed` to `packed`, then `shipped` to `completed` (delivery) or `ready` to `completed` (pickup). Any other change is `409 INVALID_STATUS_TRANSITION`.
+- `POST /shop-orders/:id/cancel {reason}` cancels an unpaid order and releases its stock exactly once (`shop_release`). Repeating it returns the cancelled order (200). A paid order is `409 ALREADY_PAID`.
+- `POST /shop-orders/:id/confirm-payment {idempotencyKey,method:'manual_upi'|'cash',reference?}` with a matching `Idempotency-Key` header (else `422 IDEMPOTENCY_REQUIRED`). The first call turns the order into a normal sale (`orders`, `order_items`, `order_payments`; tax and cost come from the snapshot taken at placement) and answers `201`; a repeat with the same key and body answers `200` with the same order. A different key on a paid order is `409 ALREADY_PAID` with `details:[<sale id>]`; a cancelled order is `409 ORDER_CANCELLED`; the same key with another body is `409 DUPLICATE_IDEMPOTENCY_CONFLICT`; a lost race is `409 CONFLICT` (nothing recorded, retry). Online cash is not part of any register shift.
+- Product visibility: `POST /products` and `PATCH /products/:id` accept `shopVisible` (default true), `shopDescription` (overrides the description in the shop; empty means none) and `shopSort` (integer or null).
+
+**Errors specific to the shop** (body `{error:{code,message,details}}`):
+
+| Status | Code | When |
+|---|---|---|
+| 404 | `SHOP_DISABLED` | No shop is enabled (every public shop endpoint, order status included). |
+| 422 | `ITEM_UNAVAILABLE` | A line is hidden, archived, unknown or not sellable; `details` lists the variant ids. |
+| 409 | `STOCK_CONFLICT` | Not enough stock for a tracked line; `details` lists the variant ids. Two shoppers racing for the last unit: exactly one wins. |
+| 422 | `PAYMENT_UNAVAILABLE` | The chosen option is off (cash on delivery, or UPI with no UPI id or a non-INR shop). |
+| 422 | `FULFILMENT_UNAVAILABLE` | Store pickup is off. |
+| 422 | `VALIDATION_ERROR` / `INVALID_CHECKOUT` | Malformed body, repeated variant, pay-at-pickup with delivery, or a total the domain rejects. |
+| 409 | `DUPLICATE_IDEMPOTENCY_CONFLICT` | The key was used for a different request (order or confirm-payment). |
+| 429 | `RATE_LIMITED` | More than 5 orders in 15 minutes from one client address (the full IPv6 address is the key). |
+| 403 | `BOT_CHECK_FAILED` | `TURNSTILE_SECRET` is set and the token is missing or rejected. |
+| 503 | `BOT_CHECK_UNAVAILABLE` | `TURNSTILE_SECRET` is set and Cloudflare could not be reached; nothing is ordered, retry. |
+| 503 | `SHOP_BUSY` | Six consecutive write races; nothing was ordered, retry with the same key. |
+| 409 | `SHOP_ALREADY_ENABLED` | `PUT /shop-settings` while another shop is enabled on this deployment. |
+| 409 | `ALREADY_PAID` | Cancel on a paid order; or a second confirm-payment (then `details:[<sale id>]`). |
+| 409 | `INVALID_STATUS_TRANSITION` | `/status` asks for anything but the next step. |
+
+A filled honeypot (`website`) is answered like a success (`201`, a code and token) but no order exists and nothing is reserved.
+
+**v1 sellable-variant rule.** Only simple variants can be bought online: `tracking_mode='none'`, no batch tracking, not a bundle, and unit measurement with scale 1 (no weighed items). Other variants are listed with `sellable:false` (the shop shows "Available in store") and an order containing one is `422 ITEM_UNAVAILABLE`. Unpaid orders keep their stock reserved until a merchant cancels them; there is no automatic expiry.
+
 ## Important limitations and UX behavior
 - Login/registration production email requires sender/provider setup; show mail configuration errors.
 - 409 STOCK_CONFLICT, SESSION_CLOSED, DUPLICATE_IDEMPOTENCY_CONFLICT are actionable client error states; keep the original idempotency key on retry after network failure.
