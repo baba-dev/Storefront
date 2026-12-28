@@ -119,6 +119,7 @@ export function CancelOrderDialog({ order, open, onClose, onDone, onStale }: Pro
           <Banner tone="warn" title="Payment was confirmed in the meantime">This order can no longer be cancelled. To refund it, use the returns flow on its sale in Sales &amp; orders.</Banner>
         ) : (
           <>
+            {order.status === 'completed' ? <Banner tone="warn">This order is marked completed. Cancelling puts its items back in stock; only do that if the goods were not handed over.</Banner> : null}
             {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
             <Field label="Reason" required hint="Kept in the audit log. Up to 500 characters."><Textarea value={reason} maxLength={500} disabled={busy} onChange={(e) => setReason(e.target.value)} style={{ minHeight: 88 }} data-autofocus /></Field>
           </>

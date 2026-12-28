@@ -128,7 +128,7 @@ function SettingsForm({ initial }: { initial: ShopSettings }) {
           <Switch checked={upiOn} disabled={busy} onChange={(e) => setUpiOn(e.target.checked)} label="Accept UPI" />
           {upiOn ? (
             <div className="shop-settings-grid">
-              <Field label="UPI id" error={upiBad ? 'Enter a UPI id like name@bank.' : null} hint="Shoppers are shown a link and QR code to pay this id."><Input value={upiId} autoCapitalize="none" spellCheck={false} disabled={busy} onChange={(e) => setUpiId(e.target.value)} /></Field>
+              <Field label="UPI id" error={upiBad ? 'Enter a UPI id like name@bank.' : null} hint="Shoppers are shown a link to pay this id."><Input value={upiId} autoCapitalize="none" spellCheck={false} disabled={busy} onChange={(e) => setUpiId(e.target.value)} /></Field>
               <Field label="Payee name" hint="The name shown in the shopper's UPI app."><Input value={payee} maxLength={LIMITS.payee} disabled={busy} onChange={(e) => setPayee(e.target.value)} /></Field>
             </div>
           ) : null}

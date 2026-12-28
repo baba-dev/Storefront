@@ -132,6 +132,12 @@ describe('Confirm payment dialog', () => {
     expect(screen.queryByRole('button', { name: /Accept order|Mark/ })).not.toBeInTheDocument();
     expect(screen.getByText(/this order is cancelled/)).toBeInTheDocument();
   });
+  it('says no payment was confirmed, not that none was taken, for a cancelled order', async () => {
+    show({ status: 'cancelled' });
+    await screen.findByRole('heading', { name: 'Order SH-1001' });
+    expect(screen.getByText('No payment was confirmed.')).toBeInTheDocument();
+    expect(screen.queryByText(/No payment was taken/)).not.toBeInTheDocument();
+  });
   it('ORDER_CANCELLED shows the server message and refetches', async () => {
     api.confirmPayment.mockRejectedValue(new StorefrontApiError('ORDER_CANCELLED', 'This order was cancelled. Payment cannot be confirmed.', 409));
     show(); const { u, dialog } = await open();
@@ -186,6 +192,18 @@ describe('Cancel order dialog', () => {
     show({ orderId: 'sale1' });
     await screen.findByRole('heading', { name: 'Order SH-1001' });
     expect(screen.queryByRole('button', { name: 'Cancel order' })).not.toBeInTheDocument();
+  });
+  it('warns only for a completed order that cancelling puts its items back in stock', async () => {
+    const warning = /This order is marked completed\. Cancelling puts its items back in stock; only do that if the goods were not handed over\./;
+    show({ status: 'completed' }); const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: 'Cancel order' }));
+    expect(await within(await screen.findByRole('dialog', { name: 'Cancel this order' })).findByText(warning)).toBeInTheDocument();
+  });
+  it('does not show the completed-order warning for an order still in progress', async () => {
+    show({ status: 'packed' }); const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: 'Cancel order' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Cancel this order' });
+    expect(within(dialog).queryByText(/marked completed/)).not.toBeInTheDocument();
   });
   it('needs a reason, explains stock release and sends one request on a double click', async () => {
     let finish!: (o: unknown) => void;

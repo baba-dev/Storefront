@@ -44,6 +44,24 @@ describe('Online orders list', () => {
     expect(rows[0]).not.toHaveTextContent(/paid|Payment confirmed/i);
     expect(rows[1]).toHaveTextContent('Payment confirmed');
   });
+  it('warns that reserved items are already out of the stock count while orders are open', async () => {
+    api.listOrders.mockResolvedValue({ data: [order(), order({ id: 'o2', code: 'SH-1002', status: 'completed' })], page: { cursor: null } });
+    show();
+    const note = await screen.findByText(/Reserved items are already taken out of your stock count/);
+    expect(note).toHaveTextContent(/add back the items from open online orders, or set them aside first/);
+    expect(note.closest('[role="note"], [role="status"], [role="region"], .sf-banner')).not.toBeNull();
+  });
+  it('does not warn when every order is finished or cancelled, or there are none', async () => {
+    api.listOrders.mockResolvedValue({ data: [order({ status: 'completed' }), order({ id: 'o2', code: 'SH-1002', status: 'cancelled' })], page: { cursor: null } });
+    const first = show();
+    await screen.findByRole('table', { name: 'Online orders' });
+    expect(screen.queryByText(/Reserved items are already taken out/)).toBeNull();
+    first.unmount();
+    api.listOrders.mockResolvedValue({ data: [], page: { cursor: null } });
+    show();
+    await screen.findByText('No online orders yet');
+    expect(screen.queryByText(/Reserved items are already taken out/)).toBeNull();
+  });
   it('asks the server for one status when a filter is chosen', async () => {
     api.listOrders.mockResolvedValue({ data: [], page: { cursor: null } });
     show(); const u = userEvent.setup();

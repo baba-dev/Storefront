@@ -65,6 +65,10 @@ describe('Shop settings section', () => {
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
     expect(api.saveSettings.mock.calls[0]![0]).toMatchObject({ freeDeliveryOverMinor: 50000 });
   });
+  it('only promises a link and a copyable id, not a QR code', async () => {
+    show();
+    expect(await screen.findByLabelText('UPI id')).toHaveAccessibleDescription('Shoppers are shown a link to pay this id.');
+  });
   it('turns UPI off by sending no UPI id or payee', async () => {
     api.saveSettings.mockImplementation(async (b) => ({ ...b, updatedAt: 200 }));
     show(); const u = userEvent.setup();

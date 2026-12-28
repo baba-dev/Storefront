@@ -33,9 +33,13 @@ function OnlineOrdersList() {
     return needle ? loaded.filter((o) => `${o.code} ${o.customerName} ${o.customerPhone}`.toLowerCase().includes(needle)) : loaded;
   }, [loaded, q]);
 
+  // An order is open until it is completed or cancelled; its items are already out of the stock count while still on the shelf.
+  const hasOpen = loaded.some((o) => o.status !== 'completed' && o.status !== 'cancelled');
+
   return (
     <div className="page">
       <PageHead art="basket" title="Online orders" subtitle="Orders placed through your public shop. Stock is held for each order until you cancel it." />
+      {hasOpen ? <Banner tone="info">Reserved items are already taken out of your stock count. When you count the shelf, add back the items from open online orders, or set them aside first.</Banner> : null}
       <Panel flush>
         <div className="toolbar" style={{ display: 'grid', gap: 12 }}>
           <SearchInput icon={<Search size={18} aria-hidden />} aria-label="Search loaded orders by code, customer or phone" placeholder="Search code, customer or phone" value={q} onChange={(e) => setQ(e.target.value)} />

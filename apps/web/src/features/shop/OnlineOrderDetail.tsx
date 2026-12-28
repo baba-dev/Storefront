@@ -134,7 +134,7 @@ function Detail() {
                   <Link className="link" to={`/orders/${o.orderId}`}>View the sale for this order</Link>
                   <span className="sf-hint">Payment was recorded as a normal sale. Cash taken for an online order sits outside register shifts, so it is not part of any drawer's expected cash.</span>
                 </>
-              ) : <span className="sf-hint">{cancelled ? 'No payment was taken.' : 'Nothing is marked as received until you confirm the payment yourself.'}</span>}
+              ) : <span className="sf-hint">{cancelled ? 'No payment was confirmed.' : 'Nothing is marked as received until you confirm the payment yourself.'}</span>}
             </div>
           </Panel>
           <Panel title="Customer">
