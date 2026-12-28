@@ -5,9 +5,9 @@ import type { ShopAddress, ShopFulfilment, ShopOrderStatusValue, ShopPaymentPref
  * entries). They live in localStorage so a second tab sees them, expire after 24 hours and never touch a server.
  * This module deliberately imports no register, api or shop code so both entries can load it cheaply.
  */
-export type DemoShopSlug = 'toys' | 'grocers' | 'mall' | 'pharmacy' | 'electronics';
-export const DEMO_SHOP_SLUGS: readonly DemoShopSlug[] = ['toys', 'grocers', 'mall', 'pharmacy', 'electronics'];
-export const isDemoShopSlug = (s: string): s is DemoShopSlug => (DEMO_SHOP_SLUGS as readonly string[]).includes(s);
+import { DEMO_SHOP_SLUGS, isDemoShopSlug, type DemoShopSlug } from './demo-shop-slugs';
+
+export { DEMO_SHOP_SLUGS, isDemoShopSlug, type DemoShopSlug };
 
 export type DemoShopOrderItem = {
   sku: string; name: string; quantity: number; unitPriceMinor: number; lineTotalMinor: number;
