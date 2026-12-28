@@ -26,7 +26,7 @@ A merchant deployment gets a public, lightweight, good-looking online shop (refe
 - Demo data mixing with real merchant data; a shop that is heavy or janky on a phone.
 
 ## Constraints
-- Append-only migrations (next is 0051); integer minor units; immutable order line snapshots; idempotency keys; event-based stock; audited changes.
+- Append-only migrations (next is 0052); integer minor units; immutable order line snapshots; idempotency keys; event-based stock; audited changes.
 - Public endpoints must be rate-limited, org-scoped by deployment config (not by request input), read-only except order placement.
 - Per the owner's earlier instruction, API, migration, shared contracts and web UI are delivered together in one branch and PR; `docs/api-contract.md` is updated in the same change.
 
@@ -37,7 +37,7 @@ A merchant deployment gets a public, lightweight, good-looking online shop (refe
 
 ## Design
 
-### Data (migration 0051, additive)
+### Data (migrations 0052 and 0053, additive)
 - `shop_settings` (single row per organization): enabled flag, fulfilment store id, flat delivery fee, free-delivery threshold, pickup enabled, UPI id and payee name, COD enabled, shop contact and policy text.
 - `products`/`variants`: add `shop_visible` (default 1: products show in the shop unless the merchant turns them off; existing products backfill to 1) plus optional `shop_description`, `shop_sort`.
 - `shop_orders`: id, public order code, org, store, status, fulfilment type, customer name/phone/email, address, payment preference, currency, subtotal/delivery/total minor, payment_state (`awaiting`, `confirmed`, `refunded_manual`), linked `order_id` once converted, idempotency key, timestamps.

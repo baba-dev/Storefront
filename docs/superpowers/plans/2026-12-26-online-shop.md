@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Migrations are append-only; next file is `apps/api/migrations/0051_online_shop.sql`; `tests/migration-immutability.mjs` must pass.
+- Migrations are append-only; next file is `apps/api/migrations/0052_online_shop.sql`; `tests/migration-immutability.mjs` must pass.
 - Money is integer minor units; timestamps are Unix seconds; IDs are UUIDs via `apiId()`; order lines are immutable snapshots.
 - Every new route must be added to `tests/route-policy.mjs` (public routes under `public`, merchant routes under the new `shop:manage` permission).
 - Public endpoints never accept an organization or store from the request; they resolve the single enabled row in `shop_settings`.
@@ -33,10 +33,10 @@
 
 ---
 
-### Task 1: Migration 0051 and route policy scaffolding
+### Task 1: Migration 0052 and route policy scaffolding
 
 **Files:**
-- Create: `apps/api/migrations/0051_online_shop.sql`
+- Create: `apps/api/migrations/0052_online_shop.sql`
 - Modify: `tests/route-policy.mjs`, `packages/domain/src/permissions.ts`, `packages/domain/src/permissions.test.ts`
 - Test: `tests/migration-immutability.test.mjs` (existing, must still pass), `packages/domain/src/permissions.test.ts`
 
@@ -148,7 +148,7 @@
 - Reuse by extracting from `prepareCheckout` any shared statement builders you need into a small helper rather than copying SQL; do not change checkout behaviour.
 
 - [ ] **Step 1: Failing spec:** `confirm creates exactly one completed order with matching totals and payment`; `no extra stock movement is written`; `GET /orders/:id` and `/orders/:id/receipt` work for it; `double confirm returns same order`; `confirm after cancel → 409`; `report totals include the sale` (`GET /reports/summary`); `return of one item restocks via existing /orders/:id/returns`.
-- [ ] **Step 2:** run, expect FAIL. **Step 3:** implement. If an existing CHECK on `orders`/`order_payments` rejects the row, add a new additive migration `0052_*` rather than editing 0051 once shipped. **Step 4:** run, expect PASS. **Step 5: Commit** `confirm shop payment and convert to order`.
+- [ ] **Step 2:** run, expect FAIL. **Step 3:** implement. If an existing CHECK on `orders`/`order_payments` rejects the row, add a new additive migration `0053_*` rather than editing 0052 once shipped. **Step 4:** run, expect PASS. **Step 5: Commit** `confirm shop payment and convert to order`.
 
 ### Task 8: Order emails
 
@@ -242,7 +242,7 @@
 - [ ] **Step 3:** Record in the PR description: shop chunk gzip size, Lighthouse mobile performance for `/shop` and a product page (target ≥ 90; report actual numbers).
 - [ ] **Step 4:** Update `docs/api-contract.md` with every new endpoint, error code (`SHOP_DISABLED`, `ITEM_UNAVAILABLE`, `STOCK_CONFLICT`, `ALREADY_PAID`) and the v1 sellable-variant rule.
 - [ ] **Step 5:** Run the full gate: `pnpm install && pnpm typecheck && pnpm test && pnpm build` and the worker e2e suite; all must pass.
-- [ ] **Step 6: Commit** `add shop e2e, docs and performance notes`; push; update draft PR with test results, migration 0051 and remaining risks (no payment gateway, manual confirmation, unpaid orders hold stock until cancelled).
+- [ ] **Step 6: Commit** `add shop e2e, docs and performance notes`; push; update draft PR with test results, migrations 0052 and 0053 and remaining risks (no payment gateway, manual confirmation, unpaid orders hold stock until cancelled).
 
 ---
 
