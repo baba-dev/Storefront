@@ -246,3 +246,6 @@
 .demo-steps li { counter-increment: step; display: grid; grid-template-columns: 26px 1fr; gap: 12px; align-items: start; line-height: 1.45; }
 .demo-steps li::before { content: counter(step); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: var(--brand-soft); color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .demo-card { transition: none; } .demo-card:hover { transform: none; } }
+.demo-shop-link { margin-top: 20px; padding: 16px 20px; border: 1px dashed var(--line); border-radius: 14px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+.demo-shop-link p { margin: 0; max-width: 56ch; }
+.demo-shop-link .link { font-weight: 700; }

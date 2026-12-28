@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEMO_META } from '../../api/demo/profiles/meta';
@@ -24,7 +24,7 @@ afterEach(cleanup);
 describe('DemoPicker', () => {
   it('lists the five shops as keyboard-reachable links with their highlights and order counts', () => {
     renderAt('/demo');
-    const links = screen.getAllByRole('link');
+    const links = within(screen.getByRole('list', { name: 'Demo shops' })).getAllByRole('link');
     expect(links.map((l) => l.getAttribute('href'))).toEqual(DEMO_META.map((m) => `/demo/${m.slug}`));
     for (const m of DEMO_META) {
       expect(screen.getByRole('link', { name: m.name })).toBeTruthy();
@@ -33,11 +33,18 @@ describe('DemoPicker', () => {
     }
     expect(screen.queryByText(/Demo Retail Co/)).toBeNull();
   });
+  it('offers a clearly labelled link to the public demo shop, as a full page load outside the register router', () => {
+    renderAt('/demo');
+    const link = screen.getByRole('link', { name: 'Visit the demo shop' });
+    expect(link.getAttribute('href')).toBe('/shop/demo');
+    expect(screen.getByText(/customer side/i)).toBeTruthy();
+  });
   it('asks a signed-in merchant to sign out first and never offers the shops', () => {
     session.status = 'ready'; session.mode = 'live';
     renderAt('/demo');
     expect(screen.getByText(/Sign out of your account to try the demo/)).toBeTruthy();
     expect(screen.queryByRole('link', { name: DEMO_META[0]!.name })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Visit the demo shop' })).toBeNull();
   });
   it('sends someone already in a demo straight back to the register', () => {
     session.status = 'ready'; session.mode = 'demo';

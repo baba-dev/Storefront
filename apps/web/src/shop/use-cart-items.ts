@@ -3,7 +3,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import type { ShopProduct, ShopVariant } from '@storefront/contracts';
 import { StorefrontApiError } from '../lib/api';
 import type { CartLine } from './cart';
-import { shopApi } from './shop-api';
+import { useShopApi } from './shop-context';
 
 /**
  * ok: can be ordered. unavailable: gone, hidden or no longer sold. in_store: listed but not sold online.
@@ -17,6 +17,7 @@ const notFound = (e: unknown) => e instanceof StorefrontApiError && e.status ===
 
 /** Loads each distinct product once (carts are small), and scans the catalogue for lines saved without a product id. */
 export function useCartItems(lines: CartLine[]) {
+  const shopApi = useShopApi();
   const productIds = useMemo(() => [...new Set(lines.flatMap((l) => (l.productId ? [l.productId] : [])))].sort(), [lines]);
   const orphanIds = useMemo(() => lines.filter((l) => !l.productId).map((l) => l.variantId).sort(), [lines]);
 

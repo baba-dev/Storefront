@@ -3,7 +3,10 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { BrowserRouter, Route, Routes } from 'react-router';
 import { StorefrontApiError } from '../lib/api';
 import { shopApi } from './shop-api';
-import { ShopConfigContext } from './shop-context';
+import { ShopBackendContext, ShopConfigContext, useShopApi, type ShopBackend } from './shop-context';
+import { reloadCart } from './cart';
+import { selectShopMode, setShopMode, shopBasename } from './shop-mode';
+import type { DemoShop } from './demo-adapter';
 import { ShopLayout, ShopMessage } from './ShopLayout';
 import { shopRoutes } from './routes';
 
@@ -17,7 +20,8 @@ const makeQueryClient = () => new QueryClient({
 });
 
 function ShopGate() {
-  const query = useQuery({ queryKey: ['shop', 'config'], queryFn: ({ signal }) => shopApi.config(signal) });
+  const api = useShopApi();
+  const query = useQuery({ queryKey: ['shop', 'config'], queryFn: ({ signal }) => api.config(signal) });
   if (query.isPending) return <ShopMessage kind="loading" title="Opening the shop" />;
   if (query.error) {
     const closed = query.error instanceof StorefrontApiError && query.error.code === 'SHOP_DISABLED';
@@ -36,19 +40,34 @@ function ShopGate() {
   );
 }
 
-/** The public shop: own router (basename /shop), own query client, no merchant session. */
-export function ShopApp() {
+/**
+ * The public shop: own router, own query client, no merchant session.
+ * `demoShop` is honoured ONLY when the page is under /shop/demo (the entry passes it only then). A live /shop path always uses the
+ * real client with the /shop basename, whatever is passed, so the demo adapter can never be reached by accident.
+ */
+export function ShopApp({ demoShop }: { demoShop?: Pick<DemoShop, 'api' | 'simulateConfirm'> } = {}) {
   const [queryClient] = useState(makeQueryClient);
+  const [{ mode, backend }] = useState(() => {
+    const demo = !!demoShop && selectShopMode(window.location.pathname) === 'demo';
+    const mode = demo ? 'demo' as const : 'live' as const;
+    // Demo and live share an origin: switch the storage keys before anything reads the cart or an earlier attempt.
+    if (setShopMode(mode)) reloadCart();
+    const backend: ShopBackend = demo && demoShop ? { api: demoShop.api, demo: { simulateConfirm: demoShop.simulateConfirm } } : { api: shopApi, demo: null };
+    return { mode, backend };
+  });
   // Scopes shop-only document styles (scroll padding for the sticky header and fixed action bar) to this entry.
   useEffect(() => {
     document.documentElement.classList.add('shop-doc');
-    return () => document.documentElement.classList.remove('shop-doc');
-  }, []);
+    document.documentElement.classList.toggle('shop-demo-doc', mode === 'demo');
+    return () => document.documentElement.classList.remove('shop-doc', 'shop-demo-doc');
+  }, [mode]);
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter basename="/shop">
-        <ShopGate />
-      </BrowserRouter>
-    </QueryClientProvider>
+    <ShopBackendContext.Provider value={backend}>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter basename={shopBasename(mode)}>
+          <ShopGate />
+        </BrowserRouter>
+      </QueryClientProvider>
+    </ShopBackendContext.Provider>
   );
 }

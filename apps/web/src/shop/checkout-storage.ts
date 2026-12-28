@@ -1,7 +1,12 @@
 import type { ShopOrderPlaced, ShopOrderRequest } from '@storefront/contracts';
+import { modeKey } from './shop-mode';
 
-const KEY_STORE = 'shop-checkout-key-v1';
-const ORDER_PREFIX = 'shop-order-v1:';
+const KEY_STORE_BASE = 'shop-checkout-key-v1';
+const ORDER_BASE = 'shop-order-v1:';
+const PENDING_BASE = 'shop-checkout-pending-v1';
+const KEY_STORE = () => modeKey(KEY_STORE_BASE);
+const ORDER_PREFIX = () => modeKey(ORDER_BASE);
+const PENDING = () => modeKey(PENDING_BASE);
 
 /** Cheap non-cryptographic fingerprint. Only used to notice "same request again", and it keeps shopper details out of storage. */
 export function fingerprint(text: string): string {
@@ -21,7 +26,7 @@ const uuid = () => (typeof crypto.randomUUID === 'function'
 type Stored = { fp: string; key: string };
 const read = (): Stored | null => {
   try {
-    const parsed = JSON.parse(sessionStorage.getItem(KEY_STORE) ?? 'null') as Partial<Stored> | null;
+    const parsed = JSON.parse(sessionStorage.getItem(KEY_STORE()) ?? 'null') as Partial<Stored> | null;
     return parsed && typeof parsed.fp === 'string' && typeof parsed.key === 'string' ? { fp: parsed.fp, key: parsed.key } : null;
   } catch { return null; }
 };
@@ -36,14 +41,14 @@ export function keyFor(request: Omit<ShopOrderRequest, 'idempotencyKey'>): strin
   const stored = read();
   if (stored?.fp === fp) return stored.key;
   const key = uuid();
-  try { sessionStorage.setItem(KEY_STORE, JSON.stringify({ fp, key })); } catch { /* the key then lasts only for this attempt */ }
+  try { sessionStorage.setItem(KEY_STORE(), JSON.stringify({ fp, key })); } catch { /* the key then lasts only for this attempt */ }
   return key;
 }
 /** Forgets the stored key; with `onlyKey`, only when it is that attempt's key (a late answer must not erase a newer attempt's). */
 export function forgetKey(onlyKey?: string) {
   try {
     if (onlyKey !== undefined && read()?.key !== onlyKey) return;
-    sessionStorage.removeItem(KEY_STORE);
+    sessionStorage.removeItem(KEY_STORE());
   } catch { /* nothing stored */ }
 }
 
@@ -51,11 +56,11 @@ export type PlacedInfo = Pick<ShopOrderPlaced, 'upiUri' | 'paymentPreference' | 
 /** The status endpoint does not return the payment link, so the placement answer is kept for this order code in this tab. */
 export function rememberPlaced(placed: ShopOrderPlaced) {
   const info: PlacedInfo = { upiUri: placed.upiUri, paymentPreference: placed.paymentPreference, totalMinor: placed.totalMinor, deliveryFeeMinor: placed.deliveryFeeMinor };
-  try { sessionStorage.setItem(ORDER_PREFIX + placed.code, JSON.stringify(info)); } catch { /* the order page falls back to instructions */ }
+  try { sessionStorage.setItem(ORDER_PREFIX() + placed.code, JSON.stringify(info)); } catch { /* the order page falls back to instructions */ }
 }
 export function recallPlaced(code: string): PlacedInfo | null {
   try {
-    const raw = JSON.parse(sessionStorage.getItem(ORDER_PREFIX + code) ?? 'null') as Partial<PlacedInfo> | null;
+    const raw = JSON.parse(sessionStorage.getItem(ORDER_PREFIX() + code) ?? 'null') as Partial<PlacedInfo> | null;
     if (!raw || typeof raw !== 'object') return null;
     return {
       upiUri: typeof raw.upiUri === 'string' ? raw.upiUri : null,
@@ -66,15 +71,14 @@ export function recallPlaced(code: string): PlacedInfo | null {
   } catch { return null; }
 }
 
-const PENDING = 'shop-checkout-pending-v1';
 /** Non-PII record of an attempt whose outcome is unknown: the key it used, a fingerprint of its request, and when. */
 export type Pending = { key: string; fp: string; at: number };
 export function markPending(p: { key: string; fp: string }) {
-  try { sessionStorage.setItem(PENDING, JSON.stringify({ key: p.key, fp: p.fp, at: Date.now() } satisfies Pending)); } catch { /* the in-memory state still locks the form */ }
+  try { sessionStorage.setItem(PENDING(), JSON.stringify({ key: p.key, fp: p.fp, at: Date.now() } satisfies Pending)); } catch { /* the in-memory state still locks the form */ }
 }
 export function readPending(): Pending | null {
   try {
-    const raw = JSON.parse(sessionStorage.getItem(PENDING) ?? 'null') as Partial<Pending> | null;
+    const raw = JSON.parse(sessionStorage.getItem(PENDING()) ?? 'null') as Partial<Pending> | null;
     return raw && typeof raw.key === 'string' && typeof raw.fp === 'string' && typeof raw.at === 'number' ? { key: raw.key, fp: raw.fp, at: raw.at } : null;
   } catch { return null; }
 }
@@ -82,6 +86,6 @@ export function readPending(): Pending | null {
 export function clearPending(onlyKey?: string) {
   try {
     if (onlyKey !== undefined && readPending()?.key !== onlyKey) return;
-    sessionStorage.removeItem(PENDING);
+    sessionStorage.removeItem(PENDING());
   } catch { /* nothing stored */ }
 }

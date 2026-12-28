@@ -10,8 +10,7 @@ import { CartLineRow } from '../components/CartLineRow';
 import { ChoiceGroup, Field } from '../components/Field';
 import { OrderEstimateBox } from '../components/OrderEstimate';
 import { estimateOrder } from '../pricing';
-import { shopApi } from '../shop-api';
-import { useShopConfig, useShopMoney } from '../shop-context';
+import { useIsDemoShop, useShopApi, useShopConfig, useShopMoney } from '../shop-context';
 import { blocking, useCartItems } from '../use-cart-items';
 import { useShopPageTitle } from '../use-page-title';
 
@@ -72,6 +71,8 @@ function describeFailure(error: unknown): Failure {
 }
 
 export function CheckoutPage() {
+  const shopApi = useShopApi();
+  const demo = useIsDemoShop();
   useShopPageTitle('Checkout');
   const config = useShopConfig();
   const money = useShopMoney();
@@ -354,8 +355,8 @@ export function CheckoutPage() {
           <div className="shop-card-section">
             <ChoiceGroup id="co-payment" legend="How will you pay?" name="payment" value={form.payment} error={errors.payment}
               onChange={(v) => { set('payment', v); if (errors.payment) setErrors(({ payment: _p, ...rest }) => rest); edited(); }}
-              choices={payments.map((p) => ({ value: p, ...PAYMENT_COPY[p](form.fulfilment) }))} />
-            <p className="shop-muted shop-fine">No payment is taken on this page. The shop confirms your payment by hand.</p>
+              choices={payments.map((p) => ({ value: p, ...PAYMENT_COPY[p](form.fulfilment), ...(demo ? { detail: 'Demo choice only. Nothing is paid.' } : {}) }))} />
+            <p className="shop-muted shop-fine">{demo ? 'Demo only: no payment is needed and nothing is ordered.' : 'No payment is taken on this page. The shop confirms your payment by hand.'}</p>
           </div>
 
           {/* Honeypot: invisible and unreachable for people; bots that fill every field give themselves away. */}
@@ -367,6 +368,7 @@ export function CheckoutPage() {
 
         <aside className="shop-summary" aria-label="Order summary" aria-busy={ariaBusy}>
           <h2>Your order</h2>
+          {demo && <p className="shop-demo-tag"><strong>DEMO ORDER</strong> Nothing will be ordered.</p>}
           <ul className="shop-mini-lines">
             {items.map((i) => (
               <li key={i.line.variantId}>
@@ -377,7 +379,7 @@ export function CheckoutPage() {
           <OrderEstimateBox estimate={estimate} delivery={form.fulfilment} />
           <div className="shop-summary-actions">
             <p className="shop-sticky-total" aria-hidden="true"><span>Est. total</span><strong>{money(estimate.totalMinor)}</strong></p>
-            <button type="submit" id="co-submit" form="checkout-form" className="shop-btn shop-btn-block" disabled={busy}>{busy ? 'Placing your order…' : locked ? 'Try again' : 'Place order'}</button>
+            <button type="submit" id="co-submit" form="checkout-form" className="shop-btn shop-btn-block" disabled={busy}>{busy ? 'Placing your order…' : locked ? 'Try again' : demo ? 'Place demo order' : 'Place order'}</button>
           </div>
         </aside>
       </div>

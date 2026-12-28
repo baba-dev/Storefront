@@ -49,6 +49,11 @@ export function DemoPicker() {
           </li>
         ))}
       </ul>
+      <aside className="demo-shop-link" aria-label="Public demo shop">
+        <p className="muted">Want to see the customer side? Browse a made-up online shop. Nothing you do there is ordered or paid for.</p>
+        {/* A plain link on purpose: the public shop is a separate entry, not a route of this app. */}
+        <a className="link" href="/shop/demo">Visit the demo shop</a>
+      </aside>
     </Frame>
   );
 }

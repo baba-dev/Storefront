@@ -9,8 +9,7 @@ import { StockBadge } from '../components/StockBadge';
 import { addsTax, includesTax } from '../components/price';
 import { MAX_QTY } from '../cart';
 import { estimateLine } from '../pricing';
-import { shopApi } from '../shop-api';
-import { useShopMoney } from '../shop-context';
+import { useShopApi, useShopMoney } from '../shop-context';
 import { useShopPageTitle } from '../use-page-title';
 
 function Gallery({ images, alt }: { images: string[]; alt: string }) {
@@ -119,6 +118,7 @@ function ProductNotFound() {
 }
 
 export function ProductPage() {
+  const shopApi = useShopApi();
   const { id = '' } = useParams();
   const query = useQuery({ queryKey: ['shop', 'product', id], queryFn: ({ signal }) => shopApi.product(id, signal) });
   const categories = useQuery({ queryKey: ['shop', 'categories'], queryFn: ({ signal }) => shopApi.categories(signal) });

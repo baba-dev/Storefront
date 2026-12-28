@@ -46,7 +46,17 @@ export type ProductSort = 'price_asc' | 'price_desc' | 'new';
 export const PRODUCT_SORTS: readonly ProductSort[] = ['price_asc', 'price_desc', 'new'];
 export type ProductQuery = { q?: string; category?: string; sort?: ProductSort; limit?: number; cursor?: string };
 
-export const shopApi = {
+/** The client surface the shop pages use. The live client and the demo adapter both implement exactly this. */
+export interface ShopApi {
+  config(signal?: AbortSignal): Promise<ShopConfig>;
+  categories(signal?: AbortSignal): Promise<ShopCategory[]>;
+  products(params?: ProductQuery, signal?: AbortSignal): Promise<{ products: ShopProduct[]; cursor: string | null }>;
+  product(id: string, signal?: AbortSignal): Promise<ShopProduct>;
+  placeOrder(body: ShopOrderRequest, signal?: AbortSignal): Promise<ShopOrderPlaced>;
+  orderStatus(code: string, token: string, signal?: AbortSignal): Promise<ShopOrderStatus>;
+}
+
+export const shopApi: ShopApi = {
   async config(signal?: AbortSignal): Promise<ShopConfig> {
     return parse(shopConfigSchema, dataOf(await request('/api/v1/shop/config', { signal })));
   },

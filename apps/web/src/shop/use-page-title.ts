@@ -1,5 +1,5 @@
 import { useContext, useEffect } from 'react';
-import { ShopConfigContext } from './shop-context';
+import { ShopConfigContext, useIsDemoShop } from './shop-context';
 
 const DESCRIPTION = 'Browse products and place an order online. The shop confirms your payment by hand.';
 
@@ -13,8 +13,9 @@ function setDescription(text: string) {
 /** Sets the tab title to "<page> · <shop name>" (or "<page> · Online shop" before the name is known) and the description. */
 export function useShopPageTitle(title: string) {
   const name = useContext(ShopConfigContext)?.name;
+  const demo = useIsDemoShop();
   useEffect(() => {
-    document.title = `${title} · ${name || 'Online shop'}`;
-    setDescription(name ? `${name}: ${DESCRIPTION}` : DESCRIPTION);
-  }, [title, name]);
+    document.title = `${demo ? '[DEMO] ' : ''}${title} · ${name || 'Online shop'}`;
+    setDescription(demo ? 'A demonstration shop with made-up products. Orders placed here are not real.' : name ? `${name}: ${DESCRIPTION}` : DESCRIPTION);
+  }, [title, name, demo]);
 }

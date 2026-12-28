@@ -1,0 +1,54 @@
+import { expect, test } from '@playwright/test';
+
+/** The public demo shop: reached from the demo picker, unmistakably labelled, and entirely free of /api/ calls. */
+test.describe('demo shop', () => {
+  test('browse, cart, checkout, demo order and simulated confirmation with the banner everywhere and no api calls', async ({ page }) => {
+    await page.goto('/demo');
+    // Everything the merchant app asked for before entering the shop is irrelevant; from here on the shop must never use /api/.
+    await page.getByRole('link', { name: 'Visit the demo shop' }).click();
+    await expect(page).toHaveURL(/\/shop\/demo$/);
+    const shopCalls: string[] = [];
+    page.on('request', (r) => { if (new URL(r.url()).pathname.startsWith('/api/')) shopCalls.push(r.method() + ' ' + r.url()); });
+
+    const banner = page.getByRole('region', { name: 'Demo shop notice' });
+    await expect(banner).toContainText('DEMO SHOP: orders are not real');
+    await expect(page).toHaveTitle(/^\[DEMO\]/);
+
+    await page.getByRole('link', { name: 'Shop all products' }).click();
+    await expect(banner).toBeVisible();
+    await page.getByRole('link', { name: 'Plush dino' }).first().click();
+    await expect(banner).toBeVisible();
+    await page.getByRole('button', { name: /Add to cart/ }).click();
+    await page.getByRole('link', { name: /^Cart/ }).click();
+    await expect(banner).toBeVisible();
+    await page.getByRole('link', { name: 'Checkout' }).first().click();
+    await expect(banner).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Place demo order' })).toBeVisible();
+
+    await page.getByLabel('Full name').fill('Demo Shopper');
+    await page.getByLabel('Phone number').fill('9876543210');
+    await page.getByLabel('Address line 1').fill('1 Test Lane');
+    await page.getByLabel('City or town').fill('Mumbai');
+    await page.getByLabel('Pincode').fill('400001');
+    await page.getByRole('button', { name: 'Place demo order' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Demo order received' })).toBeVisible();
+    await expect(page).toHaveURL(/\/shop\/demo\/order\/DEMO-/);
+    await expect(banner).toBeVisible();
+    await expect(page.getByText(/Nothing was ordered and no payment is needed/)).toBeVisible();
+    await expect(page.getByText(/Open my UPI app|Pay by UPI/)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Simulate shop confirming payment' }).click();
+    await expect(page.getByRole('heading', { name: 'Demo order confirmed (simulated)' })).toBeVisible();
+
+    expect(shopCalls).toEqual([]);
+  });
+
+  test('a live /shop path never shows the demo banner and asks the real api', async ({ page }) => {
+    const calls: string[] = [];
+    await page.route('**/api/v1/shop/config', (route) => { calls.push(new URL(route.request().url()).pathname); return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: { code: 'SHOP_DISABLED', message: 'The online shop is not open.' } }) }); });
+    await page.goto('/shop');
+    await expect(page.getByRole('heading', { name: 'The shop is not open right now' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Demo shop notice' })).toHaveCount(0);
+    expect(calls).toEqual(['/api/v1/shop/config']);
+  });
+});

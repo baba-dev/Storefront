@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ProductGrid, ProductSkeletons } from '../components/ProductCard';
-import { shopApi } from '../shop-api';
-import { useShopConfig, useShopMoney } from '../shop-context';
+import { useShopApi, useShopConfig, useShopMoney } from '../shop-context';
 import { useShopPageTitle } from '../use-page-title';
 
 const TINTS = ['brand', 'info', 'success', 'warn'] as const;
 
 export function HomePage() {
+  const shopApi = useShopApi();
   const config = useShopConfig();
   const money = useShopMoney();
   useShopPageTitle('Home');

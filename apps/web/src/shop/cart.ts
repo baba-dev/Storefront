@@ -1,8 +1,11 @@
 import { create } from 'zustand';
+import { modeKey } from './shop-mode';
 
 /** The cart holds only variant ids and quantities. Prices, tax and stock are always the server's. */
 export type CartLine = { variantId: string; quantity: number; /** Lets the cart page load the product in one request; optional for carts saved before it existed. */ productId?: string };
 export const CART_KEY = 'shop-cart-v1';
+/** The live key, or the separate demo key while the demo shop is open. */
+const cartKey = () => modeKey(CART_KEY);
 export const MAX_QTY = 20;
 export const MAX_LINES = 30; // matches the order request limit
 
@@ -31,8 +34,8 @@ export function parseCart(raw: string | null): CartLine[] {
   });
 }
 
-function load(): CartLine[] { try { return parseCart(localStorage.getItem(CART_KEY)); } catch { return []; } }
-function save(lines: CartLine[]) { try { localStorage.setItem(CART_KEY, JSON.stringify(lines)); } catch { /* storage blocked: the cart lasts for this tab only */ } }
+function load(): CartLine[] { try { return parseCart(localStorage.getItem(cartKey())); } catch { return []; } }
+function save(lines: CartLine[]) { try { localStorage.setItem(cartKey(), JSON.stringify(lines)); } catch { /* storage blocked: the cart lasts for this tab only */ } }
 
 type CartState = {
   lines: CartLine[];
@@ -72,9 +75,12 @@ export const useCart = create<CartState>((set, get) => {
   };
 });
 
+/** Re-reads the cart after the shop mode changes, so a demo cart and a live cart never share lines. */
+export const reloadCart = () => useCart.setState({ lines: load() });
+
 export const cartCount = (lines: readonly CartLine[]) => lines.reduce((n, l) => n + l.quantity, 0);
 
 // Keep several open tabs in step.
 if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (e) => { if (e.key === CART_KEY || e.key === null) useCart.setState({ lines: load() }); });
+  window.addEventListener('storage', (e) => { if (e.key === cartKey() || e.key === null) useCart.setState({ lines: load() }); });
 }

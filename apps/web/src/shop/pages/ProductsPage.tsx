@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
-import { PRODUCT_SORTS, shopApi, type ProductSort } from '../shop-api';
+import { PRODUCT_SORTS, type ProductSort } from '../shop-api';
+import { useShopApi } from '../shop-context';
 import { ProductGrid, ProductSkeletons } from '../components/ProductCard';
 import { useShopPageTitle } from '../use-page-title';
 
@@ -8,6 +9,7 @@ const SORT_LABEL: Record<ProductSort, string> = { new: 'Newest', price_asc: 'Pri
 const PAGE = 12;
 
 export function ProductsPage() {
+  const shopApi = useShopApi();
   const [params, setParams] = useSearchParams();
   const q = (params.get('q') ?? '').trim();
   const category = params.get('category') ?? '';

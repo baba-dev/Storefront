@@ -299,3 +299,23 @@ fieldset.shop-card-section legend + * { clear: both; }
   .shop-card, .shop-tile, .shop-chip { transition: none; }
 }
 .shop-mini-lines.is-priced li > span:last-child { white-space: nowrap; flex: none; font-weight: 650; }
+
+/* Demo shop. The banner sits inside the sticky header so it is on screen on every page at every scroll position.
+   It uses fixed colours, not theme tokens: dark text on amber is above 12:1 in light and dark mode alike. */
+.shop-demo-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s1) var(--s4); padding: var(--s2) var(--s4); background: #ffd54a; color: #1a1400; border-bottom: 3px solid #1a1400; text-align: center; font-size: 14px; line-height: 1.35; }
+.shop-demo-banner-text { margin: 0; }
+.shop-demo-banner-text strong { font-size: 15px; letter-spacing: .02em; }
+.shop-demo-banner-exit { display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--s3); border: 2px solid #1a1400; border-radius: 999px; color: #1a1400; font-weight: 700; text-decoration: none; background: transparent; }
+.shop-demo-banner-exit:hover { background: #1a1400; color: #ffd54a; }
+.shop-demo-banner-exit:focus-visible { outline: 3px solid #1a1400; outline-offset: 2px; }
+.shop-demo-tag { margin: 0; padding: var(--s2) var(--s3); border: 2px dashed var(--ink); border-radius: var(--radius); font-size: 14px; }
+.shop-demo-panel { border-style: dashed; border-width: 2px; }
+html.shop-demo-doc { --shop-header-h: 170px; }
+@media (min-width: 641px) { html.shop-demo-doc { --shop-header-h: 110px; } }
+@media (max-width: 640px) {
+  .shop-demo-banner { padding: 6px var(--s3); gap: 4px var(--s3); font-size: 13px; justify-content: space-between; text-align: left; }
+  .shop-demo-banner-text span { display: none; }
+  .shop-demo-banner-text strong { font-size: 13px; }
+  .shop-demo-banner-exit { min-height: 28px; padding: 0 var(--s2); font-size: 13px; white-space: nowrap; }
+  html.shop-demo-doc { --shop-header-h: 160px; }
+}

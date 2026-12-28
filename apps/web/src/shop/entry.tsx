@@ -10,6 +10,7 @@ import '@storefront/ui/styles.css';
 import './shop.css';
 import { ShopApp } from './ShopApp';
 import { applyTheme, usePrefs } from '../state/prefs';
+import { selectShopMode } from './shop-mode';
 
 // Shoppers get the same theme preference as the merchant app, with no session, register or admin code.
 applyTheme(usePrefs.getState().theme);
@@ -17,4 +18,10 @@ window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', (
 
 const node = document.getElementById('root');
 if (!node) throw new Error('Missing application root');
-createRoot(node).render(<React.StrictMode><ShopApp /></React.StrictMode>);
+const root = createRoot(node);
+if (selectShopMode(window.location.pathname) === 'demo') {
+  // Loaded only for /shop/demo/*: live shoppers never download the demo catalogue or adapter.
+  void import('./demo-adapter').then(({ demoShop }) => root.render(<React.StrictMode><ShopApp demoShop={demoShop} /></React.StrictMode>));
+} else {
+  root.render(<React.StrictMode><ShopApp /></React.StrictMode>);
+}

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { cartCount, useCart } from './cart';
-import { useShopConfig } from './shop-context';
+import { useIsDemoShop, useShopConfig } from './shop-context';
+import { DemoBanner } from './components/DemoBanner';
 import { useShopPageTitle } from './use-page-title';
 import { resolveTheme, usePrefs } from '../state/prefs';
 
@@ -71,12 +72,14 @@ function useRouteFocus(ref: React.RefObject<HTMLElement | null>) {
 
 export function ShopLayout() {
   const config = useShopConfig();
+  const demo = useIsDemoShop();
   const main = useRef<HTMLElement>(null);
   useRouteFocus(main);
   return (
     <div className="shop-root">
       <a className="sf-skip-link" href="#shop-main" onClick={(e) => { e.preventDefault(); main.current?.focus(); }}>Skip to content</a>
       <header className="shop-header">
+        {demo && <DemoBanner />}
         <div className="shop-bar">
           <Link to="/" className="shop-brand"><span className="shop-brand-mark" aria-hidden="true">{config.name.trim().charAt(0).toUpperCase() || 'S'}</span><span className="shop-brand-name">{config.name}</span></Link>
           <SearchBox />
@@ -100,8 +103,10 @@ type MessageProps = { kind: 'loading' | 'closed' | 'error'; title: string; body?
 /** Full-page state shown before the shop configuration is available (loading, closed, or unreachable). */
 export function ShopMessage({ kind, title, body, onRetry }: MessageProps) {
   useShopPageTitle(title);
+  const demo = useIsDemoShop();
   return (
     <div className="shop-root">
+      {demo && <DemoBanner />}
       <main className="shop-main shop-center shop-message" id="shop-main" tabIndex={-1}>
         {kind === 'loading'
           ? <p role="status" className="shop-loading"><span className="shop-spinner" aria-hidden="true" />{title}…</p>
