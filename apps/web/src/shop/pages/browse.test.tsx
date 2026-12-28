@@ -43,7 +43,7 @@ describe('ProductsPage', () => {
     go(`/shop/products?q=train&category=${CAT_A}&sort=price_asc`);
     render(<ShopApp />);
     await screen.findByRole('link', { name: 'Toy 1' });
-    const call = productCalls(fn)[0]!;
+    const call = productCalls(fn).find((c) => c.searchParams.has('sort'))!;
     expect(call.searchParams.get('q')).toBe('train');
     expect(call.searchParams.get('category')).toBe(CAT_A);
     expect(call.searchParams.get('sort')).toBe('price_asc');
@@ -183,16 +183,14 @@ describe('ProductPage', () => {
 });
 
 describe('HomePage', () => {
-  it('shows the shop name, contact text, category tiles and new arrivals (sort=new, 8)', async () => {
+  it('shows the shop name, category tiles and new arrivals (sort=new, 8)', async () => {
     const fn = serve();
     go('/shop');
     render(<ShopApp />);
     expect(await screen.findByRole('heading', { level: 1, name: 'Fundoo Toys' })).toBeVisible();
-    const hero = screen.getByRole('heading', { level: 1 }).closest('section')!;
-    expect(hero).toHaveTextContent('Call 98765');
     expect(await screen.findByRole('link', { name: /Puzzles/ })).toHaveAttribute('href', `/shop/products?category=${CAT_B}`);
     expect(await screen.findByRole('link', { name: 'Toy 1' })).toBeVisible();
-    const call = productCalls(fn)[0]!;
+    const call = productCalls(fn).find((c) => c.searchParams.has('sort'))!;
     expect(call.searchParams.get('sort')).toBe('new');
     expect(call.searchParams.get('limit')).toBe('8');
     expect(screen.getByRole('region', { name: 'Good to know' })).toHaveTextContent('No returns on opened puzzles.');

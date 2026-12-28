@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
+import { ShopHero } from '../hero/ShopHero';
 import { CategoryArt } from '../components/CategoryArt';
 import { ProductGrid, ProductSkeletons } from '../components/ProductCard';
 import { useIsDemoShop, useShopApi, useShopCategories, useShopConfig, useShopMoney } from '../shop-context';
@@ -27,14 +28,7 @@ export function HomePage() {
 
   return (
     <div className="shop-page shop-home">
-      <section className="shop-hero" aria-labelledby="shop-hero-h">
-        <p className="shop-eyebrow">Welcome to</p>
-        <h1 id="shop-hero-h">{config.name}</h1>
-        {config.contactText && <p className="shop-prose shop-hero-text">{config.contactText}</p>}
-        <Link to="/products" className="shop-btn">Shop all products</Link>
-        {/* Decorative: the same storefront illustration the merchant app uses (a CSS background from 800px up, so phones never download it). */}
-        <div className="shop-hero-scene" aria-hidden="true"><span className="shop-hero-orbit" /></div>
-      </section>
+      <ShopHero />
 
       {(categories.data?.length ?? 0) > 0 && (
         <section aria-labelledby="shop-cats-h">
