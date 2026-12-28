@@ -39,6 +39,7 @@ html.shop-doc { scroll-padding-top: calc(var(--shop-header-h) + var(--s2)); }
 .shop-btn:active { transform: scale(.985); }
 
 .shop-loading { display: inline-flex; align-items: center; gap: var(--s3); color: var(--muted); font-weight: 600; }
+.shop-product-pending { min-height: 100svh; }
 .shop-spinner { width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--brand); animation: shop-spin 900ms linear infinite; }
 @keyframes shop-spin { to { transform: rotate(360deg); } }
 

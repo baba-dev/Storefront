@@ -233,6 +233,25 @@ test.describe('shop shopper journey',()=>{
   }finally{await ctx.close();}
  });
 
+ test('a product page does not jump when it finishes loading (no layout shift)',async({browser})=>{
+  const ctx=await shopperContext(browser,'light'),page=await ctx.newPage();
+  try{
+   await page.addInitScript(()=>{
+    (window as unknown as {__cls:number}).__cls=0;
+    new PerformanceObserver(list=>{for(const e of list.getEntries()){const s=e as PerformanceEntry&{value:number;hadRecentInput:boolean};
+     if(!s.hadRecentInput)(window as unknown as {__cls:number}).__cls+=s.value;}}).observe({type:'layout-shift',buffered:true});
+   });
+   // A slow connection shows the loading state for a while; the footer must not be pushed down when the product arrives.
+   await page.route('**/api/v1/shop/products/*',async route=>{await new Promise(r=>setTimeout(r,1200));await route.continue();});
+   await page.goto('/shop/p/'+mug.id);
+   await expect(page.getByRole('heading',{level:1,name:'Flow Mug'})).toBeVisible();
+   await page.getByRole('contentinfo').scrollIntoViewIfNeeded();
+   await page.waitForTimeout(500);
+   const cls=await page.evaluate(()=>(window as unknown as {__cls:number}).__cls);
+   expect(cls).toBeLessThan(0.02);
+  }finally{await ctx.close();}
+ });
+
  for(const scheme of ['light','dark'] as const)
   test('accessibility (axe, serious and critical): home, product, cart and checkout in '+scheme,async({browser})=>{
    const ctx=await shopperContext(browser,scheme),page=await ctx.newPage();

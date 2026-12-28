@@ -123,7 +123,8 @@ export function ProductPage() {
   const query = useQuery({ queryKey: ['shop', 'product', id], queryFn: ({ signal }) => shopApi.product(id, signal) });
   const categories = useQuery({ queryKey: ['shop', 'categories'], queryFn: ({ signal }) => shopApi.categories(signal) });
   useShopPageTitle('Product');
-  if (query.isPending) return <div aria-busy="true"><p role="status" className="shop-loading"><span className="shop-spinner" aria-hidden="true" />Loading product&hellip;</p></div>;
+  // Reserves a screen of height so the footer is not visible, then pushed down, when the product arrives (layout shift).
+  if (query.isPending) return <div aria-busy="true" className="shop-product-pending"><p role="status" className="shop-loading"><span className="shop-spinner" aria-hidden="true" />Loading product&hellip;</p></div>;
   if (query.error) {
     if (query.error instanceof StorefrontApiError && query.error.status === 404) return <ProductNotFound />;
     return (
