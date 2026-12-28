@@ -1,7 +1,7 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
-  Api, AuditLogEntry, BulkBarcodeResult, CashierReportRow, CatalogBulkEdit, CatalogBulkPreviewRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product, ReorderSuggestion,
+  Api, AuditLogEntry, CashUpReport, CashUpRow, CategoryReportRow, CustomerReport, ReportSchedule, SavedView, StockHealth, TaxReport, BulkBarcodeResult, CashierReportRow, CatalogBulkEdit, CatalogBulkPreviewRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product, ReorderSuggestion,
   ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, SerialItem, InventoryBatch, BundleDefinition, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
@@ -78,6 +78,13 @@ const reportQuery = (p: { storeId?: string; from?: string; to?: string }) => {
   const to = p.to ? parse(p.to) + 86400 : undefined;
   return { storeId: p.storeId, from, to };
 };
+
+const orderParams = (p: { storeId?: string; search?: string; status?: string; cashierId?: string; method?: string; minMinor?: number; maxMinor?: number }, range: { from?: number; to?: number }) => ({
+  storeId: p.storeId, from: range.from, to: range.to, search: p.search,
+  status: p.status && p.status !== 'all' ? p.status : undefined,
+  cashierId: p.cashierId, method: p.method && p.method !== 'all' ? p.method : undefined,
+  minMinor: p.minMinor, maxMinor: p.maxMinor,
+});
 
 export async function fetchCheckoutQuote(body:CheckoutQuoteRequest,signal?:AbortSignal):Promise<CheckoutQuote>{
   checkoutQuoteRequestSchema.parse(body);
@@ -634,14 +641,12 @@ export const liveApi: Api = {
   },
   listOrders: async (p) => {
     const range = reportQuery(p);
-    const all = (await allPages<Order>('/api/v1/orders', {
-      storeId: p.storeId,
-      from: range.from,
-      to: range.to,
-      search: p.search,
-      status: p.status && p.status !== 'all' ? p.status : undefined,
-    })).map(normalizeOrder);
-    return all;
+    return (await allPages<Order>('/api/v1/orders', orderParams(p, range))).map(normalizeOrder);
+  },
+  listOrdersPage: async (p) => {
+    const range = reportQuery(p);
+    const res = await call<Page<Order>>('/api/v1/orders' + qs({ ...orderParams(p, range), cursor: p.cursor, limit: p.limit ?? 50 }));
+    return { rows: res.data.map(normalizeOrder), cursor: res.page?.cursor ?? null };
   },
   getOrder: async (id) => normalizeOrder(await one<Order>('/api/v1/orders/' + id)),
   getReceipt: async (id) => normalizeReceipt(await one<Receipt>('/api/v1/orders/' + id + '/receipt')),
@@ -668,6 +673,24 @@ export const liveApi: Api = {
     '/api/v1/reports/products' + qs(reportQuery(p)))).map(normalizeProductReport),
   reportCashiers: async (p) => many<CashierReportRow>('/api/v1/reports/cashiers' + qs(reportQuery(p))),
   reportValuation: (p) => one<ValuationSummary>('/api/v1/reports/valuation' + qs(p ?? {})),
+  reportCategories: (p) => one<CategoryReportRow[]>('/api/v1/reports/categories' + qs(reportQuery(p))),
+  reportCustomers: async (p) => {
+    const raw = await one<CustomerReport>('/api/v1/reports/customers' + qs(reportQuery(p)));
+    return { ...raw, rows: raw.rows.map((r) => ({ ...r, firstOrderAt: iso(r.firstOrderAt), lastOrderAt: iso(r.lastOrderAt) })) };
+  },
+  reportTaxes: (p) => one<TaxReport>('/api/v1/reports/taxes' + qs(reportQuery(p))),
+  reportCashUp: async (p) => {
+    const raw = await one<CashUpReport>('/api/v1/reports/registers' + qs(reportQuery(p)));
+    return { ...raw, sessions: raw.sessions.map((r): CashUpRow => ({ ...r, openedAt: iso(r.openedAt), closedAt: r.closedAt ? iso(r.closedAt) : null })) };
+  },
+  reportStockHealth: (p) => one<StockHealth>('/api/v1/reports/stock-health' + qs({ storeId: p.storeId, days: p.days })),
+  listSavedViews: (scope) => one<SavedView[]>('/api/v1/saved-views' + qs({ scope })),
+  saveView: (body) => one<SavedView>('/api/v1/saved-views', { method: 'POST', json: body }),
+  deleteSavedView: async (id) => { await call('/api/v1/saved-views/' + encodeURIComponent(id), { method: 'DELETE' }); },
+  listReportSchedules: () => one<ReportSchedule[]>('/api/v1/report-schedules'),
+  createReportSchedule: (body) => one<ReportSchedule>('/api/v1/report-schedules', { method: 'POST', json: body }),
+  setReportScheduleEnabled: (id, enabled) => one<ReportSchedule>('/api/v1/report-schedules/' + encodeURIComponent(id), { method: 'PATCH', json: { enabled } }),
+  deleteReportSchedule: async (id) => { await call('/api/v1/report-schedules/' + encodeURIComponent(id), { method: 'DELETE' }); },
   listCustomers: async (search) => (await allPages<Customer>(
     '/api/v1/customers', { search })).map(normalizeCustomer),
   getCustomer: async (id) => normalizeCustomer(await one<Customer>('/api/v1/customers/' + id)),

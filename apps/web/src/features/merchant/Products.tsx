@@ -3,9 +3,12 @@ import { nestedDialogOpen } from '../register/interaction';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ImagePlus, Plus, Printer, Search, Trash2, Upload } from 'lucide-react';
-import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, SearchInput, Select, StatusBadge, Switch, Textarea, useAnnounce, useToast } from '@storefront/ui';
-import type { Category, Product } from '../../api';
+import { Download, ImagePlus, Plus, Printer, Trash2, Upload } from 'lucide-react';
+import { Banner, Button, Checkbox, DataGrid, Dialog, Field, Input, Panel, Select, StatusBadge, Switch, Textarea, useAnnounce, useToast, type Chip } from '@storefront/ui';
+import type { Category, Product, ViewFilters } from '../../api';
+import { FilterBar } from '../../components/FilterBar';
+import { SavedViews } from '../../components/SavedViews';
+import { exportTable, majorAmount } from '../../lib/report-csv';
 import { useSession } from '../../state/session';
 import { useMoney } from '../../components/useMoney';
 import { ProductArtwork } from '../../components/ProductArtwork';
@@ -262,6 +265,11 @@ export function Products() {
   const categories = useQuery({ queryKey: ['categories'], queryFn: () => api.listCategories(), staleTime: 60_000 });
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('');
+  const [status, setStatus] = useState<'all' | 'active' | 'inactive'>('all');
+  const [barcode, setBarcode] = useState<'all' | 'with' | 'missing'>('all');
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
+  const [viewName, setViewName] = useState<string | null>(null);
   const [editing, setEditing] = useState<Product | null | 'new'>(null);
   const [importing, setImporting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -288,13 +296,39 @@ export function Products() {
   useScanHandler({ enabled: !editing && !bulkEditor, onScan: (e) => void openScanned(e.code) });
   const catName = useMemo(() => new Map((categories.data ?? []).map((c) => [c.id, c.name])), [categories.data]);
 
+  const { currency, locale } = useMoney();
+  const lo = minPrice.trim() ? parseMajor(minPrice, currency, locale) : undefined;
+  const hi = maxPrice.trim() ? parseMajor(maxPrice, currency, locale) : undefined;
+  const priceError = (minPrice.trim() && lo === null) || (maxPrice.trim() && hi === null) ? 'Enter an amount like 250 or 250.50.' : lo != null && hi != null && lo > hi ? 'The lowest price is more than the highest.' : null;
   const rows = useMemo(() => {
-    const list = (products.data ?? []).filter((p) => !cat || p.categoryId === cat);
+    const list = (products.data ?? []).filter((p) => (!cat || (cat === '__none' ? !p.categoryId : p.categoryId === cat))
+      && (status === 'all' || (status === 'active') === p.active)
+      && (barcode === 'all' || (barcode === 'with') === p.variants.every((v) => !!v.barcode))
+      && (lo == null || p.variants.some((v) => v.priceMinor >= lo)) && (hi == null || p.variants.some((v) => v.priceMinor <= hi)));
     if (!q.trim()) return list;
     const idx = list.flatMap((p) => p.variants.map((v) => ({ id: p.id, name: p.name, sku: v.sku, barcode: v.barcode, barcodeAliases:v.barcodeAliases })));
     const hits = new Set(fuzzySearch(idx, q, 500).map((h) => h.id));
     return list.filter((p) => hits.has(p.id));
-  }, [products.data, q, cat]);
+  }, [products.data, q, cat, status, barcode, lo, hi]);
+  const missingBarcodes = useMemo(() => (products.data ?? []).filter((p) => p.active && p.variants.some((v) => !v.barcode)).length, [products.data]);
+  const touch = (fn: () => void) => { setViewName(null); fn(); };
+  const clearAll = () => touch(() => { setQ(''); setCat(''); setStatus('all'); setBarcode('all'); setMinPrice(''); setMaxPrice(''); });
+  const chips: Chip[] = [
+    ...(q.trim() ? [{ id: 'q', label: `Search: ${q.trim()}`, onRemove: () => touch(() => setQ('')) }] : []),
+    ...(cat ? [{ id: 'cat', label: `Category: ${cat === '__none' ? 'Uncategorised' : catName.get(cat) ?? 'Unknown'}`, onRemove: () => touch(() => setCat('')) }] : []),
+    ...(status !== 'all' ? [{ id: 'status', label: `Status: ${status === 'active' ? 'Active' : 'Inactive'}`, onRemove: () => touch(() => setStatus('all')) }] : []),
+    ...(barcode !== 'all' ? [{ id: 'barcode', label: barcode === 'with' ? 'All variants have a barcode' : 'Missing a barcode', onRemove: () => touch(() => setBarcode('all')) }] : []),
+    ...(minPrice.trim() ? [{ id: 'min', label: `Price from ${minPrice}`, onRemove: () => touch(() => setMinPrice('')) }] : []),
+    ...(maxPrice.trim() ? [{ id: 'max', label: `Price up to ${maxPrice}`, onRemove: () => touch(() => setMaxPrice('')) }] : []),
+  ];
+  const current = { q, cat, status, barcode, minPrice, maxPrice };
+  const apply = (name: string, v: ViewFilters) => { setViewName(name); setQ(String(v.q ?? '')); setCat(String(v.cat ?? '')); setStatus((v.status as typeof status) ?? 'all'); setBarcode((v.barcode as typeof barcode) ?? 'all'); setMinPrice(String(v.minPrice ?? '')); setMaxPrice(String(v.maxPrice ?? '')); };
+  const canSeeCost = can('catalog:price');
+  const exportCsv = () => exportTable({
+    filename: `products-${new Date().toISOString().slice(0, 10)}.csv`, title: 'Products', period: chips.length ? chips.map((c) => String(c.label)).join(' · ') : 'All products',
+    header: ['Product', 'Variant', 'SKU', 'Barcode', 'Category', 'Brand', `Price (${currency})`, ...(canSeeCost ? [`Cost (${currency})`] : []), 'Tax rate (%)', 'Tracks stock', 'Status'],
+    rows: rows.flatMap((pr) => pr.variants.map((v) => [pr.name, v.name, v.sku, v.barcode ?? '', catName.get(pr.categoryId ?? '') ?? 'Uncategorised', pr.brand ?? '', majorAmount(v.priceMinor, currency, locale), ...(canSeeCost ? [majorAmount(v.costMinor ?? 0, currency, locale)] : []), v.taxRateBps !== undefined ? (v.taxRateBps / 100).toFixed(2) : '', v.trackStock ? 'Yes' : 'No', pr.active ? 'Active' : 'Inactive'])),
+  });
 
   const bulk = useMutation({
     mutationFn: async (patch: Partial<Pick<Product, 'categoryId' | 'active'>>) => {
@@ -315,11 +349,20 @@ export function Products() {
         </div>
       } />
       <Panel flush>
-        <div className="toolbar">
-          <SearchInput className="grow" icon={<Search size={18} aria-hidden />} aria-label="Search products" placeholder="Search name, SKU or barcode" value={q} onChange={(e) => setQ(e.target.value)} />
-          <Select aria-label="Filter by category" value={cat} onChange={(e) => setCat(e.target.value)} style={{ width: 'auto' }}><option value="">All categories</option>{(categories.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>
-          {canWrite ? <Button variant="ghost" onClick={() => setNewCat('')}>New category</Button> : null}
-        </div>
+        <FilterBar searchLabel="Search" placeholder="Name, SKU or barcode" search={q} onSearch={(v) => touch(() => setQ(v))} chips={chips} onClear={clearAll}
+          searchHelp={undefined}
+          actions={<>
+            <SavedViews scope="products" current={current} active={viewName} hasFilters={chips.length > 0} onApply={apply} />
+            <Button variant="secondary" icon={<Download size={18} aria-hidden />} disabled={!rows.length} onClick={exportCsv}>Export CSV</Button>
+            {canWrite ? <Button variant="ghost" onClick={() => setNewCat('')}>New category</Button> : null}
+          </>}
+          filters={<>
+            <Field label="Category"><Select value={cat} onChange={(e) => touch(() => setCat(e.target.value))}><option value="">All categories</option><option value="__none">Uncategorised</option>{(categories.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+            <Field label="Status"><Select value={status} onChange={(e) => touch(() => setStatus(e.target.value as typeof status))}><option value="all">Active and inactive</option><option value="active">Active only</option><option value="inactive">Inactive only</option></Select></Field>
+            <Field label="Barcodes" hint={missingBarcodes ? `${missingBarcodes} active product${missingBarcodes === 1 ? ' is' : 's are'} missing a barcode.` : 'Every active product has a barcode.'}><Select value={barcode} onChange={(e) => touch(() => setBarcode(e.target.value as typeof barcode))}><option value="all">Any</option><option value="with">All variants have one</option><option value="missing">Some variant is missing one</option></Select></Field>
+            <Field label="Price from" error={priceError}><Input inputMode="decimal" placeholder="0" value={minPrice} onChange={(e) => touch(() => setMinPrice(e.target.value))} /></Field>
+            <Field label="Price up to"><Input inputMode="decimal" placeholder="Any" value={maxPrice} onChange={(e) => touch(() => setMaxPrice(e.target.value))} /></Field>
+          </>} />
         {selected.size > 0 && canWrite ? (
           <div className="toolbar" role="region" aria-label="Bulk actions" style={{ background: 'var(--green-soft)' }}>
             <strong>{selected.size} selected</strong>
@@ -333,7 +376,7 @@ export function Products() {
         ) : null}
         <QueryBoundary query={products} rows={6} label="Loading products">{() => (
           <DataGrid<Product> caption="Products" rows={rows} rowKey={(p) => p.id} onRowActivate={(p) => setEditing(p)}
-            emptyTitle={q || cat ? 'No matching products' : 'No products yet'} emptyBody={canWrite ? 'Create a product or import an Excel/CSV file to get started.' : 'Ask a manager to add products.'}
+            emptyTitle={chips.length ? 'No products match these filters' : 'No products yet'} emptyBody={canWrite ? 'Create a product or import an Excel/CSV file to get started.' : 'Ask a manager to add products.'}
             footer={<span>{rows.length} product{rows.length === 1 ? '' : 's'}</span>}
             columns={[
               ...(canWrite ? [{ key: 'sel', header: 'Select', render: (p: Product) => <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><Checkbox aria-label={`Select ${p.name}`} label={<span className="sf-sr-only">Select {p.name}</span>} checked={selected.has(p.id)} onChange={() => toggle(p.id)} /></span> }] : []),
