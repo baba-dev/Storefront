@@ -52,16 +52,21 @@ export function shop({stock=1}={}){
   return {status:r.status,...await r.json()};
  };
  // A signed-in merchant request; the session row is written directly because signing in is not under test.
- const token='unit-session',csrf='unit-csrf';
- sql.exec(`INSERT INTO users(id,email,created_at) VALUES('owner','owner@toys.test',1);
-  INSERT INTO memberships(organization_id,user_id,role) VALUES('org','owner','owner');`);
- sql.prepare('INSERT INTO auth_sessions(id,token_hash,user_id,organization_id,csrf_token,created_at,expires_at) VALUES(?,?,?,?,?,?,?)')
-  .run('session',createHash('sha256').update(env.SESSION_PEPPER+':'+token).digest('hex'),'owner','org',csrf,1,4102444800);
- const merchant=async(path,body,headers={})=>{
-  const r=await app.fetch(new Request('http://shop.test/api/v1'+path,{method:body?'POST':'GET',body:body&&JSON.stringify(body),
-   headers:{'content-type':'application/json',cookie:'storefront_session='+token,'x-csrf-token':csrf,...headers}}),env,{waitUntil:p=>jobs.push(p),passThroughOnException(){}});
-  return {status:r.status,...await r.json()};
+ // `as(org)` signs in as the owner of another organization already present in the database.
+ let sessions=0;
+ const as=(org,method,first=false)=>{
+  const n=++sessions,sfx=first?'':'-'+n,token='unit-session'+sfx,csrf='unit-csrf'+sfx,user='owner'+sfx;
+  sql.prepare('INSERT INTO users(id,email,created_at) VALUES(?,?,1)').run(user,(first?'owner':user)+'@toys.test');
+  sql.prepare("INSERT INTO memberships(organization_id,user_id,role) VALUES(?,?,'owner')").run(org,user);
+  sql.prepare('INSERT INTO auth_sessions(id,token_hash,user_id,organization_id,csrf_token,created_at,expires_at) VALUES(?,?,?,?,?,?,?)')
+   .run('session'+sfx,createHash('sha256').update(env.SESSION_PEPPER+':'+token).digest('hex'),user,org,csrf,1,4102444800);
+  return async(path,body,headers={},verb)=>{
+   const r=await app.fetch(new Request('http://shop.test/api/v1'+path,{method:verb??method??(body?'POST':'GET'),body:body&&JSON.stringify(body),
+    headers:{'content-type':'application/json',cookie:'storefront_session='+token,'x-csrf-token':csrf,...headers}}),env,{waitUntil:p=>jobs.push(p),passThroughOnException(){}});
+   return {status:r.status,...await r.json()};
+  };
  };
- return {sql,env,post,get,merchant,flush:async()=>{await Promise.all(jobs.splice(0));},before:(at,run)=>hooks.push({at,run}),pending:()=>hooks.length,
+ const merchant=as('org',undefined,true);
+ return {sql,env,post,get,merchant,as,flush:async()=>{await Promise.all(jobs.splice(0));},before:(at,run)=>hooks.push({at,run}),pending:()=>hooks.length,
   stock:()=>sql.prepare('SELECT quantity FROM stock_balances').get().quantity,orders:()=>sql.prepare('SELECT COUNT(*) AS n FROM shop_orders').get().n};
 }

@@ -2,16 +2,20 @@ import {Hono} from 'hono';
 import type {ShopConfig,ShopProduct,ShopStockState} from '@storefront/contracts';
 import type {AppEnv,ApiContext} from './types';
 import {asData,fail,pageLimit} from './types';
+import {shopBindingEnforced,shopOrganizationId} from './shop-binding';
 export const shopPublic=new Hono<AppEnv>();
 const CATALOG_CACHE='public, max-age=60, stale-while-revalidate=300';
 export type ShopSettingsRow={enabled:number;storeId:string;deliveryFeeMinor:number;freeDeliveryOverMinor:number|null;pickupEnabled:number;
  codEnabled:number;upiId:string|null;upiPayee:string|null;contactText:string;policyText:string;lowStockThreshold:number};
-// The single enabled shop row is the only source of organization and store; request input is never consulted.
+// The enabled shop row of the organization the shop is bound to is the only source of organization and store; request input is never
+// consulted, and another organization's enabled row is never served (see shop-binding.ts).
 export async function resolveShop(c:ApiContext):Promise<{organizationId:string;storeId:string;settings:ShopSettingsRow}>{
+ const bound=shopBindingEnforced(c)?await shopOrganizationId(c):undefined;
+ if(bound===null)fail('SHOP_DISABLED','The online shop is not open.',404);
  const row=await c.env.DB.prepare(`SELECT organization_id AS organizationId,enabled,store_id AS storeId,delivery_fee_minor AS deliveryFeeMinor,
   free_delivery_over_minor AS freeDeliveryOverMinor,pickup_enabled AS pickupEnabled,cod_enabled AS codEnabled,upi_id AS upiId,upi_payee AS upiPayee,
-  contact_text AS contactText,policy_text AS policyText,low_stock_threshold AS lowStockThreshold FROM shop_settings WHERE enabled=1 LIMIT 1`)
-  .first<ShopSettingsRow&{organizationId:string}>();
+  contact_text AS contactText,policy_text AS policyText,low_stock_threshold AS lowStockThreshold FROM shop_settings WHERE enabled=1 AND (?1 IS NULL OR organization_id=?1) LIMIT 1`)
+  .bind(bound??null).first<ShopSettingsRow&{organizationId:string}>();
  if(!row)fail('SHOP_DISABLED','The online shop is not open.',404);
  const {organizationId,...settings}=row!;
  return {organizationId,storeId:settings.storeId,settings};

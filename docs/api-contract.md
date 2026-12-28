@@ -68,7 +68,7 @@ Design: `docs/superpowers/specs/2026-12-26-reporting-and-management-design.md`. 
 
 ## Online shop (migrations 0052 and 0053)
 
-Design: `docs/superpowers/specs/2026-12-26-online-shop-design.md`. Request and response schemas are in `packages/contracts/src/shop.ts`; read them there rather than from this summary. One deployment serves one shop: the public endpoints never take an organization or store from the request, they use the single row of `shop_settings` with `enabled=1`. While no shop is enabled **every** public shop endpoint, including the order status page, answers `404 SHOP_DISABLED`.
+Design: `docs/superpowers/specs/2026-12-26-online-shop-design.md`. Request and response schemas are in `packages/contracts/src/shop.ts`; read them there rather than from this summary. One deployment serves one shop: the public endpoints never take an organization or store from the request, they use the `shop_settings` row with `enabled=1` of the one organization the shop is bound to: `SHOP_ORGANIZATION_ID` when set, otherwise the oldest organization (`created_at`, then `id`). Another organization's enabled row is never served, and with `APP_ENV=development` the binding is not enforced (the shared-database worker specs register a fresh organization each). While no shop is enabled **every** public shop endpoint, including the order status page, answers `404 SHOP_DISABLED`.
 
 **Public endpoints** (no session; `GET /api/v1/shop/*`, `POST /api/v1/shop/orders`):
 - `GET /shop/config` returns `ShopConfig` (name, currency, delivery fee, free-delivery threshold, `pickupEnabled`, `codEnabled`, `upiEnabled`, `contactText`, `policyText`). Cacheable (`public, max-age=60, stale-while-revalidate=300`), as are `/shop/categories`, `/shop/products` and `/shop/products/:id`; `/shop/media/:id` is `public, max-age=31536000, immutable`.
@@ -80,7 +80,7 @@ Design: `docs/superpowers/specs/2026-12-26-online-shop-design.md`. Request and r
 - `GET /shop/orders/:code` with header `X-Order-Token: <statusToken>` returns `ShopOrderStatus` (status, `paymentState` `awaiting|confirmed`, fulfilment, item names, totals), `no-store`. A wrong token and an unknown code are the same `404 NOT_FOUND`. The token is an HMAC of the order id keyed with `SESSION_PEPPER`, and only its hash is stored at placement, so rotating the pepper leaves already-issued tokens working; tokens derived afterwards (links emailed later for older orders, the token in a replayed placement response for an older order) differ and give 404. A shop order is not "paid" until `paymentState` is `confirmed`; the shop UI never says paid or payment received before that.
 
 **Merchant endpoints** (session + `X-CSRF-Token`; all require permission `shop:manage`, held by owner and manager; a cashier gets `403`):
-- `GET /shop-settings` (defaults when never saved), `PUT /shop-settings` with `ShopSettingsInput`. Enabling needs pickup, cash on delivery or a UPI id, else `422 VALIDATION_ERROR`; a store of another organization is `422 VALIDATION_ERROR`; enabling while another organization's shop is enabled is `409 SHOP_ALREADY_ENABLED`.
+- `GET /shop-settings` (defaults when never saved), `PUT /shop-settings` with `ShopSettingsInput`. Enabling needs pickup, cash on delivery or a UPI id, else `422 VALIDATION_ERROR`; a store of another organization is `422 VALIDATION_ERROR`; any `PUT` from an organization the shop is not bound to is `403 SHOP_NOT_AVAILABLE` (it can still `GET` its own defaults); enabling while another organization's shop is enabled is `409 SHOP_ALREADY_ENABLED`.
 - `GET /shop-orders?status=&limit=&cursor=` (newest first; cursor `<created_at>:<id>`; an unknown status or malformed cursor is `422 VALIDATION_ERROR`) and `GET /shop-orders/:id` (adds items with SKU and unit price, and the address).
 - `POST /shop-orders/:id/status {status}` moves forward one step: `new` to `confirmed` to `packed`, then `shipped` to `completed` (delivery) or `ready` to `completed` (pickup). Any other change is `409 INVALID_STATUS_TRANSITION`.
 - `POST /shop-orders/:id/cancel {reason}` cancels an unpaid order and releases its stock exactly once (`shop_release`). Repeating it returns the cancelled order (200). A paid order is `409 ALREADY_PAID`.
@@ -102,6 +102,7 @@ Design: `docs/superpowers/specs/2026-12-26-online-shop-design.md`. Request and r
 | 403 | `BOT_CHECK_FAILED` | `TURNSTILE_SECRET` is set and the token is missing or rejected. |
 | 503 | `BOT_CHECK_UNAVAILABLE` | `TURNSTILE_SECRET` is set and Cloudflare could not be reached; nothing is ordered, retry. |
 | 503 | `SHOP_BUSY` | Six consecutive write races; nothing was ordered, retry with the same key. |
+| 403 | `SHOP_NOT_AVAILABLE` | `PUT /shop-settings` from an organization the shop is not bound to (see above). |
 | 409 | `SHOP_ALREADY_ENABLED` | `PUT /shop-settings` while another shop is enabled on this deployment. |
 | 409 | `ALREADY_PAID` | Cancel on a paid order; or a second confirm-payment (then `details:[<sale id>]`). |
 | 409 | `INVALID_STATUS_TRANSITION` | `/status` asks for anything but the next step. |

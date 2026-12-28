@@ -1,6 +1,7 @@
 import {Hono} from 'hono';
 import {shopSettingsInputSchema,type ShopSettings} from '@storefront/contracts';
 import type {AppEnv} from './types';
+import {assertShopOrganization} from './shop-binding';
 import {apiId,asData,fail,jsonBody,now,parseBody,requirePermission} from './types';
 export const shopAdmin=new Hono<AppEnv>();
 type Row={enabled:number;storeId:string;deliveryFeeMinor:number;freeDeliveryOverMinor:number|null;pickupEnabled:number;codEnabled:number;
@@ -22,6 +23,7 @@ shopAdmin.get('/shop-settings',async c=>{
 });
 shopAdmin.put('/shop-settings',async c=>{
  const p=requirePermission(c,'shop:manage'),b=parseBody(await jsonBody(c),shopSettingsInputSchema);
+ await assertShopOrganization(c,p.organizationId);
  const store=await c.env.DB.prepare('SELECT id FROM stores WHERE id=? AND organization_id=?').bind(b.storeId,p.organizationId).first();
  if(!store)fail('VALIDATION_ERROR','Store does not belong to this organization.',422);
  if(b.enabled&&!b.pickupEnabled&&!b.codEnabled&&!b.upiId)
