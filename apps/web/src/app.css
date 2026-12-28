@@ -286,6 +286,7 @@
 .demo-card-link:focus-visible::after { outline: 3px solid var(--accent); outline-offset: 2px; }
 .demo-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .demo-chip { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--surface-soft); border: 1px solid var(--line); }
+.demo-card-shoplink { position: relative; z-index: 1; align-self: flex-start; min-height: 44px; display: inline-flex; align-items: center; font-weight: 700; }
 .demo-card-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); }
 .demo-open { display: inline-flex; gap: 4px; align-items: center; font-weight: 700; color: var(--accent); }
 /* Try this: numbered steps */

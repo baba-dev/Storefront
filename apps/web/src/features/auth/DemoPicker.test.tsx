@@ -14,6 +14,7 @@ const renderAt = (path: string) => render(
       <Route path="/demo" element={<DemoPicker />} />
       <Route path="/demo/:slug" element={<DemoShopRoute />} />
       <Route path="/pos" element={<div>POS PAGE</div>} />
+      <Route path="/online-orders" element={<div>ONLINE ORDERS PAGE</div>} />
     </Routes>
   </MemoryRouter>,
 );
@@ -24,7 +25,7 @@ afterEach(cleanup);
 describe('DemoPicker', () => {
   it('lists the five shops as keyboard-reachable links with their highlights and order counts', () => {
     renderAt('/demo');
-    const links = within(screen.getByRole('list', { name: 'Demo shops' })).getAllByRole('link');
+    const links = within(screen.getByRole('list', { name: 'Demo shops' })).getAllByRole('link').filter((l) => l.getAttribute('href')!.startsWith('/demo/'));
     expect(links.map((l) => l.getAttribute('href'))).toEqual(DEMO_META.map((m) => `/demo/${m.slug}`));
     for (const m of DEMO_META) {
       expect(screen.getByRole('link', { name: m.name })).toBeTruthy();
@@ -33,10 +34,11 @@ describe('DemoPicker', () => {
     }
     expect(screen.queryByText(/Demo Retail Co/)).toBeNull();
   });
-  it('offers a clearly labelled link to the public demo shop, as a full page load outside the register router', () => {
+  it('gives every shop card a labelled link to its own public demo shop, as a full page load outside the register router', () => {
     renderAt('/demo');
-    const link = screen.getByRole('link', { name: 'Visit the demo shop' });
-    expect(link.getAttribute('href')).toBe('/shop/demo');
+    const links = screen.getAllByRole('link', { name: /^Visit the demo shop/ });
+    expect(links.map((l) => l.getAttribute('href'))).toEqual(DEMO_META.map((m) => `/shop/demo/${m.slug}`));
+    for (const m of DEMO_META) expect(screen.getByRole('link', { name: `Visit the demo shop for ${m.name}` })).toBeTruthy();
     expect(screen.getByText(/customer side/i)).toBeTruthy();
   });
   it('asks a signed-in merchant to sign out first and never offers the shops', () => {
@@ -44,7 +46,7 @@ describe('DemoPicker', () => {
     renderAt('/demo');
     expect(screen.getByText(/Sign out of your account to try the demo/)).toBeTruthy();
     expect(screen.queryByRole('link', { name: DEMO_META[0]!.name })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Visit the demo shop' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Visit the demo shop/ })).toBeNull();
   });
   it('sends someone already in a demo straight back to the register', () => {
     session.status = 'ready'; session.mode = 'demo';
@@ -64,6 +66,15 @@ describe('DemoShopRoute', () => {
     renderAt('/demo/grocers');
     await waitFor(() => expect(screen.getByText('POS PAGE')).toBeTruthy());
     expect(session.enterDemo).toHaveBeenCalledWith('grocers');
+  });
+  it('lands on a safe internal ?next= page after entering', async () => {
+    renderAt('/demo/toys?next=/online-orders');
+    await waitFor(() => expect(screen.getByText('ONLINE ORDERS PAGE')).toBeTruthy());
+    expect(session.enterDemo).toHaveBeenCalledWith('toys');
+  });
+  it.each(['//evil.example', 'https://x.example', '/\\evil.example', 'javascript:alert(1)', 'online-orders'])('ignores the unsafe ?next=%s and lands on the register', async (next) => {
+    renderAt(`/demo/toys?next=${encodeURIComponent(next)}`);
+    await waitFor(() => expect(screen.getByText('POS PAGE')).toBeTruthy());
   });
   it('shows a friendly not-found for an unknown shop', () => {
     renderAt('/demo/nope');

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Banner, Button, Dialog, Field, Input, Textarea, useToast } from '@storefront/ui';
-import { shopAdminApi } from '../../api/live';
+import { shopAdminApi } from '../../api/shop-admin';
 import { StorefrontApiError } from '../../lib/api';
 import { describeError } from '../../lib/errors';
 import { formatMoney } from '../../lib/money';

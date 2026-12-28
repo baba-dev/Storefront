@@ -4,12 +4,13 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { Search, Store } from 'lucide-react';
 import { Banner, Button, EmptyState, LoadingBlock, Panel, SearchInput, StatusBadge, Table } from '@storefront/ui';
 import type { ShopOrderStatusValue } from '@storefront/contracts';
-import { shopAdminApi } from '../../api/live';
+import { shopAdminApi } from '../../api/shop-admin';
 import { formatMoney } from '../../lib/money';
 import { useMoney } from '../../components/useMoney';
 import { PageHead } from '../../components/PageHead';
 import { ErrorPanel } from '../../components/QueryBoundary';
 import { LiveOnly } from './ShopAdminGate';
+import { useDemoShopOutlet } from './useDemoOutlet';
 import type { AdminShopOrder } from './shop-admin-types';
 import { ORDER_STATUSES, ageLabel, fulfilmentLabel, paymentStateLabel, paymentStateTone, preferenceLabel, statusLabel, statusTone, whenLabel } from './shop-order-labels';
 import './shop-admin.css';
@@ -18,6 +19,7 @@ export function OnlineOrders() { return <LiveOnly><OnlineOrdersList /></LiveOnly
 
 function OnlineOrdersList() {
   const { locale } = useMoney();
+  const demoShop = useDemoShopOutlet();
   const navigate = useNavigate();
   const [status, setStatus] = useState<ShopOrderStatusValue | 'all'>('all');
   const [q, setQ] = useState('');
@@ -38,7 +40,9 @@ function OnlineOrdersList() {
 
   return (
     <div className="page">
-      <PageHead art="basket" title="Online orders" subtitle="Orders placed through your public shop. Stock is held for each order until you cancel it." />
+      <PageHead art="basket" title="Online orders" subtitle="Orders placed through your public shop. Stock is held for each order until you cancel it."
+        actions={demoShop ? <a className="sf-btn sf-btn-secondary" href={`/shop/demo/${demoShop}`}>Open this outlet's demo shop</a> : undefined} />
+      {demoShop ? <Banner tone="demo" title="Demo orders">These orders come from this outlet's demo shop in this browser. Place one there, then come back to confirm payment or cancel it. Nothing is real, and they are cleared after 24 hours or when you reset the demo.</Banner> : null}
       {hasOpen ? <Banner tone="info">Reserved items are already taken out of your stock count. When you count the shelf, add back the items from open online orders, or set them aside first.</Banner> : null}
       <Panel flush>
         <div className="toolbar" style={{ display: 'grid', gap: 12 }}>
