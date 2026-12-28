@@ -6,7 +6,8 @@ const base='http://localhost:8787';
 const settings=(m:Merchant,over:Record<string,unknown>={})=>({
  enabled:true,storeId:m.storeId,deliveryFeeMinor:4000,freeDeliveryOverMinor:null,pickupEnabled:true,codEnabled:true,
  upiId:'toys@okbank',upiPayee:'Toy & Shop',contactText:'',policyText:'',lowStockThreshold:3,...over});
-const shopperIp=()=>'2001:db8::'+crypto.randomUUID().slice(0,4)+':'+crypto.randomUUID().slice(0,4);
+// Each simulated shopper gets its own /64: the order throttle keys IPv6 clients on their /64 prefix.
+const shopperIp=()=>'2001:db8:'+crypto.randomUUID().slice(0,4)+':'+crypto.randomUUID().slice(0,4)+'::1';
 const pickup={fulfilment:'pickup',paymentPreference:'pickup',address:undefined};
 type Line={variantId:string;quantity:number};
 type Shop={id:string;code:string;status:string;paymentState:string;totalMinor:number;orderId:string|null};

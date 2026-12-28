@@ -5,7 +5,8 @@ const settings=(m:Merchant,over:Record<string,unknown>={})=>({
  enabled:true,storeId:m.storeId,deliveryFeeMinor:4000,freeDeliveryOverMinor:null,pickupEnabled:true,codEnabled:true,
  upiId:'toys@okbank',upiPayee:'Toy & Shop',contactText:'',policyText:'',lowStockThreshold:3,...over});
 // The Worker counts orders per client address, so each test shopper gets its own.
-const shopperIp=()=>'2001:db8::'+crypto.randomUUID().slice(0,4)+':'+crypto.randomUUID().slice(0,4);
+// Each simulated shopper gets its own /64: the order throttle keys IPv6 clients on their /64 prefix.
+const shopperIp=()=>'2001:db8:'+crypto.randomUUID().slice(0,4)+':'+crypto.randomUUID().slice(0,4)+'::1';
 type Placed={code:string;statusToken:string;totalMinor:number;deliveryFeeMinor:number;paymentPreference:string;upiUri:string|null};
 type Line={variantId:string;quantity:number}&Record<string,unknown>;
 const order=(items:Line[],over:Record<string,unknown>={})=>({

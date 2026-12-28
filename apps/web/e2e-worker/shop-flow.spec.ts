@@ -10,7 +10,8 @@ const settings=(m:Merchant,over:Record<string,unknown>={})=>({
  enabled:true,storeId:m.storeId,deliveryFeeMinor:4000,freeDeliveryOverMinor:null,pickupEnabled:true,codEnabled:true,
  upiId:'flow@okbank',upiPayee:'Flow Shop',contactText:'Call 98765 43210',policyText:'',lowStockThreshold:3,...over});
 // The Worker counts orders per client address (5 per 15 minutes), so each shopper context gets its own.
-const shopperIp=()=>'2001:db8::'+crypto.randomUUID().slice(0,4)+':'+crypto.randomUUID().slice(0,4);
+// Each simulated shopper gets its own /64: the order throttle keys IPv6 clients on their /64 prefix.
+const shopperIp=()=>'2001:db8:'+crypto.randomUUID().slice(0,4)+':'+crypto.randomUUID().slice(0,4)+'::1';
 type QueueOrder={id:string;code:string;status:string;paymentState:string};
 const phone=devices['Pixel 5'];
 

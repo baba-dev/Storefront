@@ -5,7 +5,8 @@ import {get,post,put,registerMerchant,type Merchant} from './support';
 const settings=(m:Merchant,over:Record<string,unknown>={})=>({
  enabled:true,storeId:m.storeId,deliveryFeeMinor:0,freeDeliveryOverMinor:null,pickupEnabled:true,codEnabled:true,
  upiId:'ui@okbank',upiPayee:'UI Shop',contactText:'',policyText:'',lowStockThreshold:3,...over});
-const shopperIp=()=>'2001:db8::'+crypto.randomUUID().slice(0,4)+':'+crypto.randomUUID().slice(0,4);
+// Each simulated shopper gets its own /64: the order throttle keys IPv6 clients on their /64 prefix.
+const shopperIp=()=>'2001:db8:'+crypto.randomUUID().slice(0,4)+':'+crypto.randomUUID().slice(0,4)+'::1';
 const base='http://localhost:8787';
 async function place(shopper:APIRequestContext,variantId:string,quantity:number,name:string){
  const r=await shopper.post('/api/v1/shop/orders',{headers:{'cf-connecting-ip':shopperIp()},data:{idempotencyKey:crypto.randomUUID(),items:[{variantId,quantity}],
