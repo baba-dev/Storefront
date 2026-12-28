@@ -85,7 +85,7 @@ function Detail() {
           <Panel title="Items" flush>
             <Table caption="Items in this order">
               <thead><tr><th scope="col">Item</th><th scope="col" className="sf-right">Qty</th><th scope="col" className="sf-right">Price</th><th scope="col" className="sf-right">Line total</th></tr></thead>
-              <tbody>
+              <tbody className="shop-items-body">
                 {o.items.map((i) => (
                   <tr key={i.id}>
                     <td><span className="cell-strong">{i.name}</span>{i.sku ? <span className="cell-sub">{i.sku}</span> : null}</td>

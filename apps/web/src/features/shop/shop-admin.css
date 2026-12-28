@@ -1,6 +1,8 @@
 /* Online shop admin screens. Tokens come from @storefront/ui; nothing here is shop-specific colour. */
 .shop-orders-body tr[data-clickable="true"] { cursor: pointer; }
 .shop-orders-body tr[data-clickable="true"]:hover { background: var(--surface-soft); }
+/* Panels wrap anywhere, which would split amounts, order codes and phone numbers mid-token. The table wrap scrolls instead. */
+.shop-orders-body :is(.sf-right, .link, .cell-sub), .shop-items-body .sf-right { white-space: nowrap; }
 @media (max-width: 760px) {
   .shop-orders-body, .shop-orders-body tr, .shop-orders-body td { display: block; }
   .sf-table-wrap:has(.shop-orders-body) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
