@@ -20,6 +20,20 @@ export async function forgetDemoShopOrders(): Promise<void> {
   if (slug && isDemoShopSlug(slug)) (await import('../lib/demo-shop-orders')).clearDemoShopOrders(slug);
 }
 
+/**
+ * Starting an outlet afresh (opening it from the picker) also discards its sandbox, but a visitor who placed an order in the shop first
+ * and then opens the owner's side must still find it. Open and cancelled orders carry over: they reserve stock again in the new sandbox,
+ * or hold none. Only orders whose payment was confirmed go, since their sale existed only in the discarded sandbox.
+ */
+export async function forgetConfirmedDemoShopOrders(): Promise<void> {
+  const slug = getDemoOutlet();
+  if (!slug || !isDemoShopSlug(slug)) return;
+  const { listDemoShopOrders, clearDemoShopOrders, saveDemoShopOrder } = await import('../lib/demo-shop-orders');
+  const keep = listDemoShopOrders(slug).filter((o) => !o.saleOrderId);
+  clearDemoShopOrders(slug);
+  for (const o of keep.reverse()) saveDemoShopOrder(o);
+}
+
 /** Put the active demo shop back to its seeded state, everywhere. Shared by the demo guide and Settings. */
 export async function resetDemoShop({ queryClient, refresh }: { queryClient: QueryClient; refresh: () => Promise<void> }): Promise<void> {
   await forgetDemoShopOrders();

@@ -5,7 +5,7 @@ test.describe('demo shop', () => {
   test('browse, cart, checkout and a demo order with the banner everywhere and no api calls', async ({ page }) => {
     await page.goto('/demo');
     // Everything the merchant app asked for before entering the shop is irrelevant; from here on the shop must never use /api/.
-    await page.getByRole('link', { name: 'Visit the demo shop' }).click();
+    await page.getByRole('link', { name: 'Visit the demo shop for Tinker Town Toys' }).click();
     await expect(page).toHaveURL(/\/shop\/demo\/toys$/);
     const shopCalls: string[] = [];
     page.on('request', (r) => { if (new URL(r.url()).pathname.startsWith('/api/')) shopCalls.push(r.method() + ' ' + r.url()); });
