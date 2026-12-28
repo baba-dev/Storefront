@@ -1,8 +1,11 @@
+import { useState } from 'react';
+import { Eye } from 'lucide-react';
 import { Link } from 'react-router';
 import type { ShopProduct, ShopStockState, ShopVariant } from '@storefront/contracts';
 import { useCategoryName, useShopMoney } from '../shop-context';
 import { AddToCart } from './AddToCart';
 import { CategoryArt } from './CategoryArt';
+import { QuickView } from './QuickView';
 import { StockBadge } from './StockBadge';
 import { addsTax } from './price';
 
@@ -38,6 +41,7 @@ export function ProductCard({ product }: { product: ShopProduct }) {
   const cheapest = [...product.variants].sort((a, b) => a.priceMinor - b.priceMinor)[0];
   const stock = bestStock(product.variants);
   const single = product.variants.length === 1 ? product.variants[0]! : null;
+  const [looking, setLooking] = useState(false);
   const anySellable = product.variants.some((v) => v.sellable);
   return (
     <article className="shop-card">
@@ -45,6 +49,8 @@ export function ProductCard({ product }: { product: ShopProduct }) {
         <div className="shop-card-media"><ProductImage src={product.imageUrl} alt="" size={400} category={category} /></div>
         <h3 className="shop-card-name">{product.name}</h3>
       </Link>
+      <button type="button" className="shop-quick-open" onClick={() => setLooking(true)}><Eye size={18} aria-hidden="true" /><span>Quick view<span className="sf-sr-only"> of {product.name}</span></span></button>
+      {looking && <QuickView product={product} onClose={() => setLooking(false)} />}
       <p className="shop-card-price">
         {product.variants.length > 1 && <><span className="shop-from">from</span>{' '}</>}
         <strong>{money(product.fromPriceMinor)}</strong>

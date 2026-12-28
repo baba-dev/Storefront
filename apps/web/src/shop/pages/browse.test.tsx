@@ -23,6 +23,7 @@ function serve(extra: Handler = () => undefined, products: ShopProduct[] = [mk(1
     if (custom) return custom;
     if (url.pathname === '/api/v1/shop/config') return json(200, { data: config });
     if (url.pathname === '/api/v1/shop/categories') return json(200, { data: categories });
+    if (url.pathname === '/api/v1/shop/products' && url.searchParams.get('featured')) return json(200, { data: products.filter((p) => p.featured), page: { cursor: null } });
     if (url.pathname === '/api/v1/shop/products') return json(200, { data: products, page: { cursor: null } });
     const one = /^\/api\/v1\/shop\/products\/(.+)$/.exec(url.pathname);
     if (one) { const p = products.find((x) => x.id === one[1]); return p ? json(200, { data: p }) : json(404, { error: { code: 'NOT_FOUND', message: 'Product not found.' } }); }
@@ -303,5 +304,34 @@ describe('HomePage', () => {
     expect(call.searchParams.get('sort')).toBe('new');
     expect(call.searchParams.get('limit')).toBe('8');
     expect(screen.getByRole('region', { name: 'Good to know' })).toHaveTextContent('No returns on opened puzzles.');
+  });
+
+  const best = (n: number): Handler => (url) => (url.pathname === '/api/v1/shop/best-sellers' ? json(200, { data: Array.from({ length: n }, (_, i) => mk(20 + i)) }) : undefined);
+  const headings = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent).filter((t) => !['Contact', 'Shop policies'].includes(t!));
+
+  it('sets out the page in order: categories, featured, best sellers, new arrivals, good to know', async () => {
+    serve(best(3), [mk(1, { featured: true }), mk(2)]);
+    go('/shop');
+    render(<ShopApp />);
+    await screen.findByRole('heading', { name: 'New arrivals' });
+    await screen.findByRole('link', { name: 'Puzzles' });
+    expect(headings()).toEqual(['Shop by category', 'Featured', 'Best sellers', 'New arrivals', 'Good to know']);
+    expect(within(screen.getByRole('region', { name: 'Best sellers' })).getAllByRole('article')).toHaveLength(3);
+  });
+  it('leaves out rows with too little to show', async () => {
+    serve(best(2));
+    go('/shop');
+    render(<ShopApp />);
+    await screen.findByRole('link', { name: 'Toy 1' });
+    expect(headings()).not.toContain('Featured');
+    expect(headings()).not.toContain('Best sellers');
+  });
+  it('leaves out rows that fail to load, and keeps the rest of the page', async () => {
+    serve((url) => (url.pathname.endsWith('/best-sellers') || url.searchParams.get('featured') ? json(500, { error: { code: 'X', message: 'x' } }) : undefined));
+    go('/shop');
+    render(<ShopApp />);
+    expect(await screen.findByRole('link', { name: 'Toy 1' })).toBeVisible();
+    expect(headings()).toEqual(expect.not.arrayContaining(['Featured', 'Best sellers']));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

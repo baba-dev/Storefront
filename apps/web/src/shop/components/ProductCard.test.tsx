@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShopConfig, ShopProduct } from '@storefront/contracts';
 import { useCart } from '../cart';
 import { ShopConfigContext } from '../shop-context';
@@ -99,7 +99,7 @@ describe('ProductCard', () => {
   it('shows "Available in store" and no add button for a non-sellable variant', () => {
     show(product({ variants: [variant({ sellable: false })] }));
     expect(screen.getByText('Available in store')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Add to cart/ })).toBeNull();
   });
 
   it('disables add with aria-disabled and says why when out of stock', async () => {
@@ -120,5 +120,46 @@ describe('ProductCard', () => {
   it('flags tax-exclusive prices honestly', () => {
     show(product({ variants: [variant({ taxMode: 'exclusive', taxRateBps: 1800 })] }));
     expect(screen.getByText('+ tax')).toBeInTheDocument();
+  });
+});
+
+describe('quick view', () => {
+  const two = product({ name: 'Bunny Plush', description: 'Very soft.', variants: [variant(), variant({ id: V2, name: 'Blue', priceMinor: 299900 })] });
+  it('lets the shopper choose and add without leaving the page, then returns to where they were', async () => {
+    const u = userEvent.setup();
+    show(two);
+    const open = screen.getByRole('button', { name: 'Quick view of Bunny Plush' });
+    await u.click(open);
+    const view = screen.getByRole('dialog', { name: 'Bunny Plush' });
+    expect(within(view).getByText('Very soft.')).toBeInTheDocument();
+    await u.click(within(view).getByRole('radio', { name: /Blue/ }));
+    expect(within(view).getByTestId('price')).toHaveTextContent('\u20b92,999.00');
+    await u.click(within(view).getByRole('button', { name: 'Add to cart' }));
+    expect(useCart.getState().lines).toMatchObject([{ variantId: V2, quantity: 1 }]);
+    expect(within(view).getByRole('link', { name: 'See full details' })).toHaveAttribute('href', `/p/${P1}`);
+    await u.click(within(view).getByRole('button', { name: 'Close dialog' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(open).toHaveFocus();
+  });
+  it('cannot add something that is out of stock', async () => {
+    const u = userEvent.setup();
+    show(product({ variants: [variant({ stock: 'out' })] }));
+    await u.click(screen.getByRole('button', { name: 'Quick view of Wooden train' }));
+    const add = within(screen.getByRole('dialog')).getByRole('button', { name: /Add to cart/ });
+    expect(add).toHaveAttribute('aria-disabled', 'true');
+    await u.click(add);
+    expect(useCart.getState().lines).toEqual([]);
+  });
+});
+
+describe('after adding', () => {
+  it('ticks the button briefly while its name stays the same', async () => {
+    const u = userEvent.setup();
+    show(product());
+    const add = screen.getByRole('button', { name: 'Add to cart Wooden train' });
+    await u.click(add);
+    expect(within(add).getByText('Added')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add to cart Wooden train' })).toBe(add);
+    await vi.waitFor(() => expect(within(add).queryByText('Added')).toBeNull(), { timeout: 2500 });
   });
 });

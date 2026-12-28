@@ -46,12 +46,13 @@ function SearchBox() {
 
 function CartLink() {
   const count = useCart((s) => cartCount(s.lines));
+  const [atStart] = useState(count);
   const announce = `${count} ${count === 1 ? 'item' : 'items'} in cart`;
   return (
     <>
       <NavLink to="/cart" className="shop-icon-btn shop-cart-link" aria-label={`Cart, ${announce}`}>
         <svg {...icon}><path d="M6 6h15l-1.6 9H7.6L6 3H3" /><circle cx="9" cy="20" r="1.2" /><circle cx="18" cy="20" r="1.2" /></svg>
-        {count > 0 && <span className="shop-badge" aria-hidden="true">{count > 99 ? '99+' : count}</span>}
+        {count > 0 && <span key={count} className={`shop-badge${count === atStart ? '' : ' is-new'}`} aria-hidden="true">{count > 99 ? '99+' : count}</span>}
       </NavLink>
       {/* Polite live region so a screen reader hears the count change after Add to cart. */}
       <span className="sf-sr-only" role="status" aria-live="polite">{announce}</span>

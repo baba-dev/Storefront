@@ -3,7 +3,8 @@ import { Link } from 'react-router';
 import { ShopHero } from '../hero/ShopHero';
 import { CategoryArt } from '../components/CategoryArt';
 import { ProductGrid, ProductSkeletons } from '../components/ProductCard';
-import { useIsDemoShop, useShopApi, useShopCategories, useShopConfig, useShopMoney } from '../shop-context';
+import { ProductRow } from '../components/ProductRow';
+import { useIsDemoShop, useShopApi, useFeaturedProducts, useShopCategories, useShopConfig, useShopMoney } from '../shop-context';
 import { useShopPageTitle } from '../use-page-title';
 
 const TINTS = ['brand', 'info', 'success', 'warn'] as const;
@@ -16,6 +17,12 @@ export function HomePage() {
   useShopPageTitle('Home');
   const categories = useShopCategories();
   const arrivals = useQuery({ queryKey: ['shop', 'products', 'home-new'], queryFn: ({ signal }) => shopApi.products({ sort: 'new', limit: 8 }, signal) });
+
+  // Extras: a row that is empty or fails is left out. New arrivals wait for both, so the page does not jump when a row appears above them.
+  const featured = useFeaturedProducts();
+  const best = useQuery({ queryKey: ['shop', 'best-sellers'], queryFn: ({ signal }) => shopApi.bestSellers(signal), retry: false });
+  const rowsSettled = !featured.isPending && !best.isPending;
+  const featuredProducts = featured.data?.products ?? [], bestSellers = best.data ?? [];
 
   // Only facts the merchant has actually configured; nothing promotional is invented here.
   const facts: string[] = [];
@@ -47,7 +54,11 @@ export function HomePage() {
         </section>
       )}
 
-      <section aria-labelledby="shop-new-h">
+      {rowsSettled && featuredProducts.length > 0 && <ProductRow title="Featured" products={featuredProducts} seeAllHref="/products?featured=1" />}
+      {rowsSettled && bestSellers.length >= 3 && <ProductRow title="Best sellers" products={bestSellers} />}
+      {!rowsSettled && <ProductSkeletons count={4} />}
+
+      <section aria-labelledby="shop-new-h" hidden={!rowsSettled}>
         <div className="shop-section-row">
           <h2 id="shop-new-h" className="shop-section-h">New arrivals</h2>
           <Link to="/products?sort=new" className="shop-link">See all</Link>

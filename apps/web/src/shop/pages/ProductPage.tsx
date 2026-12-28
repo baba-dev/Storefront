@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
-import type { ShopProduct, ShopVariant } from '@storefront/contracts';
+import type { ShopProduct } from '@storefront/contracts';
 import { StorefrontApiError } from '../../lib/api';
 import { AddToCart } from '../components/AddToCart';
 import { ProductImage } from '../components/ProductCard';
 import { StockBadge } from '../components/StockBadge';
-import { addsTax, includesTax } from '../components/price';
+import { VariantPicker, VariantPrice, pickDefault } from '../components/VariantPicker';
+import { addsTax } from '../components/price';
 import { MAX_QTY } from '../cart';
 import { estimateLine } from '../pricing';
 import { useShopApi, useShopCategories, useShopMoney } from '../shop-context';
@@ -45,28 +46,6 @@ function Quantity({ value, onChange }: { value: number; onChange: (n: number) =>
   );
 }
 
-function VariantPicker({ variants, value, onChange }: { variants: ShopVariant[]; value: string; onChange: (id: string) => void }) {
-  const money = useShopMoney();
-  return (
-    <fieldset className="shop-variants">
-      <legend>Choose an option</legend>
-      <div role="radiogroup" aria-label="Choose an option" className="shop-variant-list">
-        {variants.map((v) => (
-          <label key={v.id} className={`shop-variant${v.id === value ? ' is-selected' : ''}`}>
-            <input type="radio" name="variant" value={v.id} checked={v.id === value} onChange={() => onChange(v.id)} />
-            <span className="shop-variant-name">{v.name}</span>
-            <span className="shop-variant-meta">{money(v.priceMinor)}{!v.sellable ? ' \u00b7 In store only' : v.stock === 'out' ? ' \u00b7 Out of stock' : ''}</span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
-
-function pickDefault(p: ShopProduct): string {
-  return (p.variants.find((v) => v.sellable && v.stock !== 'out') ?? p.variants[0])?.id ?? '';
-}
-
 function ProductDetail({ product, categoryName }: { product: ShopProduct; categoryName?: string }) {
   const money = useShopMoney();
   const [variantId, setVariantId] = useState(() => pickDefault(product));
@@ -89,11 +68,7 @@ function ProductDetail({ product, categoryName }: { product: ShopProduct; catego
         <Gallery images={product.imageUrl ? [product.imageUrl] : []} alt={product.name} category={categoryName ?? null} />
         <div className="shop-product-info">
           <h1>{product.name}</h1>
-          <p className="shop-price" data-testid="price">
-            <strong>{money(variant.priceMinor)}</strong>
-            {addsTax(variant) && <span className="shop-tax-note"> + tax</span>}
-            {includesTax(variant) && <span className="shop-tax-note"> incl. tax</span>}
-          </p>
+          <VariantPrice variant={variant} />
           {estimate && <p className="shop-muted shop-estimate">Estimated {money(estimate.totalMinor)} with tax. Your final total is confirmed when you place the order.</p>}
           {variant.sellable && <StockBadge stock={variant.stock} />}
           {product.variants.length > 1 && <VariantPicker variants={product.variants} value={variant.id} onChange={(id) => { setVariantId(id); setQty(1); }} />}

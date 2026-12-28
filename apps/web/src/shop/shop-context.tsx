@@ -37,8 +37,8 @@ export function useShopCategories() {
 export function useCategoryName(id: string | null): string | null {
   return useShopCategories().data?.find((c) => c.id === id)?.name ?? null;
 }
-/** Shared by the hero's "See featured" link and the home page's featured row. */
+/** Shared by everything that mentions featured products. An extra: if it fails, the page simply goes without. */
 export function useFeaturedProducts() {
   const api = useShopApi();
-  return useQuery({ queryKey: ['shop', 'products', 'featured'], queryFn: ({ signal }) => api.products({ featured: true, limit: 12 }, signal) });
+  return useQuery({ queryKey: ['shop', 'products', 'featured'], queryFn: ({ signal }) => api.products({ featured: true, limit: 12 }, signal), retry: false });
 }
