@@ -42,6 +42,13 @@ describe('Products: online shop fields', () => {
     const { dialog } = await openEditor();
     expect(within(dialog).getByRole('switch', { name: /Show in shop/ })).toBeChecked();
   });
+  it('says the shop description is the only text shoppers see and the internal description never is', async () => {
+    const { dialog } = await openEditor();
+    const field = within(dialog).getByLabelText('Shop description');
+    expect(field).toHaveAccessibleDescription(/only text shoppers see/i);
+    expect(field).toHaveAccessibleDescription(/internal description is never shown/i);
+    expect(field).not.toHaveAccessibleDescription(/instead of/i);
+  });
   it('saves shopVisible=false, the shop description and the sort order with the product', async () => {
     const { u, dialog } = await openEditor();
     await u.click(within(dialog).getByRole('switch', { name: /Show in shop/ }));

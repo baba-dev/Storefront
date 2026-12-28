@@ -38,14 +38,19 @@ test('% and _ in a search are matched literally, not as wildcards',async()=>{
  assert.deepEqual(names(await s.get('/shop/products?q='+encodeURIComponent('\\'))),[]);
  assert.deepEqual(names(await s.get('/shop/products?q=box')),['Box_Set','Boxes']);
 });
-test('an empty shop description falls back to the product description; a real one wins',async()=>{
+test('only the shop description is published; the internal description never appears, even when the shop one is empty',async()=>{
  const s=shop();
- addProduct(s,'e','Empty',{description:'General text',shopDescription:''});
- addProduct(s,'f','Filled',{description:'General text',shopDescription:'Shop text'});
+ addProduct(s,'e','Empty',{description:'Internal: supplier Raj, cost 40',shopDescription:''});
+ addProduct(s,'f','Filled',{description:'Internal: supplier Raj, cost 40',shopDescription:'Shop text'});
  addProduct(s,'g','Neither');
+ addProduct(s,'h','Blank',{description:'Internal: supplier Raj, cost 40',shopDescription:null});
  const list=await s.get('/shop/products');
  const by=n=>list.data.find(p=>p.name===n).description;
- assert.equal(by('Empty'),'General text');
+ assert.equal(by('Empty'),null);
  assert.equal(by('Filled'),'Shop text');
  assert.equal(by('Neither'),null);
+ assert.equal(by('Blank'),null);
+ for(const id of ['e','f','g','h'])assert.equal((await s.get('/shop/products/'+id)).data.description,id==='f'?'Shop text':null);
+ for(const path of ['/shop/products','/shop/products/e','/shop/products?q=empty'])
+  assert.ok(!JSON.stringify(await s.get(path)).includes('supplier Raj'),path);
 });

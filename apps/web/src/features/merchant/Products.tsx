@@ -172,7 +172,7 @@ function ProductSheet({ product, categories, open, onClose, initialBarcode, onSa
               {shopSettings.data && !shopSettings.data.enabled ? <Banner tone="info" title="Your shop is closed">Nothing is visible to shoppers yet. These choices apply as soon as you open the shop in Settings.</Banner> : null}
               <Switch checked={shopVisible} disabled={readOnly} onChange={(e) => setShopVisible(e.target.checked)} label="Show in shop" />
               <span className="sf-hint">{shopVisible ? 'Shoppers can see and order this product.' : 'Hidden from the shop. It is still sold at the register.'}</span>
-              <Field label="Shop description" hint={`Shown to shoppers instead of the internal description. ${shopDescription.length}/2000`}><Textarea value={shopDescription} maxLength={2000} disabled={readOnly} onChange={(e) => setShopDescription(e.target.value)} style={{ minHeight: 72 }} /></Field>
+              <Field label="Shop description" hint={`The only text shoppers see. The internal description is never shown in the shop. ${shopDescription.length}/2000`}><Textarea value={shopDescription} maxLength={2000} disabled={readOnly} onChange={(e) => setShopDescription(e.target.value)} style={{ minHeight: 72 }} /></Field>
               <Field label="Shop sort order" error={shopSortValue === undefined ? 'Use a whole number, or leave it empty.' : null} hint="Lower numbers come first. Leave empty to sort by name."><Input inputMode="numeric" value={shopSort} disabled={readOnly} onChange={(e) => setShopSort(e.target.value)} style={{ maxWidth: 160 }} /></Field>
             </div>
           </fieldset>
