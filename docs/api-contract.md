@@ -47,6 +47,16 @@ WooCommerce: POST /integrations/woocommerce/connect {url,consumerKey,consumerSec
 
 Receipt templates (migration 0049, see docs/handoffs/pr-b-receipt-template-contract.md): `organizations.receipt_template` JSON on PATCH /organization and GET /organization / /auth/me (`receiptTemplate`, plus server-derived `logoUrl`); `stores.phone|email|website` on POST/PATCH /stores; GET /orders/:id/receipt adds `organization.receiptTemplate`, `organization.logoUrl`, `store.phone|email|website` and per-line `imageUrl`, `shortDescription`.
 
+## Reporting, saved views and emailed reports (migration 0051)
+
+Design: `docs/superpowers/specs/2026-12-26-reporting-and-management-design.md`. All endpoints are tenant-scoped; `from`/`to` are Unix seconds (the web client converts from local `YYYY-MM-DD` days, `to` exclusive).
+
+- `GET /reports/summary?storeId=&from=&to=` also returns `discountMinor`, `refundCount` and `byDay[].orderCount`. Requires `reports:read`.
+- `GET /reports/categories` (net revenue excluding tax, COGS, margin, share of revenue), `GET /reports/customers` (top customers, new vs returning, walk-in totals), `GET /reports/taxes` (collected, refunded and net tax by effective rate; the rate is derived as tax over taxable amount because lines do not store one), `GET /reports/registers` (shift cash-up: expected, counted, variance), `GET /reports/stock-health?storeId=&days=` (out, low, not selling, healthy, with value at cost). All `reports:read`.
+- `GET /orders` accepts `cashierId`, `method` (any payment of that tender), `minMinor` and `maxMinor` in addition to `status`, `customerId`, `search`, `from`, `to`, `cursor`, `limit`. An inverted amount range is a 422.
+- Saved views (per user, not shared): `GET /saved-views?scope=`, `POST /saved-views` (upsert by name, max 30 per scope, filters up to 4000 characters), `DELETE /saved-views/:id`. Scopes: `orders`, `products`, `inventory`, `customers`, `reports`.
+- Emailed reports (`members:manage`; creating also needs a verified email): `GET/POST /report-schedules`, `PATCH /report-schedules/:id` (`{enabled}`), `DELETE /report-schedules/:id`. Max 10 per organization. The 15-minute cron sends plain-text digests in the store's time zone; each period is claimed with a compare-and-set so overlapping runs never double-send, and a failing mailbox is retried up to four times per period and then skipped.
+
 ## Scanning and linking (migration 0050)
 
 - `GET /catalog/scan-lookup?storeId=<uuid>&code=<urlencoded>` requires an active permitted store and a printable 1–80 character code. The response is a `ScanResult` from `@storefront/contracts`. Priority is in-stock serial at this store, active exact SKU/primary/alias, then valid scale EAN with positive step-aligned quantity. Read `variant.selectedSerialItem` for serials and `variant.selectedQuantity` for weights. Misses return `{kind:'none',variant:null}`.

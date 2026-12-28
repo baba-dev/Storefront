@@ -1,4 +1,4 @@
-import type { ApiContext } from './types';
+import type { ApiContext,Bindings } from './types';
 import { apiId,fail,now } from './types';
 import { randomToken,sha256,pepper } from './security';
 import { connect } from 'cloudflare:sockets';
@@ -26,19 +26,21 @@ const smtpConfigured=(e:ApiContext['env'])=>Boolean(e.SMTP_HOST&&e.SMTP_USER&&e.
 export function mailConfigured(e:ApiContext['env']):boolean{
  return Boolean(e.EMAIL_FROM&&e.APP_BASE_URL?.startsWith('https://')&&(smtpConfigured(e)||e.RESEND_API_KEY));
 }
-/** Delivers one plain-text message through SMTP (implicit TLS) or Resend, whichever is configured. Failures surface as MAIL_UNAVAILABLE with `failure` as text. */
-async function deliver(c:ApiContext,to:string,subject:string,text:string,failure:string):Promise<void>{
- if(smtpConfigured(c.env)){
+/** Sends a plain-text message through the configured provider (SMTP first, else Resend). Used by account mail, emailed reports and shop order notices. */
+export async function sendText(env:Bindings,to:string,subject:string,text:string):Promise<void>{
+ if(!mailConfigured(env)||!env.APP_BASE_URL)
+  fail('MAIL_NOT_CONFIGURED','Transactional email provider has not been configured.',503);
+ if(smtpConfigured(env)){
   // Implicit-TLS submission (default mx.bababuilds.com:465). Workers cannot use port 25; no provider fallback after a failure.
-  const port=Number(c.env.SMTP_PORT??'465');
+  const port=Number(env.SMTP_PORT??'465');
   if(!Number.isInteger(port)||port===25)fail('MAIL_NOT_CONFIGURED','SMTP_PORT must be an implicit-TLS submission port such as 465.',503);
   try{
-   await smtpSend({host:c.env.SMTP_HOST!,port,user:c.env.SMTP_USER!,password:c.env.SMTP_PASSWORD!,from:c.env.EMAIL_FROM!},{to,subject,text},
+   await smtpSend({host:env.SMTP_HOST!,port,user:env.SMTP_USER!,password:env.SMTP_PASSWORD!,from:env.EMAIL_FROM!},{to,subject,text},
     (host,p)=>connect({hostname:host,port:p},{secureTransport:'on',allowHalfOpen:false}) as never);
   }catch(err){
    // Log only the stage and numeric reply code: never server text, recipients or credentials.
    if(err instanceof SmtpError)console.warn('smtp_failed stage='+err.stage+(err.reply?' code='+err.reply:''));
-   return fail('MAIL_UNAVAILABLE',failure,503);
+   return fail('MAIL_UNAVAILABLE','Unable to send email. Retry later.',503);
   }
   return;
  }
@@ -47,21 +49,16 @@ async function deliver(c:ApiContext,to:string,subject:string,text:string,failure
  try{
   response=await fetch('https://api.resend.com/emails',{
    method:'POST',
-   headers:{Authorization:'Bearer '+c.env.RESEND_API_KEY,'Content-Type':'application/json'},
-   body:JSON.stringify({
-    from:c.env.EMAIL_FROM,to:[to],subject,
-    text,
-   }),
+   headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},
+   body:JSON.stringify({from:env.EMAIL_FROM,to:[to],subject,text}),
    signal:AbortSignal.timeout(10000),
   });
- }catch{return fail('MAIL_UNAVAILABLE',failure,503);}
- if(!response.ok)fail('MAIL_UNAVAILABLE',failure,503);
+ }catch{return fail('MAIL_UNAVAILABLE','Unable to send email. Retry later.',503);}
+ if(!response.ok)fail('MAIL_UNAVAILABLE','Unable to send email. Retry later.',503);
 }
 export async function sendEmail(c:ApiContext,to:string,subject:string,link:string):Promise<void>{
- if(!mailConfigured(c.env)||!c.env.APP_BASE_URL)
-  fail('MAIL_NOT_CONFIGURED','Transactional email provider has not been configured.',503);
  const text='Storefront account security\n\nOpen the following link to continue:\n'+link+'\n\nIf you did not request this email, ignore it.\n';
- await deliver(c,to,subject,text,'Unable to send a verification email. Retry later.');
+ return sendText(c.env,to,subject,text);
 }
 export function frontendLink(c:ApiContext,kind:TokenKind,token:string,email:string):string{
  const base=c.env.APP_BASE_URL;
@@ -81,7 +78,7 @@ const oneLine=(v:string)=>v.replace(/[\r\n]+/g,'');
 /** Fire-and-forget plain-text notice (order updates). Does nothing unless mail is configured; failure is logged by code only and never reaches the caller. */
 export function sendNoticeEmailInBackground(c:ApiContext,to:string,subject:string,text:string):void{
  if(!mailConfigured(c.env))return;
- const job=deliver(c,oneLine(to),oneLine(subject),text,'Unable to send the notice.')
+ const job=sendText(c.env,oneLine(to),oneLine(subject),text)
   .catch(err=>{console.warn('mail_background_failed code='+(err&&typeof err==='object'&&'code' in err?String((err as {code:unknown}).code):'unknown'));});
  try{c.executionCtx.waitUntil(job);}catch{ /* no execution context (tests): the promise still runs to completion */ }
 }
