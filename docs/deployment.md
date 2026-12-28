@@ -61,5 +61,5 @@ The public shop is part of the same Worker; it lives at `/shop` (a sample at `/s
 - While the shop is closed, every public shop endpoint, including order status pages, returns 404. Existing orders are unreachable to shoppers until it is reopened.
 - A filled hidden `website` field (the honeypot) returns a fake success and creates no order. Browser autofill can fill it on rare occasions, which would drop a real shopper's cart.
 - Unpaid orders hold their stock until the merchant cancels them. There is no automatic expiry.
-- Order placement is throttled to 5 orders per client address per 15 minutes. The key is the full IPv6 address, so a person with a whole /64 can get around it, and a shop behind one shared address (an office) shares the allowance.
+- Order placement is throttled to 5 orders per client address per 15 minutes. The key is the IPv4 address, or the /64 prefix of an IPv6 address (an IPv4-mapped IPv6 address counts as its IPv4 address), so a client cannot get around it by rotating through addresses of its own network. A shop behind one shared address (an office or a mobile carrier's NAT) shares the allowance.
 - Payment is never taken online. The merchant confirms it by hand, which creates a normal sale.

@@ -98,7 +98,7 @@ Design: `docs/superpowers/specs/2026-12-26-online-shop-design.md`. Request and r
 | 422 | `FULFILMENT_UNAVAILABLE` | Store pickup is off. |
 | 422 | `VALIDATION_ERROR` / `INVALID_CHECKOUT` | Malformed body, repeated variant, pay-at-pickup with delivery, or a total the domain rejects. |
 | 409 | `DUPLICATE_IDEMPOTENCY_CONFLICT` | The key was used for a different request (order or confirm-payment). |
-| 429 | `RATE_LIMITED` | More than 5 orders in 15 minutes from one client address (the full IPv6 address is the key). |
+| 429 | `RATE_LIMITED` | More than 5 orders in 15 minutes from one client address (the key is the IPv4 address, or the /64 prefix of an IPv6 address). |
 | 403 | `BOT_CHECK_FAILED` | `TURNSTILE_SECRET` is set and the token is missing or rejected. |
 | 503 | `BOT_CHECK_UNAVAILABLE` | `TURNSTILE_SECRET` is set and Cloudflare could not be reached; nothing is ordered, retry. |
 | 503 | `SHOP_BUSY` | Six consecutive write races; nothing was ordered, retry with the same key. |

@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../..',import.meta.url)),migrations=root+'apps/api/migrations/';
 // esbuild ships with wrangler; it is not a direct dependency of this repository.
 const {build}=createRequire(createRequire(root+'apps/api/package.json').resolve('wrangler'))('esbuild');
-const load=async entry=>{
+export const load=async entry=>{
  const bundle=await build({entryPoints:[root+entry],bundle:true,write:false,format:'esm',platform:'neutral',
  mainFields:['module','main'],conditions:['workerd','worker','import'],external:['cloudflare:*','node:*'],
  // Raw sockets exist only in workerd and are never opened here.

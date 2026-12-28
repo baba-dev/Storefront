@@ -3,6 +3,7 @@ import {shopOrderRequestSchema,type ShopFulfilment,type ShopOrderPlaced,type Sho
 import {allocateCogsOutflow,quoteSale,untrackedCogs,type SaleVariant} from '@storefront/domain';
 import type {ApiContext,AppEnv} from './types';
 import {apiId,asData,fail,jsonBody,now,parseBody,sqlError} from './types';
+import {throttleAddress} from './client-key';
 import {randomToken,requireOrigin,sha256,shopOrderToken,throttle} from './security';
 import {noticeOrderPlaced} from './shop-notify';
 import {resolveShop,sellableVariant,type SellableRow,type ShopSettingsRow} from './shop-public';
@@ -116,7 +117,7 @@ shopOrders.post('/shop/orders',async c=>{
 async function placeOrder(c:ApiContext,firstShop:Shop,body:ShopOrderRequest,hash:string):Promise<ShopOrderPlaced>{
  let shop=firstShop;
  const {organizationId}=shop,ip=c.req.header('cf-connecting-ip')??'unknown';
- await throttle(c,'shop-order',ip,5);
+ await throttle(c,'shop-order',throttleAddress(ip),5);
  await verifyTurnstile(c,body.turnstileToken,ip);
  const org=await c.env.DB.prepare('SELECT name FROM organizations WHERE id=?').bind(organizationId).first<{name:string}>();
  for(let attempt=1;attempt<=MAX_ATTEMPTS;attempt++){
