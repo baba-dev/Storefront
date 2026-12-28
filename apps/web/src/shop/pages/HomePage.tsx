@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
+import { CategoryArt } from '../components/CategoryArt';
 import { ProductGrid, ProductSkeletons } from '../components/ProductCard';
-import { useIsDemoShop, useShopApi, useShopConfig, useShopMoney } from '../shop-context';
+import { useIsDemoShop, useShopApi, useShopCategories, useShopConfig, useShopMoney } from '../shop-context';
 import { useShopPageTitle } from '../use-page-title';
 
 const TINTS = ['brand', 'info', 'success', 'warn'] as const;
@@ -12,7 +13,7 @@ export function HomePage() {
   const money = useShopMoney();
   const demo = useIsDemoShop();
   useShopPageTitle('Home');
-  const categories = useQuery({ queryKey: ['shop', 'categories'], queryFn: ({ signal }) => shopApi.categories(signal) });
+  const categories = useShopCategories();
   const arrivals = useQuery({ queryKey: ['shop', 'products', 'home-new'], queryFn: ({ signal }) => shopApi.products({ sort: 'new', limit: 8 }, signal) });
 
   // Only facts the merchant has actually configured; nothing promotional is invented here.
@@ -42,7 +43,7 @@ export function HomePage() {
             {categories.data!.map((c, i) => (
               <li key={c.id}>
                 <Link to={`/products?category=${c.id}`} className={`shop-tile shop-tint-${TINTS[i % TINTS.length]}`}>
-                  <span className="shop-tile-mark" aria-hidden="true">{c.name.trim().charAt(0).toUpperCase()}</span>
+                  <CategoryArt name={c.name} />
                   <span className="shop-tile-name">{c.name}</span>
                   <span className="shop-tile-go" aria-hidden="true">&rarr;</span>
                 </Link>

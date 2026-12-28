@@ -145,9 +145,21 @@ html.shop-doc { scroll-padding-top: calc(var(--shop-header-h) + var(--s2)); }
 .shop-tile-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .shop-tile-mark { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; }
 .shop-tile-go { color: var(--ink-soft); }
-/* Tile marks reuse the register's stat-icon tints. */
-.shop-tint-brand .shop-tile-mark { background: var(--brand-soft); color: var(--brand); } .shop-tint-info .shop-tile-mark { background: var(--info-soft); color: var(--info); }
-.shop-tint-success .shop-tile-mark { background: var(--success-soft); color: var(--success); } .shop-tint-warn .shop-tile-mark { background: var(--warn-soft); color: var(--warn); }
+/* Category pictures: a sprite where one clearly fits, otherwise a line icon or letter on the register's stat-icon tints. */
+.shop-art { display: grid; place-items: center; }
+.shop-art-pic { display: grid; place-items: center; width: 100%; aspect-ratio: 1; font-weight: 800; }
+.shop-art-sprite .shop-art-pic { background: url('/artwork/categories-v1.webp') no-repeat 0 0 / 500% 500%; }
+.shop-tile .shop-art { flex: none; width: 56px; height: 56px; }
+.shop-tile .shop-art-icon .shop-art-pic, .shop-tile .shop-art-letter .shop-art-pic { width: 48px; border-radius: 14px; font-size: 20px; }
+.shop-tile .shop-art svg { width: 28px; height: 28px; }
+.shop-tint-brand .shop-art { --tint: var(--brand); --tint-soft: var(--brand-soft); } .shop-tint-info .shop-art { --tint: var(--info); --tint-soft: var(--info-soft); }
+.shop-tint-success .shop-art { --tint: var(--success); --tint-soft: var(--success-soft); } .shop-tint-warn .shop-art { --tint: var(--warn); --tint-soft: var(--warn-soft); }
+.shop-art-icon .shop-art-pic, .shop-art-letter .shop-art-pic { color: var(--tint, var(--brand)); background: var(--tint-soft, transparent); }
+/* Standing in for a missing photo: the caption keeps it from passing as the product. */
+.shop-card-media .shop-art, .shop-gallery-main .shop-art { width: 100%; height: 100%; grid-template-rows: minmax(0, 1fr) auto; padding: 12% 12% var(--s3); background: radial-gradient(ellipse at 50% 110%, var(--brand-soft), var(--surface-soft)); }
+.shop-card-media .shop-art-pic, .shop-gallery-main .shop-art-pic { width: auto; height: 100%; max-width: 100%; font-size: clamp(56px, 9vw, 96px); }
+.shop-card-media .shop-art svg, .shop-gallery-main .shop-art svg { width: 48%; height: 48%; stroke-width: 1.2; }
+.shop-art-caption { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-soft); font-size: 12px; font-weight: 650; }
 .shop-strip { padding: var(--s5); border-radius: 16px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--gloss), var(--shadow); }
 .shop-facts { list-style: none; margin: 0 0 var(--s3); padding: 0; display: flex; flex-wrap: wrap; gap: var(--s2); }
 .shop-facts li { padding: var(--s1) var(--s3); border-radius: 999px; background: var(--brand-soft); color: var(--ink); border: 1px solid color-mix(in srgb, var(--brand) 14%, transparent); font-weight: 650; font-size: 14px; }

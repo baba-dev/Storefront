@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
@@ -18,8 +19,11 @@ const variant = (over: Partial<ShopProduct['variants'][number]> = {}): ShopProdu
 const product = (over: Partial<ShopProduct> = {}): ShopProduct =>
   ({ id: P1, name: 'Wooden train', description: null, categoryId: null, imageUrl: null, currency: 'INR', fromPriceMinor: 249900, featured: false, variants: [variant()], ...over });
 
+const TRAINS = '7d9f3b52-0a43-4b1d-9b7b-3a1c3a8a7d22';
 function show(p: ShopProduct) {
-  return render(<MemoryRouter><ShopConfigContext.Provider value={config}><ProductCard product={p} /></ShopConfigContext.Provider></MemoryRouter>);
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(['shop', 'categories'], [{ id: TRAINS, name: 'Soft toys' }]);
+  return render(<QueryClientProvider client={client}><MemoryRouter><ShopConfigContext.Provider value={config}><ProductCard product={p} /></ShopConfigContext.Provider></MemoryRouter></QueryClientProvider>);
 }
 beforeEach(() => useCart.setState({ lines: [] }));
 
@@ -32,6 +36,15 @@ describe('StockBadge', () => {
 });
 
 describe('ProductCard', () => {
+  it('without a photo, pictures the category and says so, so it is not taken for the product itself', () => {
+    show(product({ categoryId: TRAINS }));
+    expect(screen.getByText('Soft toys')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Wooden train' })).toBeInTheDocument();
+  });
+  it('with a photo, shows no category caption', () => {
+    show(product({ categoryId: TRAINS, imageUrl: '/api/v1/shop/media/x' }));
+    expect(screen.queryByText('Soft toys')).toBeNull();
+  });
   it('shows the name, a "from" price formatted from minor units, and the stock badge', () => {
     show(product({ variants: [variant(), variant({ id: V2, name: 'Blue', priceMinor: 299900 })] }));
     expect(screen.getByRole('link', { name: 'Wooden train' })).toHaveAttribute('href', `/p/${P1}`);

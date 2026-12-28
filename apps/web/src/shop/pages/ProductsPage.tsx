@@ -1,7 +1,7 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { PRODUCT_SORTS, type ProductSort } from '../shop-api';
-import { useShopApi } from '../shop-context';
+import { useShopApi, useShopCategories } from '../shop-context';
 import { ProductGrid, ProductSkeletons } from '../components/ProductCard';
 import { useShopPageTitle } from '../use-page-title';
 
@@ -16,7 +16,7 @@ export function ProductsPage() {
   const rawSort = params.get('sort');
   const sort = PRODUCT_SORTS.find((s) => s === rawSort);
 
-  const categories = useQuery({ queryKey: ['shop', 'categories'], queryFn: ({ signal }) => shopApi.categories(signal) });
+  const categories = useShopCategories();
   const list = useInfiniteQuery({
     queryKey: ['shop', 'products', { q, category, sort: sort ?? '' }],
     initialPageParam: undefined as string | undefined,

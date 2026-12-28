@@ -4,8 +4,8 @@ import {
 } from '@storefront/contracts';
 import { StorefrontApiError } from '../lib/api';
 import { estimateLine } from './pricing';
-import { DEMO_CATEGORIES, DEMO_CONFIG, DEMO_PRODUCTS } from './demo-catalogue';
-import type { ProductQuery, ShopApi } from './shop-api';
+import { DEMO_BEST_SELLERS, DEMO_CATEGORIES, DEMO_CONFIG, DEMO_PRODUCTS } from './demo-catalogue';
+import type { ProductFilters, ProductQuery, ShopApi } from './shop-api';
 
 /**
  * The demo shop's client. It has the same methods and return types as `shopApi` but never touches the network: the catalogue is
@@ -24,6 +24,17 @@ function randomText(length: number, alphabet: string): string {
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
 }
 
+/** The live shop's filter rules (apps/api/src/shop-filters.ts). `omit` leaves one filter out, for that filter's own counts. */
+function matching(f: ProductFilters, omit?: 'category' | 'price' | 'inStock' | 'featured'): ShopProduct[] {
+  const q = (f.q ?? '').trim().toLowerCase();
+  return DEMO_PRODUCTS.filter((p) => (!q || p.name.toLowerCase().includes(q))
+    && (omit === 'category' || !f.category || p.categoryId === f.category)
+    && (omit === 'price' || (p.fromPriceMinor >= (f.minPrice ?? 0) && p.fromPriceMinor <= (f.maxPrice ?? Infinity)))
+    && (omit === 'inStock' || !f.inStock || buyable(p))
+    && (omit === 'featured' || !f.featured || p.featured));
+}
+const buyable = (p: ShopProduct) => p.variants.some((v) => v.sellable && v.stock !== 'out');
+
 type DemoOrder = { status: ShopOrderStatus; token: string; placed: ShopOrderPlaced };
 
 export function createDemoShop() {
@@ -36,8 +47,7 @@ export function createDemoShop() {
     async config() { return structuredClone(DEMO_CONFIG); },
     async categories() { return structuredClone(DEMO_CATEGORIES); },
     async products(params: ProductQuery = {}) {
-      const q = (params.q ?? '').trim().toLowerCase();
-      let list = DEMO_PRODUCTS.filter((p) => (!q || p.name.toLowerCase().includes(q)) && (!params.category || p.categoryId === params.category));
+      let list = matching(params);
       if (params.sort === 'price_asc') list = [...list].sort((a, b) => a.fromPriceMinor - b.fromPriceMinor || a.name.localeCompare(b.name));
       else if (params.sort === 'price_desc') list = [...list].sort((a, b) => b.fromPriceMinor - a.fromPriceMinor || a.name.localeCompare(b.name));
       const limit = Math.min(MAX_LIMIT, Math.max(1, params.limit ?? DEFAULT_LIMIT));
@@ -45,6 +55,17 @@ export function createDemoShop() {
       const page = list.slice(offset, offset + limit);
       return { products: structuredClone(page), cursor: offset + limit < list.length ? String(offset + limit) : null };
     },
+    async facets(filters: ProductFilters = {}) {
+      const prices = matching(filters, 'price').map((p) => p.fromPriceMinor);
+      const anyCategory = matching(filters, 'category');
+      return {
+        total: matching(filters).length,
+        priceMinMinor: prices.length ? Math.min(...prices) : 0, priceMaxMinor: prices.length ? Math.max(...prices) : 0,
+        inStock: matching(filters, 'inStock').filter(buyable).length, featured: matching(filters, 'featured').filter((p) => p.featured).length,
+        categories: DEMO_CATEGORIES.map((c) => ({ id: c.id, count: anyCategory.filter((p) => p.categoryId === c.id).length })),
+      };
+    },
+    async bestSellers() { return structuredClone(DEMO_BEST_SELLERS); },
     async product(productId: string) {
       const found = DEMO_PRODUCTS.find((p) => p.id === productId);
       if (!found) throw fail('NOT_FOUND', 'Product not found.', 404);

@@ -9,15 +9,15 @@ import { StockBadge } from '../components/StockBadge';
 import { addsTax, includesTax } from '../components/price';
 import { MAX_QTY } from '../cart';
 import { estimateLine } from '../pricing';
-import { useShopApi, useShopMoney } from '../shop-context';
+import { useShopApi, useShopCategories, useShopMoney } from '../shop-context';
 import { useShopPageTitle } from '../use-page-title';
 
-function Gallery({ images, alt }: { images: string[]; alt: string }) {
+function Gallery({ images, alt, category }: { images: string[]; alt: string; category: string | null }) {
   const [index, setIndex] = useState(0);
   const current = images[Math.min(index, images.length - 1)] ?? null;
   return (
     <div className="shop-gallery">
-      <div className="shop-gallery-main"><ProductImage src={current} alt={alt} size={800} eager /></div>
+      <div className="shop-gallery-main"><ProductImage src={current} alt={alt} size={800} category={category} eager /></div>
       {images.length > 1 && (
         <ul className="shop-thumbs" aria-label="Product images">
           {images.map((src, i) => (
@@ -86,7 +86,7 @@ function ProductDetail({ product, categoryName }: { product: ShopProduct; catego
         </ol>
       </nav>
       <div className="shop-product-grid">
-        <Gallery images={product.imageUrl ? [product.imageUrl] : []} alt={product.name} />
+        <Gallery images={product.imageUrl ? [product.imageUrl] : []} alt={product.name} category={categoryName ?? null} />
         <div className="shop-product-info">
           <h1>{product.name}</h1>
           <p className="shop-price" data-testid="price">
@@ -121,7 +121,7 @@ export function ProductPage() {
   const shopApi = useShopApi();
   const { id = '' } = useParams();
   const query = useQuery({ queryKey: ['shop', 'product', id], queryFn: ({ signal }) => shopApi.product(id, signal) });
-  const categories = useQuery({ queryKey: ['shop', 'categories'], queryFn: ({ signal }) => shopApi.categories(signal) });
+  const categories = useShopCategories();
   useShopPageTitle('Product');
   // Reserves a screen of height so the footer is not visible, then pushed down, when the product arrives (layout shift).
   if (query.isPending) return <div aria-busy="true" className="shop-product-pending"><p role="status" className="shop-loading"><span className="shop-spinner" aria-hidden="true" />Loading product&hellip;</p></div>;

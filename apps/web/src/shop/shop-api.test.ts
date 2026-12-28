@@ -83,4 +83,21 @@ describe('shopApi', () => {
     expect(fn.mock.calls[0]![0]).toBe('/api/v1/shop/orders/AB12');
     expect(init(fn).headers['X-Order-Token']).toBe('secret-token');
   });
+
+  it('facets() sends only the filters that are set', async () => {
+    const facets = { total: 1, priceMinMinor: 1000, priceMaxMinor: 2500, inStock: 1, featured: 0, categories: [{ id: ID, count: 1 }] };
+    const fn = mockFetch(json(200, { data: facets }));
+    await expect(shopApi.facets({ minPrice: 1000, inStock: true })).resolves.toEqual(facets);
+    expect(fn.mock.calls[0]![0]).toBe('/api/v1/shop/facets?minPrice=1000&inStock=1');
+  });
+  it('products() sends every filter, including a price of zero', async () => {
+    const fn = mockFetch(json(200, { data: [], page: { cursor: null } }));
+    await shopApi.products({ minPrice: 0, maxPrice: 500, inStock: false, featured: true, sort: 'new' });
+    expect(fn.mock.calls[0]![0]).toBe('/api/v1/shop/products?minPrice=0&maxPrice=500&featured=1&sort=new');
+  });
+  it('bestSellers() returns the products in the order the shop ranked them', async () => {
+    const fn = mockFetch(json(200, { data: [product] }));
+    await expect(shopApi.bestSellers()).resolves.toEqual([product]);
+    expect(fn.mock.calls[0]![0]).toBe('/api/v1/shop/best-sellers');
+  });
 });

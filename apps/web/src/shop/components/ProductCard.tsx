@@ -1,7 +1,8 @@
 import { Link } from 'react-router';
 import type { ShopProduct, ShopStockState, ShopVariant } from '@storefront/contracts';
-import { useShopMoney } from '../shop-context';
+import { useCategoryName, useShopMoney } from '../shop-context';
 import { AddToCart } from './AddToCart';
+import { CategoryArt } from './CategoryArt';
 import { StockBadge } from './StockBadge';
 import { addsTax } from './price';
 
@@ -14,7 +15,9 @@ function bestStock(variants: ShopVariant[]): ShopStockState | null {
   return sellable.reduce((best, v) => (RANK[v.stock] < RANK[best] ? v.stock : best), sellable[0]!.stock);
 }
 
-export function ProductImage({ src, alt, size, eager = false }: { src: string | null; alt: string; size: number; eager?: boolean }) {
+/** The product's photo, or a captioned picture of its category, or plain blocks when it has neither. */
+export function ProductImage({ src, alt, size, category = null, eager = false }: { src: string | null; alt: string; size: number; category?: string | null; eager?: boolean }) {
+  if (!src && category) return <CategoryArt name={category} caption />;
   if (!src) {
     return (
       <div className="shop-card-ph" aria-hidden="true">
@@ -30,6 +33,7 @@ export function ProductImage({ src, alt, size, eager = false }: { src: string | 
 
 export function ProductCard({ product }: { product: ShopProduct }) {
   const money = useShopMoney();
+  const category = useCategoryName(product.categoryId);
   const href = `/p/${product.id}`;
   const cheapest = [...product.variants].sort((a, b) => a.priceMinor - b.priceMinor)[0];
   const stock = bestStock(product.variants);
@@ -38,7 +42,7 @@ export function ProductCard({ product }: { product: ShopProduct }) {
   return (
     <article className="shop-card">
       <Link to={href} className="shop-card-link">
-        <div className="shop-card-media"><ProductImage src={product.imageUrl} alt="" size={400} /></div>
+        <div className="shop-card-media"><ProductImage src={product.imageUrl} alt="" size={400} category={category} /></div>
         <h3 className="shop-card-name">{product.name}</h3>
       </Link>
       <p className="shop-card-price">

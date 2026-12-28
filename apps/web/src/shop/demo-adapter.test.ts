@@ -45,6 +45,36 @@ describe('demo shop adapter', () => {
     for (const p of DEMO_PRODUCTS) expect(p.fromPriceMinor).toBe(Math.min(...p.variants.map((v) => v.priceMinor)));
   });
 
+  it('filters by price, stock and featured with the same rules as the live shop', async () => {
+    const { api } = createDemoShop();
+    const names = async (f: Parameters<typeof api.products>[0]) => (await api.products({ limit: 100, ...f })).products.map((p) => p.name);
+    expect(await names({ minPrice: 29900, maxPrice: 39900 })).toEqual(['Mini brick car', 'Jigsaw 100 pcs', 'Memory match cards']);
+    const inStock = await names({ inStock: true });
+    expect(inStock).not.toContain('Castle blocks'); // sold out
+    expect(inStock).not.toContain('Magnetic tiles 40 pcs'); // sold in store only
+    expect(inStock).toHaveLength(10);
+    expect(await names({ featured: true })).toHaveLength(3);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('counts each filter choice with the other filters unchanged', async () => {
+    const { api } = createDemoShop();
+    const building = DEMO_CATEGORIES[0]!.id;
+    const f = await api.facets({ category: building, inStock: true });
+    expect(f.total).toBe(2);
+    expect(f.inStock).toBe(2);
+    expect(f.priceMinMinor).toBe(39900);
+    expect(f.priceMaxMinor).toBe(149900);
+    expect(f.categories.map((c) => c.count)).toEqual([2, 4, 4]);
+    expect(await api.facets({ q: 'zzz' })).toMatchObject({ total: 0, priceMinMinor: 0, priceMaxMinor: 0 });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('has made-up best sellers', async () => {
+    expect((await createDemoShop().api.bestSellers()).length).toBe(4);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('filters by search and category, sorts, and pages with a cursor', async () => {
     const { api } = createDemoShop();
     const bricks = await api.products({ q: 'brick' });
