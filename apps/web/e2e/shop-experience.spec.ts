@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
 /** Test machines have no graphics card, so let the scene use software rendering. */
@@ -58,4 +59,54 @@ test('a very long headline wraps on the smallest phone, clear of the picture', a
   const words = (await page.locator('.shop-hero-words').boundingBox())!, picture = (await page.locator('.shop-hero-stage').boundingBox())!;
   expect(words.y + words.height).toBeLessThanOrEqual(picture.y);
   expect(words.x + words.width).toBeLessThanOrEqual(320);
+});
+
+test.describe('filters', () => {
+  const noSeriousIssues = async (page: Page) => {
+    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' ')}`)).toEqual([]);
+  };
+
+  test('narrow the products beside the results, and survive a reload', async ({ page }) => {
+    await page.goto('/shop/demo/products');
+    await expect(page.getByRole('status', { name: 'Results' })).toHaveText('12 products');
+    await page.getByRole('radio', { name: /Soft toys/ }).check();
+    await page.getByRole('textbox', { name: 'Highest price' }).fill('700');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('status', { name: 'Results' })).toHaveText('3 products');
+    await page.reload();
+    await expect(page.getByRole('radio', { name: /Soft toys/ })).toBeChecked();
+    await expect(page.getByRole('textbox', { name: 'Highest price' })).toHaveValue('700');
+    await expect(page.getByRole('link', { name: 'Giant teddy (90 cm)' })).toHaveCount(0);
+    await page.goBack();
+    await expect(page.getByRole('status', { name: 'Results' })).toHaveText('4 products');
+  });
+
+  test('open from a button on a phone and work from the keyboard alone', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/shop/demo/products');
+    const open = page.getByRole('button', { name: 'Filters' });
+    await open.focus();
+    await page.keyboard.press('Enter');
+    const sheet = page.getByRole('dialog', { name: 'Filters' });
+    await sheet.getByRole('checkbox', { name: /In stock only/ }).focus();
+    await page.keyboard.press('Space');
+    await expect(sheet.getByRole('button', { name: 'Show 10 products' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Filters 1 on' })).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  });
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`are accessible in ${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.goto('/shop/demo/products?inStock=1&maxPrice=100000');
+      await expect(page.getByRole('status', { name: 'Results' })).toHaveText(/products/);
+      await noSeriousIssues(page);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole('button', { name: /^Filters/ }).click();
+      await noSeriousIssues(page);
+    });
+  }
 });
