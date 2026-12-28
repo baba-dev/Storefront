@@ -1,7 +1,7 @@
 import {Hono} from 'hono';
 import {shopSettingsInputSchema,type ShopSettings} from '@storefront/contracts';
 import type {AppEnv} from './types';
-import {assertShopOrganization} from './shop-binding';
+import {assertShopOrganization,shopBindingEnforced} from './shop-binding';
 import {apiId,asData,fail,jsonBody,now,parseBody,requirePermission} from './types';
 export const shopAdmin=new Hono<AppEnv>();
 type Row={enabled:number;storeId:string;deliveryFeeMinor:number;freeDeliveryOverMinor:number|null;pickupEnabled:number;codEnabled:number;
@@ -31,6 +31,9 @@ shopAdmin.put('/shop-settings',async c=>{
  const ts=now();
  try{
   await c.env.DB.batch([
+   // The bound organization owns the shop: close any other organization's stray open row first (it would trip the single-enabled index).
+   // Only enabled flips; the other row's settings and its orders stay as they were. Not done in development, where nothing is bound.
+   ...(b.enabled&&shopBindingEnforced(c)?[c.env.DB.prepare('UPDATE shop_settings SET enabled=0,updated_at=? WHERE organization_id<>? AND enabled=1').bind(ts,p.organizationId)]:[]),
    c.env.DB.prepare(`INSERT INTO shop_settings(organization_id,enabled,store_id,delivery_fee_minor,free_delivery_over_minor,pickup_enabled,cod_enabled,
     upi_id,upi_payee,contact_text,policy_text,low_stock_threshold,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(organization_id) DO UPDATE SET enabled=excluded.enabled,store_id=excluded.store_id,delivery_fee_minor=excluded.delivery_fee_minor,
