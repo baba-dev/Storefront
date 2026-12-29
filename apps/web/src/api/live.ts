@@ -228,6 +228,7 @@ export const liveApi: Api = {
       method: 'POST', json: {
         name: body.name, categoryId: body.categoryId ?? null, brand: body.brand ?? null, description: body.description ?? null,
         ...(body.shopVisible === undefined ? {} : { shopVisible: body.shopVisible }),
+        ...(body.shopFeatured === undefined ? {} : { shopFeatured: body.shopFeatured }),
         ...(body.shopDescription ? { shopDescription: body.shopDescription } : {}),
         ...(body.shopSort == null ? {} : { shopSort: body.shopSort }),
         sku: first.sku, barcode: first.barcode ?? undefined, variantName: first.name, unit: first.unit ?? 'pcs', taxCode: first.taxCode ?? null,
@@ -250,7 +251,7 @@ export const liveApi: Api = {
       method: 'PATCH', json: {
         name: body.name, categoryId: body.categoryId, brand: body.brand, description: body.description,
         status: body.active === undefined ? undefined : (body.active ? 'active' : 'archived'),
-        shopVisible: body.shopVisible, shopDescription: body.shopDescription, shopSort: body.shopSort,
+        shopVisible: body.shopVisible, shopFeatured: body.shopFeatured, shopDescription: body.shopDescription, shopSort: body.shopSort,
       },
     });
     return normalizeProduct(await one<Product>('/api/v1/products/' + id));

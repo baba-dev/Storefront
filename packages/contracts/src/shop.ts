@@ -28,12 +28,26 @@ export const shopProductSchema = z.object({
   imageUrl: z.string().nullable(),
   currency: currencySchema,
   fromPriceMinor: z.number().int().nonnegative().safe(),
+  // Picked by the merchant for the shop's home page.
+  featured: z.boolean().default(false),
   variants: z.array(shopVariantSchema),
 });
 export type ShopProduct = z.infer<typeof shopProductSchema>;
 
 export const shopCategorySchema = z.object({ id: idSchema, name: z.string() });
 export type ShopCategory = z.infer<typeof shopCategorySchema>;
+
+// How many products each filter choice would show, with the shopper's other filters unchanged. A category missing here has none.
+const countSchema = z.number().int().nonnegative();
+export const shopFacetsSchema = z.object({
+  total: countSchema,
+  priceMinMinor: countSchema.safe(),
+  priceMaxMinor: countSchema.safe(),
+  inStock: countSchema,
+  featured: countSchema,
+  categories: z.array(z.object({ id: idSchema, count: countSchema })),
+});
+export type ShopFacets = z.infer<typeof shopFacetsSchema>;
 
 export const shopConfigSchema = z.object({
   name: z.string(),
@@ -43,6 +57,9 @@ export const shopConfigSchema = z.object({
   pickupEnabled: z.boolean(),
   codEnabled: z.boolean(),
   upiEnabled: z.boolean(),
+  // Blank means the shop welcomes shoppers with its own name.
+  heroTitle: z.string().default(''),
+  heroTagline: z.string().default(''),
   contactText: z.string(),
   policyText: z.string(),
 });
@@ -130,6 +147,8 @@ export const shopSettingsInputSchema = z.object({
   codEnabled: z.boolean(),
   upiId: z.string().trim().regex(/^[\w.\-]{2,256}@[a-zA-Z]{2,64}$/).nullable(),
   upiPayee: plain(80).nullable(),
+  heroTitle: plain(80).default(''),
+  heroTagline: plain(160).default(''),
   contactText: plain(2000),
   policyText: plain(8000),
   lowStockThreshold: z.number().int().min(0).max(1000),

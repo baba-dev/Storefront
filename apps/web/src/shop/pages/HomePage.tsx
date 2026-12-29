@@ -1,7 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
+import { ShopHero } from '../hero/ShopHero';
+import { CategoryArt } from '../components/CategoryArt';
 import { ProductGrid, ProductSkeletons } from '../components/ProductCard';
-import { useIsDemoShop, useShopApi, useShopConfig, useShopMoney } from '../shop-context';
+import { ProductRow } from '../components/ProductRow';
+import { useIsDemoShop, useShopApi, useFeaturedProducts, useShopCategories, useShopConfig, useShopMoney } from '../shop-context';
 import { useShopPageTitle } from '../use-page-title';
 
 const TINTS = ['brand', 'info', 'success', 'warn'] as const;
@@ -12,8 +15,14 @@ export function HomePage() {
   const money = useShopMoney();
   const demo = useIsDemoShop();
   useShopPageTitle('Home');
-  const categories = useQuery({ queryKey: ['shop', 'categories'], queryFn: ({ signal }) => shopApi.categories(signal) });
+  const categories = useShopCategories();
   const arrivals = useQuery({ queryKey: ['shop', 'products', 'home-new'], queryFn: ({ signal }) => shopApi.products({ sort: 'new', limit: 8 }, signal) });
+
+  // Extras: a row that is empty or fails is left out. New arrivals wait for both, so the page does not jump when a row appears above them.
+  const featured = useFeaturedProducts();
+  const best = useQuery({ queryKey: ['shop', 'best-sellers'], queryFn: ({ signal }) => shopApi.bestSellers(signal), retry: false });
+  const rowsSettled = !featured.isPending && !best.isPending;
+  const featuredProducts = featured.data?.products ?? [], bestSellers = best.data ?? [];
 
   // Only facts the merchant has actually configured; nothing promotional is invented here.
   const facts: string[] = [];
@@ -26,14 +35,7 @@ export function HomePage() {
 
   return (
     <div className="shop-page shop-home">
-      <section className="shop-hero" aria-labelledby="shop-hero-h">
-        <p className="shop-eyebrow">Welcome to</p>
-        <h1 id="shop-hero-h">{config.name}</h1>
-        {config.contactText && <p className="shop-prose shop-hero-text">{config.contactText}</p>}
-        <Link to="/products" className="shop-btn">Shop all products</Link>
-        {/* Decorative: the same storefront illustration the merchant app uses (a CSS background from 800px up, so phones never download it). */}
-        <div className="shop-hero-scene" aria-hidden="true"><span className="shop-hero-orbit" /></div>
-      </section>
+      <ShopHero />
 
       {(categories.data?.length ?? 0) > 0 && (
         <section aria-labelledby="shop-cats-h">
@@ -42,7 +44,7 @@ export function HomePage() {
             {categories.data!.map((c, i) => (
               <li key={c.id}>
                 <Link to={`/products?category=${c.id}`} className={`shop-tile shop-tint-${TINTS[i % TINTS.length]}`}>
-                  <span className="shop-tile-mark" aria-hidden="true">{c.name.trim().charAt(0).toUpperCase()}</span>
+                  <CategoryArt name={c.name} />
                   <span className="shop-tile-name">{c.name}</span>
                   <span className="shop-tile-go" aria-hidden="true">&rarr;</span>
                 </Link>
@@ -52,7 +54,11 @@ export function HomePage() {
         </section>
       )}
 
-      <section aria-labelledby="shop-new-h">
+      {rowsSettled && featuredProducts.length > 0 && <ProductRow title="Featured" products={featuredProducts} seeAllHref="/products?featured=1" />}
+      {rowsSettled && bestSellers.length >= 3 && <ProductRow title="Best sellers" products={bestSellers} />}
+      {!rowsSettled && <ProductSkeletons count={4} />}
+
+      <section aria-labelledby="shop-new-h" hidden={!rowsSettled}>
         <div className="shop-section-row">
           <h2 id="shop-new-h" className="shop-section-h">New arrivals</h2>
           <Link to="/products?sort=new" className="shop-link">See all</Link>

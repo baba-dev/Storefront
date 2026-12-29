@@ -99,7 +99,7 @@ export function createDemoShopAdmin(host: DemoShopAdminHost): ShopAdminApi & { s
 
   const settings = (): ShopSettings => ({
     enabled: true, storeId: host.storeId(), deliveryFeeMinor: 4900, freeDeliveryOverMinor: 150000, pickupEnabled: true, codEnabled: true,
-    upiId: 'demo@upi', upiPayee: 'Demo shop',
+    upiId: 'demo@upi', upiPayee: 'Demo shop', heroTitle: '', heroTagline: '',
     contactText: 'This is a demonstration shop with made-up products. Nobody is behind this page, so nothing you do here will be read or answered.',
     policyText: 'Demo shop. Nothing on this site can be ordered, and no payment is ever needed.',
     lowStockThreshold: 5, updatedAt: null,

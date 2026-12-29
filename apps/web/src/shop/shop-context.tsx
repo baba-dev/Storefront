@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import type { ShopConfig } from '@storefront/contracts';
 import { formatMoney } from '../lib/money';
 import type { DemoShopSlug } from '../lib/demo-shop-slugs';
@@ -28,3 +29,17 @@ export const ShopBackendContext = createContext<ShopBackend>({ api: shopApi, dem
 export const useShopApi = (): ShopApi => useContext(ShopBackendContext).api;
 export const useDemoControls = (): DemoControls | null => useContext(ShopBackendContext).demo;
 export const useIsDemoShop = (): boolean => useContext(ShopBackendContext).demo !== null;
+
+/** Every page that names or lists categories shares this one query. */
+export function useShopCategories() {
+  const api = useShopApi();
+  return useQuery({ queryKey: ['shop', 'categories'], queryFn: ({ signal }) => api.categories(signal) });
+}
+export function useCategoryName(id: string | null): string | null {
+  return useShopCategories().data?.find((c) => c.id === id)?.name ?? null;
+}
+/** Shared by everything that mentions featured products. An extra: if it fails, the page simply goes without. */
+export function useFeaturedProducts() {
+  const api = useShopApi();
+  return useQuery({ queryKey: ['shop', 'products', 'featured'], queryFn: ({ signal }) => api.products({ featured: true, limit: 12 }, signal), retry: false });
+}

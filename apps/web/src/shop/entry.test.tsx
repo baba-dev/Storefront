@@ -6,8 +6,19 @@ const demoLoaded = vi.hoisted(() => vi.fn());
 vi.mock('./demo-adapter', async (original) => { demoLoaded(); return original(); });
 vi.mock('./demo-catalogues', async (original) => { demoLoaded(); return original(); });
 
+// The entry keeps its root to itself, so the tests remember each one and unmount it: a render still queued at the end would run after the page is gone.
+const roots = vi.hoisted(() => [] as { unmount(): void }[]);
+vi.mock('react-dom/client', async (original) => {
+  const actual = await original<typeof import('react-dom/client')>();
+  return { ...actual, createRoot: (...args: Parameters<typeof actual.createRoot>) => { const root = actual.createRoot(...args); roots.push(root); return root; } };
+});
+
 beforeEach(() => { vi.resetModules(); demoLoaded.mockClear(); register.mockClear(); localStorage.clear(); window.scrollTo = vi.fn(); });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(async () => {
+  for (const root of roots.splice(0)) root.unmount();
+  await new Promise((r) => setTimeout(r, 0));
+  vi.unstubAllGlobals();
+});
 
 describe('shop entry', () => {
   it('mounts without registering the service worker (the shop is online-only in v1)', async () => {

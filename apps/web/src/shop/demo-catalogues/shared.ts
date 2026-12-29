@@ -6,14 +6,17 @@ import type { ShopCategory, ShopConfig, ShopProduct, ShopStockState } from '@sto
  * demo by value (a test enforces it), but nothing is imported from it. Money is integer minor units (paise).
  */
 export type VariantSpec = { name?: string; sku: string; priceMinor: number; stock?: ShopStockState; sellable?: boolean };
-export type ProductSpec = { name: string; category: string; description: string; taxBps: number; variants: VariantSpec[] };
+export type ProductSpec = { name: string; category: string; description: string; taxBps: number; featured?: boolean; variants: VariantSpec[] };
 export type OutletSpec = {
   /** Namespaces generated ids so no two outlets ever share one. 0 is the toys shop. */
   ns: number;
   name: string;
   categories: string[];
   delivery: { feeMinor: number; freeOverMinor: number | null };
+  hero: { title: string; tagline: string };
   products: ProductSpec[];
+  /** SKUs, best first. Made up like everything else: a demo has no sales to rank. */
+  bestSellers: string[];
 };
 
 export type DemoCatalogue = {
@@ -22,6 +25,7 @@ export type DemoCatalogue = {
   categories: ShopCategory[];
   /** Newest first: the "new" sort keeps this order. */
   products: ShopProduct[];
+  bestSellers: ShopProduct[];
   /** The register SKU behind each shop variant, so a demo order can be matched to the outlet's merchant demo. */
   skuByVariantId: Record<string, string>;
 };
@@ -49,15 +53,21 @@ export function buildCatalogue(spec: OutletSpec): DemoCatalogue {
     });
     return {
       id: id(2, pn), name: p.name, description: p.description, categoryId: categoryId(p.category), imageUrl: null, currency: 'INR',
-      fromPriceMinor: Math.min(...variants.map((v) => v.priceMinor)), variants,
+      fromPriceMinor: Math.min(...variants.map((v) => v.priceMinor)), featured: p.featured ?? false, variants,
     };
+  });
+  const bestSellers = spec.bestSellers.map((sku) => {
+    const found = products.find((p) => p.variants.some((v) => skuByVariantId[v.id] === sku));
+    if (!found) throw new Error(`Unknown demo best seller: ${sku}`);
+    return found;
   });
   const name = `${spec.name} (demo)`;
   const config: ShopConfig = {
     name, currency: 'INR', deliveryFeeMinor: spec.delivery.feeMinor, freeDeliveryOverMinor: spec.delivery.freeOverMinor,
     pickupEnabled: true, codEnabled: true, upiEnabled: true,
+    heroTitle: spec.hero.title, heroTagline: spec.hero.tagline,
     contactText: 'This is a demonstration shop with made-up products. Nobody is behind this page, so nothing you do here will be read or answered.',
     policyText: 'Demo shop. Nothing on this site can be ordered, and no payment is ever needed.',
   };
-  return { name, config, categories, products, skuByVariantId };
+  return { name, config, categories, products, bestSellers, skuByVariantId };
 }

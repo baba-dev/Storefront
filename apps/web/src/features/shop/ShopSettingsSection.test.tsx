@@ -14,7 +14,7 @@ vi.mock('../../api/live', () => ({ shopAdminApi: api }));
 vi.mock('../../state/session', () => ({ useSession: () => session }));
 
 const settings = (over = {}) => ({ enabled: false, storeId: 's1', deliveryFeeMinor: 4000, freeDeliveryOverMinor: null, pickupEnabled: true, codEnabled: true,
-  upiId: 'toys@okbank', upiPayee: 'Toy Shop', contactText: 'Call us', policyText: 'No returns on sale items', lowStockThreshold: 3, updatedAt: 100, ...over });
+  upiId: 'toys@okbank', upiPayee: 'Toy Shop', heroTitle: '', heroTagline: '', contactText: 'Call us', policyText: 'No returns on sale items', lowStockThreshold: 3, updatedAt: 100, ...over });
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><ShopSettingsSection /></ToastProvider></QueryClientProvider>);
 const saveBtn = () => screen.getByRole('button', { name: 'Save shop settings' });
 beforeEach(() => { setDemoOutlet(null); session = sessionValue(); api.getSettings.mockReset(); api.saveSettings.mockReset(); api.getSettings.mockResolvedValue(settings()); });
@@ -48,7 +48,16 @@ describe('Shop settings section', () => {
     await u.click(saveBtn());
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(1));
     expect(api.saveSettings.mock.calls[0]![0]).toEqual({ enabled: true, storeId: 's1', deliveryFeeMinor: 5050, freeDeliveryOverMinor: null, pickupEnabled: true, codEnabled: true,
-      upiId: 'toys@okbank', upiPayee: 'Toy Shop', contactText: 'Call us', policyText: 'No returns on sale items', lowStockThreshold: 3 });
+      upiId: 'toys@okbank', upiPayee: 'Toy Shop', heroTitle: '', heroTagline: '', contactText: 'Call us', policyText: 'No returns on sale items', lowStockThreshold: 3 });
+  });
+  it('saves the headline and tagline shoppers see first', async () => {
+    api.saveSettings.mockImplementation(async (b) => ({ ...b, updatedAt: 200 }));
+    show(); const u = userEvent.setup();
+    await u.type(await screen.findByLabelText('Headline'), 'Play more');
+    await u.type(screen.getByLabelText('Tagline'), 'Toys that last');
+    await u.click(saveBtn());
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(1));
+    expect(api.saveSettings.mock.calls[0]![0]).toMatchObject({ heroTitle: 'Play more', heroTagline: 'Toys that last' });
   });
   it('keeps focus on the page after saving, on the status message', async () => {
     api.saveSettings.mockImplementation(async (b) => ({ ...b, updatedAt: 200 }));

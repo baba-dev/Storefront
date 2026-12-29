@@ -47,3 +47,11 @@ localStorage.removeItem('storefront-getting-started-dismissed:<orgId>'); // brin
 ```
 
 Known limits: the finished/skipped flag lives on the device, so an owner on a new device with an empty business sees setup again; logo upload needs media storage and shows a calm note where it isn't configured (staging). Screenshots: `docs/screenshots/onboarding-*.png` (light, dark, phone), regenerated with `SCREENSHOTS=1 pnpm --filter @storefront/web exec playwright test e2e/onboarding.spec.ts`.
+
+## Animated shop hero
+
+`/shop` opens with the shopfront illustration given depth, lamp light, a swaying awning and drifting motes by a small WebGL2 scene (`apps/web/src/shop/hero/`), loaded after the page has settled. The still picture stays in place for shoppers who ask for less motion or use data saver, on devices with 2 GB of memory or 2 processor cores, without hardware rendering, and whenever the scene fails or loses its graphics context. A pause button is always offered while it moves, and it stops off screen and in background tabs.
+
+- `shopfront-map-v1.webp` holds the depth (red), lamp (green) and awning (blue) data; `shopfront-v1-800.webp` is the phone size. Run `node apps/web/scripts/build-hero-map.mjs` to rebuild both if the illustration changes; the shapes in that script are traced by hand and must be retraced.
+- Browser tests have no graphics card, so they set `window.__shopHeroAllowSoftware` before loading the page.
+- Category pictures come from `categories-v1.webp`, chosen by name in `apps/web/src/shop/category-art.ts`. A product without a photo shows its category's picture with the category name on it, so it does not pass for a photo of the product.

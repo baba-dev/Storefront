@@ -48,6 +48,15 @@ describe.each(DEMO_SHOP_SLUGS)('demo catalogue: %s', (slug) => {
     for (const p of cat.products) expect(cat.categories.some((c) => c.id === p.categoryId)).toBe(true);
   });
 
+  it('fills the whole home page: a headline, featured products and best sellers a shopper can buy', async () => {
+    const cat = await loadDemoCatalogue(slug);
+    expect(cat.config.heroTitle.length).toBeGreaterThan(0);
+    expect(cat.config.heroTagline).toMatch(/made-up/);
+    expect(cat.products.filter((p) => p.featured)).toHaveLength(3);
+    expect(cat.bestSellers).toHaveLength(4);
+    for (const p of [...cat.bestSellers, ...cat.products.filter((x) => x.featured)]) expect(p.variants.some((v) => v.sellable && v.stock !== 'out'), p.name).toBe(true);
+  });
+
   it('is labelled as a demo and carries no real contact or payment details', async () => {
     const { config, name } = await loadDemoCatalogue(slug);
     expect(config.name).toBe(name);

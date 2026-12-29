@@ -1,4 +1,5 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { Check } from 'lucide-react';
 import type { ShopVariant } from '@storefront/contracts';
 import { MAX_QTY, useCart } from '../cart';
 
@@ -14,6 +15,13 @@ export function AddToCart({ variant, productName, productId, quantity = 1, label
   const inCart = useCart((s) => s.lines.find((l) => l.variantId === variant.id)?.quantity ?? 0);
   const [message, setMessage] = useState('');
   const [failed, setFailed] = useState(false);
+  // Counts successful adds, so adding again restarts the tick.
+  const [added, setAdded] = useState(0);
+  useEffect(() => {
+    if (!added) return;
+    const timer = setTimeout(() => setAdded(0), 1500);
+    return () => clearTimeout(timer);
+  }, [added]);
   const hintId = useId();
 
   if (!variant.sellable) {
@@ -22,7 +30,7 @@ export function AddToCart({ variant, productName, productId, quantity = 1, label
   const out = variant.stock === 'out';
   const click = () => {
     if (out) return;
-    if (add(variant.id, quantity, productId)) { setFailed(false); setMessage(`Added ${productName} to cart`); return; }
+    if (add(variant.id, quantity, productId)) { setFailed(false); setAdded((n) => n + 1); setMessage(`Added ${productName} to cart`); return; }
     setFailed(true);
     setMessage(inCart >= MAX_QTY
       ? `Your cart already has the most you can order of ${productName} (${MAX_QTY}).`
@@ -31,7 +39,9 @@ export function AddToCart({ variant, productName, productId, quantity = 1, label
   return (
     <div className="shop-add">
       <button type="button" className={`shop-btn shop-add-btn ${className}`} aria-disabled={out || undefined} aria-describedby={out ? hintId : undefined}
-        onClick={click}>{label}{nameSuffix && <span className="sf-sr-only"> {nameSuffix}</span>}</button>
+        onClick={click}>{label}{nameSuffix && <span className="sf-sr-only"> {nameSuffix}</span>}
+        {/* Only for the eye: the message below is what screen readers hear. */}
+        {added > 0 && <span className="shop-add-done" aria-hidden="true"><Check size={18} />Added</span>}</button>
       {out && <p id={hintId} className="shop-add-hint">Out of stock, so it can&rsquo;t be added right now.</p>}
       {/* Always mounted (empty it has no height), so the text change is announced rather than a new region appearing. */}
       <p className={`shop-added${failed ? ' is-error' : ''}`} role="status" aria-live="polite">{message}</p>

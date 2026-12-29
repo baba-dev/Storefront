@@ -43,11 +43,12 @@ export function normalizeVariant(raw: ServerVariant | Variant): Variant {
 }
 /** Product photos are private, same-origin and authenticated: the browser sends the session cookie with the <img> request. */
 export const mediaUrl = (assetId?: string | null): string | null => assetId ? '/api/v1/media/' + encodeURIComponent(assetId) : null;
-/** The live API sends shopVisible/shopDescription/shopSort; demo data has none, so they stay absent there. */
-const shopFieldsOf = (raw: object): Pick<Product, 'shopVisible' | 'shopDescription' | 'shopSort'> => {
-  const r = raw as { shopVisible?: unknown; shopDescription?: unknown; shopSort?: unknown };
+/** The live API sends shopVisible/shopFeatured/shopDescription/shopSort; demo data has none, so they stay absent there. */
+const shopFieldsOf = (raw: object): Pick<Product, 'shopVisible' | 'shopFeatured' | 'shopDescription' | 'shopSort'> => {
+  const r = raw as { shopVisible?: unknown; shopFeatured?: unknown; shopDescription?: unknown; shopSort?: unknown };
   return {
     ...(typeof r.shopVisible === 'boolean' ? { shopVisible: r.shopVisible } : {}),
+    ...(typeof r.shopFeatured === 'boolean' ? { shopFeatured: r.shopFeatured } : {}),
     ...(r.shopDescription !== undefined ? { shopDescription: typeof r.shopDescription === 'string' ? r.shopDescription : null } : {}),
     ...(r.shopSort !== undefined ? { shopSort: typeof r.shopSort === 'number' ? r.shopSort : null } : {}),
   };

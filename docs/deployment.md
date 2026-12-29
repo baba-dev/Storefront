@@ -38,12 +38,12 @@ Back up D1 and rehearse the restore before applying 0049 then 0050 through the p
 
 For application rollback, restore the prior Worker and retain the extra schema and issued codes. Old clients should use auto/Code 128 for SF labels. Do not drop the reservation triggers during live writes. If schema restoration is required, pause writes and reconcile post-backup transactions under the restore runbook.
 
-## Online shop (migrations 0052 and 0053)
+## Online shop (migrations 0052 to 0054)
 
 The public shop is part of the same Worker; it lives at `/shop` (each demo outlet has its own sample shop at `/shop/demo/<slug>`, for `toys`, `grocers`, `mall`, `pharmacy` and `electronics`; they run entirely in the visitor's browser and never call the API. A demo order is kept in that browser for 24 hours and appears under Online orders in the same outlet's demo, where it can be confirmed or cancelled. Nothing reaches a real shop, and `/shop/demo` itself opens the toys shop). It is online-only by design: it registers no service worker and has no offline catalogue.
 
 **Order of operations.**
-1. Apply `0052_online_shop.sql` and `0053_shop_order_tax_snapshot.sql` through the protected migration workflow **before** the new Worker is deployed. Both are additive.
+1. Apply `0052_online_shop.sql` and `0053_shop_order_tax_snapshot.sql` through the protected migration workflow **before** the new Worker is deployed. Both are additive. The same goes for `0054_shop_experience.sql` (featured products and the shop headline, additive): a Worker with those features fails every shop and product request until it is applied, while the previous Worker runs unchanged on the new columns.
 2. Deploy the Worker.
 3. Set `SHOP_ORGANIZATION_ID` explicitly (see "One shop, one organization"). Without it the oldest organization owns the shop, so whoever registered first owns it; setting the variable closes that window.
 4. Only then let the merchant open the shop (Settings, Shop, "Shop is open"). Orders placed by a Worker that ran between the two migrations would carry no tax snapshot.

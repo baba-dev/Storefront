@@ -58,6 +58,17 @@ describe('Products: online shop fields', () => {
     await waitFor(() => expect(api.updateProduct).toHaveBeenCalledTimes(1));
     expect(api.updateProduct).toHaveBeenCalledWith('p1', expect.objectContaining({ shopVisible: false, shopDescription: 'Hand glazed, 350 ml', shopSort: 5 }));
   });
+  it('features a product in the shop, and only offers that while it is visible', async () => {
+    const { u, dialog } = await openEditor();
+    const feature = within(dialog).getByRole('switch', { name: 'Feature in shop' });
+    expect(feature).not.toBeChecked();
+    await u.click(feature);
+    await u.click(within(dialog).getByRole('switch', { name: /Show in shop/ }));
+    expect(feature).toBeDisabled();
+    await u.click(within(dialog).getByRole('switch', { name: /Show in shop/ }));
+    await u.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(api.updateProduct).toHaveBeenCalledWith('p1', expect.objectContaining({ shopVisible: true, shopFeatured: true })));
+  });
   it('loads a hidden product as hidden and keeps an empty description as null', async () => {
     products = [{ id: 'p1', name: 'Blue mug', active: true, categoryId: null, shopVisible: false, shopDescription: null, shopSort: null, variants: [variant] }];
     const { u, dialog } = await openEditor();

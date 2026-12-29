@@ -24,8 +24,8 @@ async function expectNoPaidClaim(page:Page){
  expect(await page.locator('body').innerText()).not.toMatch(PAID_WORDS);
 }
 async function scan(page:Page,label:string){
- // Axe samples colours mid-fade, so wait until no finite animation or transition is still running.
- await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity).length),{message:'animations settled'}).toBe(0);
+ // Axe samples colours mid-fade, so wait until no finite animation or transition is still running (scroll-driven ones wait for the shopper, not the clock).
+ await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.timeline===document.timeline&&a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity).length),{message:'animations settled'}).toBe(0);
  const results=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
  const bad=results.violations.filter(v=>v.impact==='serious'||v.impact==='critical');
  expect(bad.map(v=>v.id+': '+v.nodes.slice(0,3).map(n=>n.target.join(' ')).join(' | ')),label).toEqual([]);
@@ -165,6 +165,8 @@ test.describe('shop shopper journey',()=>{
    await tabTo(/^a:Checkout/);
    await page.keyboard.press('Enter');
    await expect(page.getByRole('heading',{name:'Checkout'})).toBeVisible();
+   // The new page takes focus just after it appears; tabbing before that would start the order over.
+   await expect(page.getByRole('main')).toBeFocused();
 
    // Form fields are reached in reading order.
    const stops:string[]=[];
