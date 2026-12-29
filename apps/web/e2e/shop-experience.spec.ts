@@ -9,7 +9,7 @@ const hero = (page: Page) => page.locator('.shop-hero');
 test.describe('animated shopfront', () => {
   test('moves, and holds still when paused', async ({ page }) => {
     await allowSoftware(page);
-    await page.goto('/shop/demo');
+    await page.goto('/shop/demo/toys');
     await expect(hero(page)).toHaveAttribute('data-hero', 'webgl');
     await page.waitForTimeout(900); // the cross-fade
     const canvas = page.locator('.shop-hero-canvas');
@@ -24,7 +24,7 @@ test.describe('animated shopfront', () => {
 
   test('returns to the still picture when the graphics context is lost', async ({ page }) => {
     await allowSoftware(page);
-    await page.goto('/shop/demo');
+    await page.goto('/shop/demo/toys');
     await expect(hero(page)).toHaveAttribute('data-hero', 'webgl');
     await page.locator('.shop-hero-canvas').evaluate((c: HTMLCanvasElement) => c.getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext());
     await expect(hero(page)).toHaveAttribute('data-hero', 'still');
@@ -37,7 +37,7 @@ test.describe('animated shopfront', () => {
     page.on('request', (r) => { if (/hero-scene|shopfront-map/.test(r.url())) scene.push(r.url()); });
     await allowSoftware(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto('/shop/demo', { waitUntil: 'networkidle' });
+    await page.goto('/shop/demo/toys', { waitUntil: 'networkidle' });
     await page.waitForTimeout(2200); // longer than the idle deadline
     await expect(hero(page)).toHaveAttribute('data-hero', 'still');
     expect(scene).toEqual([]);
@@ -68,7 +68,7 @@ test.describe('filters', () => {
   };
 
   test('narrow the products beside the results, and survive a reload', async ({ page }) => {
-    await page.goto('/shop/demo/products');
+    await page.goto('/shop/demo/toys/products');
     await expect(page.getByRole('status', { name: 'Results' })).toHaveText('12 products');
     await page.getByRole('radio', { name: /Soft toys/ }).check();
     await page.getByRole('textbox', { name: 'Highest price' }).fill('700');
@@ -83,7 +83,7 @@ test.describe('filters', () => {
   });
 
   test('keep every choice when the shopper is faster than the page', async ({ page }) => {
-    await page.goto('/shop/demo/products');
+    await page.goto('/shop/demo/toys/products');
     const stock = page.getByRole('checkbox', { name: /In stock only/ });
     await expect(page.getByRole('status', { name: 'Results' })).toHaveText('12 products');
     const ticked = await stock.evaluate(async (box: HTMLInputElement) => {
@@ -101,7 +101,7 @@ test.describe('filters', () => {
 
   test('open from a button on a phone and work from the keyboard alone', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/shop/demo/products');
+    await page.goto('/shop/demo/toys/products');
     const open = page.getByRole('button', { name: 'Filters' });
     await open.focus();
     await page.keyboard.press('Enter');
@@ -118,7 +118,7 @@ test.describe('filters', () => {
   for (const theme of ['light', 'dark'] as const) {
     test(`are accessible in ${theme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-      await page.goto('/shop/demo/products?inStock=1&maxPrice=100000');
+      await page.goto('/shop/demo/toys/products?inStock=1&maxPrice=100000');
       await expect(page.getByRole('status', { name: 'Results' })).toHaveText(/products/);
       await noSeriousIssues(page);
       await page.setViewportSize({ width: 390, height: 844 });

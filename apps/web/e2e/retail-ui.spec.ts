@@ -69,7 +69,7 @@ test('the shop picker has five distinct illustrations and the sample register la
   const positions = await shops.evaluateAll(els => els.map(el => getComputedStyle(el).backgroundPosition));
   expect(new Set(positions).size).toBe(5);
   await expect(page.locator('.head-orbit')).toHaveCSS('animation-name', 'sf-orbit');
-  await page.getByRole('link', { name: 'Tinker Town Toys' }).click();
+  await page.getByRole('link', { name: 'Tinker Town Toys', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Demo mode notice' })).toBeVisible();
   await expect(page.locator('link[rel="preload"][as="image"][href="/artwork/categories-v1.webp"]')).toHaveCount(1);
   await openShift(page);

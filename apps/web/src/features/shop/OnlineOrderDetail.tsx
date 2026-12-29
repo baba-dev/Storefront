@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, Mail, MapPin, Phone } from 'lucide-react';
 import { Banner, Button, LoadingBlock, Panel, StatusBadge, Table, useToast } from '@storefront/ui';
-import { shopAdminApi } from '../../api/live';
+import { shopAdminApi } from '../../api/shop-admin';
 import { StorefrontApiError } from '../../lib/api';
 import { describeError } from '../../lib/errors';
 import { formatMoney } from '../../lib/money';

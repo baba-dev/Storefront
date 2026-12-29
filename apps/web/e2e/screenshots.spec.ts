@@ -39,9 +39,9 @@ for (const theme of ['light', 'dark'] as const) {
     test(`shop ${n} ${theme}`, async ({ browser }) => {
       const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, deviceScaleFactor: 1, reducedMotion: 'reduce' });
       const page = await ctx.newPage();
-      await page.goto('/shop/demo', { waitUntil: 'networkidle' });
+      await page.goto('/shop/demo/toys', { waitUntil: 'networkidle' });
       await page.screenshot({ path: `${OUT}/shop-home-${n}-${theme}.png`, fullPage: true });
-      await page.goto('/shop/demo/products?inStock=1&maxPrice=100000', { waitUntil: 'networkidle' });
+      await page.goto('/shop/demo/toys/products?inStock=1&maxPrice=100000', { waitUntil: 'networkidle' });
       await page.screenshot({ path: `${OUT}/shop-filters-${n}-${theme}.png` });
       await page.getByRole('article').first().hover();
       await page.getByRole('button', { name: /^Quick view/ }).first().click();

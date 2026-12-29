@@ -427,6 +427,7 @@ fieldset.shop-card-section legend + * { clear: both; }
    It uses fixed colours, not theme tokens: dark text on amber is above 12:1 in light and dark mode alike. */
 .shop-demo-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s1) var(--s4); padding: var(--s2) var(--s4); background: #ffd54a; color: #1a1400; border-bottom: 3px solid #1a1400; text-align: center; font-size: 14px; line-height: 1.35; }
 .shop-demo-banner-text { margin: 0; }
+.shop-demo-banner-links { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: var(--s2); }
 .shop-demo-banner-text strong { font-size: 15px; letter-spacing: .02em; }
 .shop-demo-banner-exit { display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--s3); border: 2px solid #1a1400; border-radius: 999px; color: #1a1400; font-weight: 700; text-decoration: none; background: transparent; white-space: nowrap; }
 .shop-demo-banner-exit:hover { background: #1a1400; color: #ffd54a; }

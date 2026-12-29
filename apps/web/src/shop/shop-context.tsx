@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ShopConfig } from '@storefront/contracts';
 import { formatMoney } from '../lib/money';
+import type { DemoShopSlug } from '../lib/demo-shop-slugs';
 import { shopApi, type ShopApi } from './shop-api';
 
 export const ShopConfigContext = createContext<ShopConfig | null>(null);
@@ -20,7 +21,7 @@ export function useShopMoney() {
 }
 
 /** What the pages need to run as the demo shop; absent for the live shop. */
-export type DemoControls = { simulateConfirm: (code: string) => void };
+export type DemoControls = { slug: DemoShopSlug; outletName: string };
 export type ShopBackend = { api: ShopApi; demo: DemoControls | null };
 
 /** Defaults to the real client: only ShopApp, on an explicit /shop/demo path, ever provides the demo backend. */

@@ -1,9 +1,12 @@
+import { shopAdminAvailable } from './ShopAdminGate';
+import { useDemoShopOutlet } from './useDemoOutlet';
+import type { DemoShopSlug } from '../../lib/demo-shop-slugs';
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Store } from 'lucide-react';
 import { Banner, Button, Field, Input, LoadingBlock, Panel, Select, StatusBadge, Switch, Textarea, useToast } from '@storefront/ui';
 import type { ShopSettings, ShopSettingsInput } from '@storefront/contracts';
-import { shopAdminApi } from '../../api/live';
+import { shopAdminApi } from '../../api/shop-admin';
 import { StorefrontApiError } from '../../lib/api';
 import { describeError } from '../../lib/errors';
 import { minorDigits, parseMajor } from '../../lib/money';
@@ -17,22 +20,26 @@ import './shop-admin.css';
 const UPI_ID = /^[\w.\-]{2,256}@[a-zA-Z]{2,64}$/;
 const LIMITS = { payee: 80, heroTitle: 80, heroTagline: 160, contact: 2000, policy: 8000, lowStock: 1000 };
 
-/** Settings → Shop. Owner and manager only; in the demo there is no shop, so it says so instead of pretending. */
+/**
+ * Settings → Shop. Owner and manager only. In a demo outlet the same form is shown read-only, because the demo shop's settings are fixed;
+ * the classic demo has no shop, so it says so instead of pretending.
+ */
 export function ShopSettingsSection() {
   const { mode, can } = useSession();
-  if (mode === 'demo') return <Panel title="Online shop"><Banner tone="demo" title="Not available in the demo yet">The online shop is not part of the demo. Sign in with a real account to set one up.</Banner></Panel>;
+  const demoShop = useDemoShopOutlet();
+  if (!shopAdminAvailable(mode, demoShop)) return <Panel title="Online shop"><Banner tone="demo" title="Not available in the demo yet">This demo has no online shop. Try one of the shop demos, or sign in with a real account to set one up.</Banner></Panel>;
   if (!can('shop:manage')) return <Panel title="Online shop"><Banner tone="info" title="Only owners and managers can change shop settings.">Ask the account owner if the shop needs changing.</Banner></Panel>;
-  return <LoadedSettings />;
+  return <LoadedSettings demoShop={mode === 'demo' ? demoShop : null} />;
 }
 
-function LoadedSettings() {
+function LoadedSettings({ demoShop }: { demoShop: DemoShopSlug | null }) {
   const q = useQuery({ queryKey: SHOP_SETTINGS_KEY, queryFn: () => shopAdminApi.getSettings() });
   if (q.isPending) return <Panel title="Online shop"><LoadingBlock rows={5} label="Loading shop settings" /></Panel>;
   if (q.isError) return <Panel title="Online shop"><ErrorPanel error={q.error} onRetry={() => void q.refetch()} /></Panel>;
-  return <SettingsForm initial={q.data} />;
+  return <SettingsForm initial={q.data} demoShop={demoShop} />;
 }
 
-function SettingsForm({ initial }: { initial: ShopSettings }) {
+function SettingsForm({ initial, demoShop }: { initial: ShopSettings; demoShop: DemoShopSlug | null }) {
   const { me } = useSession();
   const { currency, locale } = useMoney();
   const qc = useQueryClient();
@@ -90,12 +97,18 @@ function SettingsForm({ initial }: { initial: ShopSettings }) {
       else { const f = describeError(e); setError({ title: f.title, message: f.message }); }
     } finally { setBusy(false); }
   };
-  const link = `${window.location.origin}/shop`;
+  const link = `${window.location.origin}${demoShop ? `/shop/demo/${demoShop}` : '/shop'}`;
   const copy = async () => { try { await navigator.clipboard.writeText(link); toast.show('Shop link copied'); } catch { toast.show('Could not copy. Select the link and copy it by hand.', 'danger'); } };
   const stores = me?.stores ?? [];
 
   return (
+    <fieldset className="shop-settings-fieldset" disabled={demoShop !== null}>
     <div className="stack">
+      {demoShop ? (
+        <Banner tone="demo" title="Demo settings: changes are not kept">
+          These are the settings of the demo shop, shown for reference. <a className="link" href={`/shop/demo/${demoShop}`}>Open the demo shop</a> to see how shoppers use it.
+        </Banner>
+      ) : null}
       <Panel title="Online shop" description="A public page where shoppers browse your products and place orders. You confirm payment by hand; stock is held for each order." actions={<StatusBadge tone={initial.enabled ? 'success' : 'neutral'}>{initial.enabled ? 'Open' : 'Closed'}</StatusBadge>}>
         <div className="stack">
           {error ? <Banner tone="danger" title={error.title}>{error.message}</Banner> : null}
@@ -151,10 +164,13 @@ function SettingsForm({ initial }: { initial: ShopSettings }) {
           <Field label="Show “low stock” at or below" error={lowBad ? `Enter a whole number from 0 to ${LIMITS.lowStock}.` : null} hint="Shoppers see a low-stock note, never your exact count."><Input inputMode="numeric" value={lowStock} disabled={busy} onChange={(e) => setLowStock(e.target.value)} style={{ maxWidth: 160 }} /></Field>
         </div>
       </Panel>
-      <div className="row">
-        <Button loading={busy} disabled={!canSave} icon={<Store size={18} aria-hidden />} onClick={() => void save()}>Save shop settings</Button>
-        <span ref={savedRef} tabIndex={-1} role="status" className="muted" style={{ outline: 'none' }}>{!changed && !busy ? 'No unsaved changes' : ''}</span>
-      </div>
+      {demoShop ? null : (
+        <div className="row">
+          <Button loading={busy} disabled={!canSave} icon={<Store size={18} aria-hidden />} onClick={() => void save()}>Save shop settings</Button>
+          <span ref={savedRef} tabIndex={-1} role="status" className="muted" style={{ outline: 'none' }}>{!changed && !busy ? 'No unsaved changes' : ''}</span>
+        </div>
+      )}
     </div>
+    </fieldset>
   );
 }

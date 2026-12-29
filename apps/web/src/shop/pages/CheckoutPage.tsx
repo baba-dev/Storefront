@@ -368,7 +368,7 @@ export function CheckoutPage() {
 
         <aside className="shop-summary" aria-label="Order summary" aria-busy={ariaBusy}>
           <h2>Your order</h2>
-          {demo && <p className="shop-demo-tag"><strong>DEMO ORDER</strong> Nothing will be ordered.</p>}
+          {demo && <p className="shop-demo-tag"><strong>DEMO ORDER</strong> Nothing will be ordered. Use made-up details: they are kept only in this browser, for 24 hours.</p>}
           <ul className="shop-mini-lines">
             {items.map((i) => (
               <li key={i.line.variantId}>

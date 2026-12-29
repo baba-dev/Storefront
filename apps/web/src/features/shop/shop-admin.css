@@ -43,3 +43,6 @@
 @media (max-width: 760px) { .shop-settings-grid { grid-template-columns: 1fr; } }
 .shop-link-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .shop-link-row code { padding: 8px 12px; border-radius: 8px; background: var(--surface-soft); border: 1px solid var(--line); overflow-wrap: anywhere; }
+
+/* Demo outlets show the shop settings form read-only: a disabled fieldset with none of the default fieldset chrome. */
+.shop-settings-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }

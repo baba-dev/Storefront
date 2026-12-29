@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test';
 
-/** The public demo shop: reached from the demo picker, unmistakably labelled, and entirely free of /api/ calls. */
+/** The public demo shop: reached from the demo picker, unmistakably labelled, and entirely free of /api/ calls. The full shop-to-merchant loop for every outlet is in demo-shops.spec.ts. */
 test.describe('demo shop', () => {
-  test('browse, cart, checkout, demo order and simulated confirmation with the banner everywhere and no api calls', async ({ page }) => {
+  test('browse, cart, checkout and a demo order with the banner everywhere and no api calls', async ({ page }) => {
     await page.goto('/demo');
     // Everything the merchant app asked for before entering the shop is irrelevant; from here on the shop must never use /api/.
-    await page.getByRole('link', { name: 'Visit the demo shop' }).click();
-    await expect(page).toHaveURL(/\/shop\/demo$/);
+    await page.getByRole('link', { name: 'Visit the demo shop for Tinker Town Toys' }).click();
+    await expect(page).toHaveURL(/\/shop\/demo\/toys$/);
     const shopCalls: string[] = [];
     page.on('request', (r) => { if (new URL(r.url()).pathname.startsWith('/api/')) shopCalls.push(r.method() + ' ' + r.url()); });
 
@@ -25,7 +25,7 @@ test.describe('demo shop', () => {
     await page.keyboard.press('Escape');
     await page.getByRole('link', { name: 'Plush dino' }).first().click();
     // Wait for the product page itself: while the list is still mounted every card has its own "Add to cart" button.
-    await expect(page).toHaveURL(/\/shop\/demo\/p\/[0-9a-f-]+$/);
+    await expect(page).toHaveURL(/\/shop\/demo\/toys\/p\/[0-9a-f-]+$/);
     const main = page.getByRole('main');
     await expect(main.getByRole('heading', { level: 1, name: 'Plush dino' })).toBeVisible();
     await expect(banner).toBeVisible();
@@ -44,12 +44,12 @@ test.describe('demo shop', () => {
     await page.getByRole('button', { name: 'Place demo order' }).click();
 
     await expect(page.getByRole('heading', { name: 'Demo order received' })).toBeVisible();
-    await expect(page).toHaveURL(/\/shop\/demo\/order\/DEMO-/);
+    await expect(page).toHaveURL(/\/shop\/demo\/toys\/order\/DEMO-/);
     await expect(banner).toBeVisible();
     await expect(page.getByText(/Nothing was ordered and no payment is needed/)).toBeVisible();
     await expect(page.getByText(/Open my UPI app|Pay by UPI/)).toHaveCount(0);
-    await page.getByRole('button', { name: 'Simulate shop confirming payment' }).click();
-    await expect(page.getByRole('heading', { name: 'Demo order confirmed (simulated)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Simulate shop confirming payment' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'See this order as the shop owner' })).toHaveAttribute('href', '/demo/toys?next=/online-orders');
 
     expect(shopCalls).toEqual([]);
   });

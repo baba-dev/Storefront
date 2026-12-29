@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useParams } from 'react-router';
 import type { ShopOrderStatus, ShopOrderStatusValue } from '@storefront/contracts';
@@ -95,20 +95,19 @@ function PaymentPanel({ order, code, placed }: { order: ShopOrderStatus; code: s
   );
 }
 
-/** Demo orders: no payment instructions at all, just an honest explanation and the simulation control. */
-function DemoPanel({ order, code }: { order: ShopOrderStatus; code: string }) {
+/** Demo orders: no payment instructions at all, just an honest explanation and a way to play the shop owner. */
+function DemoPanel({ order }: { order: ShopOrderStatus }) {
   const demo = useDemoControls();
-  const queryClient = useQueryClient();
   if (order.status === 'cancelled') return null;
   const confirmed = order.paymentState === 'confirmed';
   return (
     <section className="shop-panel shop-demo-panel" aria-labelledby="demo-pay-h">
       <h2 id="demo-pay-h">Demo order</h2>
-      <p>{confirmed ? 'Simulated: the demo shop marked this order as confirmed. No real payment happened and no goods are on their way.' : 'Nothing was ordered and no payment is needed. This page only shows what a shopper would see.'}</p>
-      {!confirmed && (
+      <p>{confirmed ? 'The shop owner confirmed this order in the demo. No real payment happened and no goods are on their way.' : 'Nothing was ordered and no payment is needed. This page only shows what a shopper would see.'}</p>
+      {demo && (
         <>
-          <button type="button" className="shop-btn" onClick={() => { demo?.simulateConfirm(code); void queryClient.invalidateQueries({ queryKey: ['shop', 'order'] }); }}>Simulate shop confirming payment</button>
-          <p className="shop-muted shop-fine">Demo only. In a real shop, the shopkeeper confirms a payment by hand; here this button stands in for that.</p>
+          <a className="shop-btn" href={`/demo/${demo.slug}?next=/online-orders`}>See this order as the shop owner</a>
+          <p className="shop-muted shop-fine">Demo only. In a real shop, the shopkeeper confirms a payment by hand. Open the demo as the shop owner to confirm or cancel this order.</p>
         </>
       )}
     </section>
@@ -118,7 +117,7 @@ function DemoPanel({ order, code }: { order: ShopOrderStatus; code: string }) {
 function Headline({ order, demo }: { order: ShopOrderStatus; demo: boolean }) {
   if (demo && order.status !== 'cancelled') {
     return order.paymentState === 'confirmed'
-      ? <><h1 id="order-h">Demo order confirmed (simulated)</h1><p className="shop-lead">Demo only: your order status is <strong>{STATUS_LABEL[order.status]}</strong>.</p></>
+      ? <><h1 id="order-h">Demo order confirmed</h1><p className="shop-lead">Demo only: your order status is <strong>{STATUS_LABEL[order.status]}</strong>.</p></>
       : <><h1 id="order-h">Demo order received</h1><p className="shop-lead">Demo only: this order is not real. Your order status: <strong>{STATUS_LABEL[order.status]}</strong>.</p></>;
   }
   if (order.status === 'cancelled') return (
@@ -133,12 +132,12 @@ function Headline({ order, demo }: { order: ShopOrderStatus; demo: boolean }) {
 function NotFound({ demo }: { demo: boolean }) {
   useShopPageTitle('Order not found');
   if (demo) {
-    // Demo orders live only in memory, so a reload is the usual way to land here: say so instead of blaming the link.
+    // Demo orders are forgotten after 24 hours or on a demo reset: say so instead of blaming the link.
     return (
       <section className="shop-page shop-center" aria-labelledby="order-h">
         <div className="shop-state">
           <h1 id="order-h">We couldn&rsquo;t find this order</h1>
-          <p className="shop-muted">Demo orders are kept only until you reload or leave this page, so this order is gone. Start a new demo order from the shop.</p>
+          <p className="shop-muted">Demo orders are kept in this browser for 24 hours, and a demo reset forgets them sooner, so this order is no longer here. Start a new demo order from the shop.</p>
           <Link to="/products" className="shop-btn">Back to the demo shop</Link>
         </div>
       </section>
@@ -162,7 +161,9 @@ export function OrderPage({ pollMs = ORDER_POLL_MS }: { pollMs?: number }) {
   const config = useShopConfig();
   const money = useShopMoney();
   const token = hash.replace(/^#/, '');
-  const demo = useDemoControls() !== null;
+  const demoControls = useDemoControls();
+  const demo = demoControls !== null;
+  const queryClient = useQueryClient();
   const placed = useRef(recallPlaced(code)).current;
   useShopPageTitle('Your order');
 
@@ -179,6 +180,22 @@ export function OrderPage({ pollMs = ORDER_POLL_MS }: { pollMs?: number }) {
     refetchOnWindowFocus: true, staleTime: 0,
     retry: (n, e) => !(e instanceof StorefrontApiError && e.status >= 400 && e.status < 500) && n < 2,
   });
+
+  // The merchant demo confirms or cancels demo orders in another page (possibly another tab): follow its writes to the shared store.
+  const demoSlug = demoControls?.slug;
+  useEffect(() => {
+    if (!demoSlug) return undefined;
+    let stopped = false;
+    let off: (() => void) | undefined;
+    // Loaded only in a demo, so the live shop never downloads the demo order store. The refetch on subscribing covers a change made in between.
+    void import('../../lib/demo-shop-orders').then(({ subscribeDemoShopOrders }) => {
+      if (stopped) return;
+      const refresh = () => { void queryClient.invalidateQueries({ queryKey: ['shop', 'order'] }); };
+      off = subscribeDemoShopOrders(demoSlug, refresh);
+      refresh();
+    });
+    return () => { stopped = true; off?.(); };
+  }, [demoSlug, queryClient]);
 
   if (!code || !token) return <NotFound demo={demo} />;
   if (query.error instanceof StorefrontApiError && query.error.status === 404) return <NotFound demo={demo} />;
@@ -205,7 +222,7 @@ export function OrderPage({ pollMs = ORDER_POLL_MS }: { pollMs?: number }) {
       <div role="status" aria-live="polite" aria-atomic="true" className="shop-order-head"><Headline order={order} demo={demo} /></div>
 
       <div className="shop-order-grid">
-        {demo ? <DemoPanel order={order} code={order.code} /> : <PaymentPanel order={order} code={order.code} placed={placed} />}
+        {demo ? <DemoPanel order={order} /> : <PaymentPanel order={order} code={order.code} placed={placed} />}
         <section className="shop-panel" aria-labelledby="items-h">
           <h2 id="items-h">Your items</h2>
           <ul className="shop-mini-lines is-priced">
@@ -216,7 +233,7 @@ export function OrderPage({ pollMs = ORDER_POLL_MS }: { pollMs?: number }) {
             <div><dt>{order.fulfilment === 'pickup' ? 'Pickup' : 'Delivery'}</dt><dd>{order.deliveryFeeMinor === 0 ? 'Free' : money(order.deliveryFeeMinor)}</dd></div>
             <div className="shop-totals-grand"><dt>Total</dt><dd>{money(order.totalMinor)}</dd></div>
           </dl>
-          <p className="shop-muted shop-fine">{demo ? 'Demo orders exist only in this browser tab. Reloading the page forgets this order.' : 'Keep this page\u2019s link so you can come back to this order. If you gave an email address, the shop may also send the link there.'}</p>
+          <p className="shop-muted shop-fine">{demo ? 'Demo orders are kept in this browser for 24 hours. Nothing is sent anywhere.' : 'Keep this page\u2019s link so you can come back to this order. If you gave an email address, the shop may also send the link there.'}</p>
         </section>
       </div>
       <p className="shop-muted shop-fine">
