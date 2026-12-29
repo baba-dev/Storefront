@@ -29,10 +29,11 @@ function PriceRange({ filters, facets, onChange }: { filters: ProductFilters; fa
   };
   const field = (label: string, value: string, set: (v: string) => void, invalid: boolean, hint?: number) => (
     <input className="shop-select" type="text" inputMode="decimal" autoComplete="off" maxLength={15} aria-label={label} aria-invalid={invalid} aria-describedby={invalid ? errorId : undefined}
-      placeholder={hint === undefined ? undefined : typed(hint)} value={value} onChange={(e) => set(e.target.value)} onBlur={() => apply()} />
+      placeholder={hint === undefined ? undefined : typed(hint)} value={value} onChange={(e) => set(e.target.value)} />
   );
   return (
-    <form className="shop-filter-price" onSubmit={apply}>
+    // Applied on leaving the pair, not each box: a range being moved upwards is briefly back to front, and swapping it then would lose a price.
+    <form className="shop-filter-price" onSubmit={apply} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) apply(); }}>
       {field('Lowest price', low, setLow, bad.low, facets?.priceMinMinor)}
       <span aria-hidden="true">to</span>
       {field('Highest price', high, setHigh, bad.high, facets?.priceMaxMinor)}

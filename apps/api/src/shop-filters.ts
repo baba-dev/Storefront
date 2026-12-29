@@ -38,10 +38,11 @@ export function filterSql(f:ShopFilters,shop:Shop):Sql{
  return {where:parts.join(' AND '),args};
 }
 type Group={categoryId:string|null;total:number;low:number|null;high:number|null;inStock:number;featured:number};
-/** How many products each filter choice would show with the other filters unchanged. One grouped scan; the category filter is applied last. */
+/** How many products each filter choice would show with the other filters unchanged. One grouped scan; the category filter is applied last.
+ * MATERIALIZED keeps the price and stock lookups to one per product; inlined, they would repeat for every column that uses them. */
 export async function shopFacets(db:D1Database,f:ShopFilters,shop:Shop):Promise<ShopFacets>{
  const {where,args}=visibleSql(f.q,shop);
- const rows=(await db.prepare(`WITH base AS (SELECT p.category_id AS categoryId,p.shop_featured AS feat,${FROM_PRICE} AS price,${BUYABLE} AS buyable FROM products p WHERE ${where}),
+ const rows=(await db.prepare(`WITH base AS MATERIALIZED (SELECT p.category_id AS categoryId,p.shop_featured AS feat,${FROM_PRICE} AS price,${BUYABLE} AS buyable FROM products p WHERE ${where}),
   flagged AS (SELECT *,(price BETWEEN ? AND ?) AS okPrice,(?=0 OR buyable) AS okStock,(?=0 OR feat) AS okFeatured FROM base)
   SELECT categoryId,SUM(okPrice AND okStock AND okFeatured) AS total,MIN(CASE WHEN okStock AND okFeatured THEN price END) AS low,
   MAX(CASE WHEN okStock AND okFeatured THEN price END) AS high,SUM(okPrice AND okFeatured AND buyable) AS inStock,

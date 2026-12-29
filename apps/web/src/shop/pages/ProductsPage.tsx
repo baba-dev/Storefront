@@ -59,7 +59,9 @@ export function ProductsPage() {
   const clearedQuery = active > 0 ? writeFilters(params, { q: filters.q }).toString() : '';
   const settled = list.isSuccess && !list.isPlaceholderData;
   const total = facets.isError ? undefined : facets.data?.total;
-  const resultText = !settled || facets.isPlaceholderData ? '' : total === undefined ? `Showing ${products(shown.length)}` : products(total);
+  const resultText = !settled || facets.isPlaceholderData ? '' : total === undefined ? `Showing ${products(shown.length)}`
+    // After "Load more" the total is unchanged, so say how many are showing or a screen reader hears nothing.
+    : (list.data?.pages.length ?? 0) > 1 ? `Showing ${shown.length} of ${products(total)}` : products(total);
   const panel = <FilterPanel filters={filters} facets={facets.isError ? undefined : facets.data} categories={categories.data ?? []} onChange={change} />;
 
   return (

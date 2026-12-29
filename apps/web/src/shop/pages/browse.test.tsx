@@ -179,6 +179,28 @@ describe('shop filters', () => {
     expect(productCalls(fn).some((u) => u.searchParams.has('maxPrice'))).toBe(false);
   });
 
+  it('moving a range upwards keeps both new prices: nothing applies until the shopper leaves the pair', async () => {
+    await open('/shop/products?minPrice=10000&maxPrice=50000');
+    const low = screen.getByRole('textbox', { name: 'Lowest price' }), high = screen.getByRole('textbox', { name: 'Highest price' });
+    await userEvent.clear(low);
+    await userEvent.type(low, '600');
+    await userEvent.tab();
+    expect(high).toHaveFocus();
+    await userEvent.clear(high);
+    await userEvent.type(high, '1000');
+    await userEvent.tab();
+    await waitFor(() => expect(window.location.search).toBe('?minPrice=60000&maxPrice=100000'));
+    expect(low).toHaveValue('600');
+    expect(high).toHaveValue('1000');
+  });
+
+  it('says how many are showing after "Load more", so a screen reader hears that it worked', async () => {
+    await open('/shop/products', (url) => withFacets(url) ?? (url.pathname === '/api/v1/shop/products' ? json(200, { data: [mk(url.searchParams.has('cursor') ? 3 : 1)], page: { cursor: url.searchParams.has('cursor') ? null : '1' } }) : undefined));
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Results' })).toHaveTextContent(/^9 products$/));
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Results' })).toHaveTextContent('Showing 2 of 9 products'));
+  });
+
   it('removes one filter by its tag, and "Clear all" keeps the search and sort', async () => {
     await open(`/shop/products?q=toy&sort=new&maxPrice=50000&inStock=1&category=${CAT_A}`);
     await userEvent.click(screen.getByRole('button', { name: 'Remove filter: Up to \u20b9500' }));

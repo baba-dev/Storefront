@@ -160,3 +160,25 @@ test('the ranking is remembered, but a product hidden since then disappears at o
  s.sql.exec("UPDATE products SET shop_visible=0 WHERE id='b'");
  assert.equal(await best(s),'A');
 });
+test('products kept out of the shop never crowd the best sellers out, however well they sell in store',async()=>{
+ const s=catalogue();
+ sell(s,'a-v0',1);
+ for(let i=0;i<30;i++){add(s,'h'+i,'H',[{price:100}]);sell(s,`h${i}-v0`,50);}
+ s.sql.exec("UPDATE products SET shop_visible=0 WHERE name='H'");
+ assert.equal(await best(s),'A');
+});
+// Without an index on the product, each price and stock lookup reads every variant in the shop: 500 products meant two million rows per filter change.
+test('the list, the counts and the price sort look up variants by product, not by reading them all',async()=>{
+ for(const path of ['/shop/facets?inStock=1','/shop/products?inStock=1&minPrice=1','/shop/products?sort=price_asc']){
+  const s=catalogue(),seen=[],prepare=s.sql.prepare.bind(s.sql);
+  s.sql.prepare=text=>{seen.push(text);return prepare(text);};
+  assert.equal((await s.get(path)).status,200);
+  const plans=seen.filter(t=>/FROM products p/.test(t)&&/FROM variants v/.test(t)).map(t=>prepare('EXPLAIN QUERY PLAN '+t).all(...Array(t.split('?').length-1).fill(0)).map(r=>r.detail));
+  assert.ok(plans.length,path);
+  for(const plan of plans){
+   const variants=plan.filter(d=>/^(SEARCH|SCAN) v\b/.test(d));
+   assert.ok(variants.length,path);
+   for(const d of variants)assert.match(d,/product_id=\?/,path+': '+d);
+  }
+ }
+});
