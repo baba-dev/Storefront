@@ -61,7 +61,7 @@ const out = await page.evaluate(async (base64) => {
   const full = new Image(); full.src = 'data:image/webp;base64,' + base64; await full.decode();
   const small = document.createElement('canvas'); small.width = 800; small.height = Math.round(800 * full.height / full.width);
   const s = small.getContext('2d'); s.imageSmoothingQuality = 'high'; s.drawImage(full, 0, 0, small.width, small.height);
-  return { size: [full.width, full.height], map: map.toDataURL('image/webp', 0.9), small: small.toDataURL('image/webp', 0.82) };
+  return { size: [full.width, full.height], map: map.toDataURL('image/webp', 0.9), small: small.toDataURL('image/webp', 0.62) };
 }, picture);
 await browser.close();
 for (const [name, url] of [['shopfront-map-v1.webp', out.map], ['shopfront-v1-800.webp', out.small]]) {

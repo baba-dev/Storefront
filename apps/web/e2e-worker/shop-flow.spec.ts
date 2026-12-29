@@ -165,6 +165,8 @@ test.describe('shop shopper journey',()=>{
    await tabTo(/^a:Checkout/);
    await page.keyboard.press('Enter');
    await expect(page.getByRole('heading',{name:'Checkout'})).toBeVisible();
+   // The new page takes focus just after it appears; tabbing before that would start the order over.
+   await expect(page.getByRole('main')).toBeFocused();
 
    // Form fields are reached in reading order.
    const stops:string[]=[];
