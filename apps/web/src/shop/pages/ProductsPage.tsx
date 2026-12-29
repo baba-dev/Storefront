@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { SlidersHorizontal } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router';
@@ -22,7 +22,10 @@ export function ProductsPage() {
   const results = useRef<HTMLDivElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const wide = useMedia('(min-width: 1000px)');
-  const filters = readFilters(params);
+  // The router updates the address a moment after a click. Until then the choice just made is the truth, so a tick shows at once and a second quick one builds on it.
+  const [chosen, setChosen] = useState<ProductFilters | null>(null);
+  useEffect(() => setChosen(null), [params]);
+  const filters = chosen ?? readFilters(params);
   const rawSort = params.get('sort');
   const sort = PRODUCT_SORTS.find((s) => s === rawSort);
 
@@ -42,9 +45,9 @@ export function ProductsPage() {
   const heading = filters.q ? `Results for \u201c${filters.q}\u201d` : activeCategory ? activeCategory.name : 'All products';
   useShopPageTitle(filters.q ? `Search: ${filters.q}` : heading);
 
-  const change = (next: ProductFilters) => setParams(writeFilters(params, next));
+  const change = (next: ProductFilters) => { setChosen(next); setParams(writeFilters(params, next)); };
   const setSort = (value: string) => {
-    const p = new URLSearchParams(params);
+    const p = writeFilters(params, filters);
     if (value) p.set('sort', value); else p.delete('sort');
     setParams(p, { replace: true });
   };

@@ -82,6 +82,23 @@ test.describe('filters', () => {
     await expect(page.getByRole('status', { name: 'Results' })).toHaveText('4 products');
   });
 
+  test('keep every choice when the shopper is faster than the page', async ({ page }) => {
+    await page.goto('/shop/demo/products');
+    const stock = page.getByRole('checkbox', { name: /In stock only/ });
+    await expect(page.getByRole('status', { name: 'Results' })).toHaveText('12 products');
+    const ticked = await stock.evaluate(async (box: HTMLInputElement) => {
+      box.click();
+      await Promise.resolve(); // React has handled the click, but the address has not caught up yet.
+      const now = box.checked;
+      box.closest('.shop-filters')!.querySelectorAll<HTMLInputElement>('input[type=radio]')[2]!.click();
+      return now;
+    });
+    expect(ticked).toBe(true);
+    await expect(page.getByRole('radio', { name: /Soft toys/ })).toBeChecked();
+    await expect(stock).toBeChecked();
+    await expect(page).toHaveURL(/category=.*inStock=1/);
+  });
+
   test('open from a button on a phone and work from the keyboard alone', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/shop/demo/products');

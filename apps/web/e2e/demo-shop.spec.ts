@@ -16,6 +16,13 @@ test.describe('demo shop', () => {
 
     await page.getByRole('link', { name: 'Shop all products' }).click();
     await expect(banner).toBeVisible();
+    // Filters and quick view work from the made-up catalogue alone.
+    await page.getByRole('radio', { name: /Soft toys/ }).check();
+    await expect(page.getByRole('status', { name: 'Results' })).toHaveText('4 products');
+    await page.getByRole('article').filter({ hasText: 'Teddy bear' }).hover();
+    await page.getByRole('button', { name: 'Quick view of Teddy bear (30 cm)' }).click();
+    await page.getByRole('dialog', { name: 'Teddy bear (30 cm)' }).getByRole('radio', { name: /Cream/ }).check();
+    await page.keyboard.press('Escape');
     await page.getByRole('link', { name: 'Plush dino' }).first().click();
     // Wait for the product page itself: while the list is still mounted every card has its own "Add to cart" button.
     await expect(page).toHaveURL(/\/shop\/demo\/p\/[0-9a-f-]+$/);

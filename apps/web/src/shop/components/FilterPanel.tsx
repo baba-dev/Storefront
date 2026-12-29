@@ -16,7 +16,9 @@ function PriceRange({ filters, facets, onChange }: { filters: ProductFilters; fa
   const [high, setHigh] = useState(typed(filters.maxPrice));
   const [bad, setBad] = useState({ low: false, high: false });
   // The boxes follow the address when the range changes elsewhere: a removed tag, the back button, a reversed range put right.
-  useEffect(() => { setLow(typed(filters.minPrice)); setHigh(typed(filters.maxPrice)); setBad({ low: false, high: false }); }, [filters.minPrice, filters.maxPrice]);
+  // One at a time: applying the lower price must not wipe a higher one still being typed.
+  useEffect(() => { setLow(typed(filters.minPrice)); setBad((b) => ({ ...b, low: false })); }, [filters.minPrice]);
+  useEffect(() => { setHigh(typed(filters.maxPrice)); setBad((b) => ({ ...b, high: false })); }, [filters.maxPrice]);
 
   const apply = (e?: FormEvent) => {
     e?.preventDefault();

@@ -454,4 +454,5 @@ html.shop-demo-doc { --shop-header-h: 170px; }
 }
 @keyframes shop-pop { from { opacity: 0; transform: scale(.92); } }
 @keyframes shop-bump { 40% { transform: scale(1.35); } }
-@keyframes shop-reveal { from { opacity: .35; transform: translateY(28px); } }
+/* Movement only: a section resting half way up the screen must stay fully readable. */
+@keyframes shop-reveal { from { transform: translateY(56px); } }
