@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import { loyaltySchema, walletAdjustmentSchema, type WalletBalance, type WalletEntry } from '@storefront/contracts';
 import { apiId, asData, fail, jsonBody, now, parseBody, principal, requirePermission, sqlError, type ApiContext, type AppEnv } from './types';
 import { sha256, throttle, verifyPin } from './security';

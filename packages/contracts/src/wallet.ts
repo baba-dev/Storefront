@@ -1,4 +1,4 @@
-import {z} from 'zod';
+import * as z from 'zod';
 const positive=z.number().int().positive().max(1000000);
 export const loyaltySchema=z.object({
  enabled:z.boolean(),pointsPerMajorUnit:positive,redeemValueMinorPerPoint:positive,minRedeemPoints:positive,
