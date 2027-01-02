@@ -43,5 +43,5 @@ No longer gaps: password recovery, transfers list, cash pay-in/out, subscription
 
 ## Update: gaps closed since the first slice (verified against `apps/api/src` routes)
 No longer gaps: audit-log listing (`GET /audit-log`), per-staff reports (`GET /reports/cashiers`), manager override and PIN switching (`POST /auth/manager-override`, `/auth/pin-switch`, `/team/me/pin`), split tender (`tenders[]`, max 5), server quotes (`POST /checkout/quote` + `quoteToken`), weighted items, serials/IMEI, batches/expiry, bundles, stock counts, reorder policies, receipt sharing (private links, email, gift receipts), customer display pairing and offline recovery reviews.
-Still open: product media needs the R2 binding per environment; purchase orders have no cancel/edit; loyalty/store credit, promotions, and an hourly sales report do not exist yet; the receipt WhatsApp/SMS hand-off is client-only and delivery is never confirmed.
+Still open: product media needs the R2 binding per environment; purchase orders have no cancel/edit; promotions and an hourly sales report do not exist yet; the receipt WhatsApp/SMS hand-off is client-only and delivery is never confirmed.
 Provisional offline cash replay is server-supported (idempotent replay, reconciled payments return `OFFLINE_PAYMENT_ALREADY_REVIEWED`) but stays off in live builds unless `VITE_PROVISIONAL_QUEUE=true`.

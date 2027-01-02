@@ -125,15 +125,19 @@ export type RegisterSession = {
   expectedCashAtCloseMinor?: MoneyMinor | null; cashVarianceAtCloseMinor?: MoneyMinor | null;
   closedBy?: string | null; closeNotes?: string | null;
 };
-export type SaleTenderMethod = 'cash' | 'external_card' | 'manual_upi';
-export type SaleReceipt = {
+export type SaleTenderMethod = 'cash' | 'external_card' | 'manual_upi' | 'store_credit';
+export type SaleWalletSnapshot = {
+  storeCreditAppliedMinor?: MoneyMinor; storeCreditBalanceMinor?: MoneyMinor;
+  loyaltyEarnedPoints?: number; loyaltyRedeemedPoints?: number; loyaltyBalance?: number;
+};
+export type SaleReceipt = SaleWalletSnapshot & {
   id: string; orderNumber?: string | null; status: 'completed'; currency: string;
   subtotalMinor: MoneyMinor; discountMinor: MoneyMinor; taxMinor: MoneyMinor;
   roundingMinor?: MoneyMinor; totalMinor: MoneyMinor;
   changeMinor: MoneyMinor; storeId: string; paymentMethod: SaleTenderMethod;
   paymentVerification: 'cashier_attested'; createdAt: UnixSeconds;
 };
-export type SaleOrderSummary = {
+export type SaleOrderSummary = SaleWalletSnapshot & {
   id: string; orderNumber?: string | null; storeId: string; registerSessionId: string | null; customerId?: string | null;
   customerName?: string | null; status: string; currency: string; subtotalMinor: MoneyMinor;
   discountMinor: MoneyMinor; taxMinor: MoneyMinor; roundingMinor?: MoneyMinor; totalMinor: MoneyMinor;

@@ -8,6 +8,7 @@ export const organizations = sqliteTable('organizations', {
   defaultTaxRateBps: integer('default_tax_rate_bps').notNull().default(0),
   taxInclusive: integer('tax_inclusive', { mode: 'boolean' }).notNull().default(false),
   cashRoundingMinor: integer('cash_rounding_minor').notNull().default(0),
+  loyaltyJson: text('loyalty_json'),
   receiptTemplate: text('receipt_template'),
   receiptHeader: text('receipt_header'),
   receiptFooter: text('receipt_footer'),
@@ -168,6 +169,9 @@ export const orders = sqliteTable('orders', {
 }, (t) => [index('orders_org_created_idx').on(t.organizationId, t.createdAt)]);
 
 export const orderItems = sqliteTable('order_items', {
+  earnedPoints: integer('earned_points').notNull().default(0),
+  redeemedPoints: integer('redeemed_points').notNull().default(0),
+  loyaltyDiscountMinor: integer('loyalty_discount_minor').notNull().default(0),
   id: text('id').primaryKey(),
   orderId: text('order_id').notNull().references(() => orders.id),
   variantId: text('variant_id').references(() => variants.id),
@@ -509,3 +513,28 @@ export const checkoutKeyFences = sqliteTable('checkout_key_fences', {
   kind: text('kind').notNull(),
   createdAt: integer('created_at').notNull(),
 }, (t) => [primaryKey({ columns: [t.organizationId, t.requestKey] })]);
+
+export const walletEvents = sqliteTable('wallet_events', {
+  id: text('id').primaryKey(),
+  organizationId: text('organization_id').notNull().references(() => organizations.id),
+  customerId: text('customer_id').notNull().references(() => customers.id),
+  storeId: text('store_id').notNull().references(() => stores.id),
+  actorId: text('actor_id').notNull().references(() => users.id),
+  revision: integer('revision').notNull(),
+  kind: text('kind', {enum:['adjust','sale','return']}).notNull(),
+  orderId: text('order_id').references(() => orders.id),
+  refundId: text('refund_id').references(() => refunds.id),
+  creditDelta: integer('credit_delta').notNull(),
+  pointsDelta: integer('points_delta').notNull(),
+  creditAfter: integer('credit_after').notNull(),
+  pointsAfter: integer('points_after').notNull(),
+  requestKey: text('request_key').notNull(),
+  requestHash: text('request_hash').notNull(),
+  reason: text('reason').notNull(),
+  detailJson: text('detail_json').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, t => [
+  uniqueIndex('wallet_revision').on(t.organizationId, t.customerId, t.revision),
+  uniqueIndex('wallet_request').on(t.organizationId, t.kind, t.requestKey),
+  index('wallet_history').on(t.organizationId, t.createdAt, t.customerId),
+]);

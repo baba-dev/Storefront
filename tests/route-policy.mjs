@@ -25,6 +25,9 @@ export const routePolicy=Object.fromEntries(Object.entries({
   'PATCH /team/:id','DELETE /team/:id','GET /audit-log',
   'GET /report-schedules','POST /report-schedules','PATCH /report-schedules/:id','DELETE /report-schedules/:id'
  ],
+ 'credit:read':['GET /customers/:id/wallet'],
+ 'credit:adjust':['POST /customers/:id/wallet/adjustments'],
+ 'loyalty:manage':['GET /loyalty','PUT /loyalty'],
  'catalog:read':['GET /catalog/scan-lookup','GET /catalog/bundles','GET /inventory/serials/lookup','GET /inventory/scale-lookup','GET /categories','GET /products','GET /products/:id','GET /variants','GET /media/:id','GET /pos/bootstrap'],
  'catalog:write':['PUT /catalog/variants/:id/bundle','DELETE /catalog/variants/:id/bundle','PUT /catalog/variants/:id/measurement','POST /categories','PATCH /products/:id','PATCH /variants/:id','POST /variants/:id/barcode/make-main','POST /variants/:id/barcode/generate','POST /variants/:id/barcode-aliases','POST /variants/:id/barcode-aliases/remove','POST /media'],
  'catalog:price':['POST /catalog/bulk-updates/preview','POST /catalog/bulk-updates','POST /products','POST /variants','POST /catalog/imports','POST /catalog/import-jobs','POST /catalog/import-jobs/:id/new-delivery','GET /catalog/import-jobs','GET /catalog/import-jobs/:id'],
@@ -44,7 +47,7 @@ export const routePolicy=Object.fromEntries(Object.entries({
   'GET /register-sessions/:id/summary','GET /register-sessions/:id/cash-movements','POST /register-sessions/:id/cash-movements',
   'POST /register-sessions/:id/close'
  ],
- 'reports:read':['GET /reports/summary','GET /reports/products','GET /reports/cashiers','GET /reports/valuation','GET /reports/categories','GET /reports/customers','GET /reports/taxes','GET /reports/registers','GET /reports/stock-health'],
+ 'reports:read':['GET /reports/credit-liability','GET /reports/summary','GET /reports/products','GET /reports/cashiers','GET /reports/valuation','GET /reports/categories','GET /reports/customers','GET /reports/taxes','GET /reports/registers','GET /reports/stock-health'],
  'billing:manage':['GET /billing/plan'],
  'shop:manage':[
   'GET /shop-orders','GET /shop-orders/:id','POST /shop-orders/:id/status','POST /shop-orders/:id/confirm-payment','POST /shop-orders/:id/cancel',

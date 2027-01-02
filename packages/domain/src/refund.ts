@@ -27,7 +27,7 @@ export function allocateRefundLine(
  };
 }
 
-export type RefundTenderMethod='cash'|'external_card'|'manual_upi';
+export type RefundTenderMethod='cash'|'external_card'|'manual_upi'|'store_credit';
 export type RefundPayout={method:RefundTenderMethod;amountMinor:number};
 export function refundPayableAmount(rawMinor:number,paidMinor:number,alreadyRefundedMinor:number,fullyReturned:boolean):number{
  for(const n of [rawMinor,paidMinor,alreadyRefundedMinor])if(!Number.isSafeInteger(n)||n<0)throw RangeError('invalid refund amount');
@@ -38,7 +38,7 @@ export function refundPayableAmount(rawMinor:number,paidMinor:number,alreadyRefu
 /** Allocate against original payment methods, never above each remaining tender balance. */
 export function allocateOriginalTenderRefund(amountMinor:number,paid:readonly RefundPayout[],refunded:readonly RefundPayout[]):RefundPayout[]{
  if(!Number.isSafeInteger(amountMinor)||amountMinor<0)throw RangeError('invalid refund amount');
- const methods:RefundTenderMethod[]=['cash','external_card','manual_upi'];
+ const methods:RefundTenderMethod[]=['cash','external_card','manual_upi','store_credit'];
  for(const p of [...paid,...refunded])if(!methods.includes(p.method)||!Number.isSafeInteger(p.amountMinor)||p.amountMinor<0)throw RangeError('invalid tender balance');
  const available=methods.map(method=>({method,capacity:paid.filter(p=>p.method===method).reduce((s,p)=>s+BigInt(p.amountMinor),0n)-refunded.filter(p=>p.method===method).reduce((s,p)=>s+BigInt(p.amountMinor),0n)})).map(p=>({...p,capacity:p.capacity>0n?p.capacity:0n}));
  const total=available.reduce((s,p)=>s+p.capacity,0n),target=BigInt(amountMinor);

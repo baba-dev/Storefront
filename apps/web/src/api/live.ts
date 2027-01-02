@@ -6,6 +6,7 @@ import type {
 } from './types';
 import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
 import type { ShopOrderStatusValue, ShopSettings, ShopSettingsInput } from '@storefront/contracts';
+import type { CustomerWallet, CreditLiability, WalletAdjustment, WalletRules, WalletBalance } from '@storefront/contracts';
 import type { AdminShopOrderDetail, AdminShopOrderPage, ConfirmPaymentMethod } from '../features/shop/shop-admin-types';
 import { chunkCatalogProducts, mergeImportPreview, parseImportRequest } from './catalog-import';
 import { mediaUrl, activeStore, activeRegister, normalizeAudit, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
@@ -550,7 +551,7 @@ export const liveApi: Api = {
     const summary = await one<{
       session: RegisterSession & { openedAt: number; closedAt?: number | null; closingCashMinor?: number | null; expectedCashAtCloseMinor?: number | null; cashVarianceAtCloseMinor?: number | null };
       expectedCashMinor: number; cashDifferenceMinor: number | null;
-      payments: Array<{ method: 'cash' | 'external_card' | 'manual_upi'; transactions: number; amountMinor: number }>;
+      payments: Array<{ method: import('./types').TenderMethod; transactions: number; amountMinor: number }>;
       cashSalesMinor: number; cashInMinor: number; cashOutMinor: number; cashRefundMinor: number; cashMovementCount: number; closeAuditCount: number; cashSnapshotDriftMinor: number;
     }>('/api/v1/register-sessions/' + id + '/summary', { signal: AbortSignal.timeout(15000) });
     return {
@@ -604,7 +605,7 @@ export const liveApi: Api = {
       });
     const summary = await one<{
       session: { openingCashMinor: number }; expectedCashMinor: number; cashDifferenceMinor: number | null;
-      payments: Array<{ method: 'cash' | 'external_card' | 'manual_upi'; transactions: number; amountMinor: number }>;
+      payments: Array<{ method: import('./types').TenderMethod; transactions: number; amountMinor: number }>;
       cashSalesMinor: number; cashInMinor: number; cashOutMinor: number; cashRefundMinor: number; cashMovementCount: number; closeAuditCount: number; cashSnapshotDriftMinor: number;
     }>('/api/v1/register-sessions/' + id + '/summary', { signal: AbortSignal.timeout(15000) });
     return {
@@ -625,8 +626,8 @@ export const liveApi: Api = {
   },
   checkout: async (body: CheckoutBody) => {
     const payload = body.tenders?.length
-      ? { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tenders: body.tenders, expectedPayableMinor: body.expectedPayableMinor, quoteToken:body.quoteToken }
-      : { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tender: body.tender, expectedPayableMinor: body.expectedPayableMinor, quoteToken:body.quoteToken };
+      ? { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tenders: body.tenders, expectedPayableMinor: body.expectedPayableMinor, quoteToken:body.quoteToken, loyaltyRedeemPoints:body.loyaltyRedeemPoints, provisional:body.provisional }
+      : { registerSessionId: body.registerSessionId, idempotencyKey: body.idempotencyKey, customerId: body.customerId, overrideToken: body.overrideToken, lines: body.lines, tender: body.tender, expectedPayableMinor: body.expectedPayableMinor, quoteToken:body.quoteToken, loyaltyRedeemPoints:body.loyaltyRedeemPoints, provisional:body.provisional };
     checkoutRequestSchema.parse(payload);
     const result = await one<ServerReceipt>('/api/v1/checkout', {
       method: 'POST', json: payload, idempotencyKey: body.idempotencyKey,
@@ -814,6 +815,7 @@ export const offlineRecoveryApi = {
 };
 
 export type ExchangeRequest={
+ refundToCredit?:true;
  idempotencyKey:string;items:{orderItemId:string;quantity:number;restock:boolean;serialItemIds?:string[];batchReturns?:{id:string;quantity:number}[]}[];reason:string;
  expectedRefundMinor:number;expectedPayouts:import('./types').ReturnQuote['payouts'];
  replacement:import('@storefront/contracts').CheckoutRequest;settlementConfirmed:true;externalSettlementAttested?:boolean;
@@ -824,6 +826,17 @@ export const exchangeApi={
  commit:(orderId:string,body:ExchangeRequest)=>one<ExchangeResult>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchanges',{method:'POST',idempotencyKey:body.idempotencyKey,json:body}),
  links:(orderId:string)=>one<ExchangeLink[]>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchanges'),
  review:(orderId:string,body:{idempotencyKey:string;resolution:'settlement_not_made'|'settlement_reconciled_outside_storefront';note:string})=>one<{id:string;alreadyReviewed:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchange-reviews',{method:'POST',idempotencyKey:body.idempotencyKey,json:body}),
+};
+
+export const walletApi = {
+  read: (id: string, before?: number) =>
+    one<CustomerWallet>('/api/v1/customers/' + encodeURIComponent(id) + '/wallet' + qs({ before })),
+  adjust: (id: string, body: WalletAdjustment) =>
+    one<WalletBalance>('/api/v1/customers/' + encodeURIComponent(id) + '/wallet/adjustments',
+      { method:'POST', json:body, idempotencyKey:body.idempotencyKey }),
+  rules: () => one<WalletRules>('/api/v1/loyalty'),
+  update: (json: WalletRules) => one<WalletRules>('/api/v1/loyalty',{method:'PUT',json}),
+  report: () => one<CreditLiability>('/api/v1/reports/credit-liability'),
 };
 
 /** Merchant side of the online shop. Same session and CSRF handling as every other live call; never used in demo mode. */

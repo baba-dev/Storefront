@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { registerMerchant, openRegister, post, put, get } from './support';
 
 const password = 'local-test-passphrase-2026';
 async function api(page: Page, path: string) {
@@ -75,4 +76,55 @@ test('anonymous browser cannot read merchant data', async ({ page }) => {
   await page.goto('/pos');
   await expect(page).toHaveURL(/\/signin/);
   expect((await page.request.get('/api/v1/orders')).status()).toBe(401);
+});
+
+test('mobile wallet adjustment and points plus credit checkout settle without drawer cash',async({page})=>{
+  const api=page.request,m=await registerMerchant(api,'Customer wallet');
+  await post(api,'/team/me/pin',{pin:'2468'},m,200);
+  await put(api,'/loyalty',{enabled:true,pointsPerMajorUnit:1,redeemValueMinorPerPoint:10,minRedeemPoints:10},m);
+  const customer=await post<{data:{id:string}}>(api,'/customers',{name:'Nisha Rao'},m);
+  const path='/customers/'+customer.data.id+'/wallet',idempotencyKey=crypto.randomUUID();
+  await post(api,path+'/adjustments',{storeId:m.storeId,unit:'points',delta:350,revision:0,
+    reason:'Welcome points',pin:'2468',idempotencyKey},m,201,idempotencyKey);
+  const item=await post<{data:{variantId:string}}>(api,'/products',{name:'Summer Linen',priceMinor:42500,currency:'INR',taxRateBps:0},m);
+  await post(api,'/inventory/adjustments',{storeId:m.storeId,delta:10,reason:'Inventory count',variantId:item.data.variantId},m);
+  const shift=await openRegister(api,m,0);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/customers');
+  await page.getByText('Nisha Rao').first().click();
+  await page.getByRole('button',{name:'Adjust balance'}).click();
+  await expect(page.getByRole('button',{name:'Save',exact:true})).toHaveCount(0);
+  await page.getByLabel('Amount (INR)').fill('450');
+  await page.getByLabel('Reason',{exact:true}).fill('Opening credit');
+  await page.getByLabel('Your register PIN').fill('2468');
+  await page.getByRole('button',{name:'Confirm adjustment'}).click();
+  await expect(page.getByText('Opening credit')).toBeVisible();
+  expect(await page.getByRole('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await page.setViewportSize({width:1360,height:920});
+  await page.goto('/pos');
+  await page.getByText('Summer Linen',{exact:true}).first().click();
+  await page.getByRole('button',{name:'Add customer'}).click();
+  await page.getByPlaceholder('Search customers').fill('Nis');
+  await page.getByText('Nisha Rao').first().click();
+  await page.getByTestId('pay').click();
+  await page.getByText('Use max').click();
+  await page.getByText('Use credit').click();
+  await expect(page.getByTestId('charge')).toHaveText('Complete sale');
+  const completed=page.waitForResponse(r=>r.url().endsWith('/api/v1/checkout')&&r.request().method()==='POST');
+  await page.getByTestId('charge').click();
+  await expect(page.getByText('Credit after sale')).toContainText('60.00');
+  await expect(page.getByText('Points after sale')).toContainText('0');
+  const orderId=(await (await completed).json()).data.id;
+  await page.goto('/orders/'+orderId);
+  await expect(page.getByText('Customer balance at purchase')).toBeVisible();
+  await expect(page.getByText('Confirmed manually by cashier')).toHaveCount(0);
+  await page.getByRole('button',{name:'Return items',exact:true}).click();
+  await page.getByLabel('Return qty').fill('1');
+  await page.getByLabel('Refund method').selectOption('credit');
+  await page.getByRole('button',{name:/Issue .* credit/}).click();
+  await expect(page.getByText(/Store credit issued to the original customer/)).toBeVisible();
+  const restored=await get<{data:{creditMinor:number;points:number}}>(api,path);
+  expect(restored.data).toMatchObject({creditMinor:45000,points:350});
+  const summary=await get<{data:{expectedCashMinor:number}}>(api,'/register-sessions/'+shift+'/summary');
+  expect(summary.data.expectedCashMinor).toBe(0);
 });

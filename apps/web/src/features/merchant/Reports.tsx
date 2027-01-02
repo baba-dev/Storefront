@@ -1,3 +1,4 @@
+import { CreditReport } from "./Wallet";
 import { useMemo, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { Printer } from 'lucide-react';
@@ -51,7 +52,7 @@ export function Reports() {
 
   const ctx: ReportCtx = { storeId, storeName, period, prev: valid ? previousPeriod(period) : null, compare, currency, locale };
   const panels: Record<TabId, ReactNode> = {
-    overview: <OverviewTab ctx={ctx} />, sales: <SalesTab ctx={ctx} />, products: <ProductsTab ctx={ctx} />, categories: <CategoriesTab ctx={ctx} />, customers: <CustomersTab ctx={ctx} />,
+    overview: <div className="stack"><OverviewTab ctx={ctx} /><CreditReport /></div>, sales: <SalesTab ctx={ctx} />, products: <ProductsTab ctx={ctx} />, categories: <CategoriesTab ctx={ctx} />, customers: <CustomersTab ctx={ctx} />,
     tax: <TaxesTab ctx={ctx} />, staff: <StaffTab ctx={ctx} />, cash: <CashUpTab ctx={ctx} />, stock: <StockHealthTab ctx={ctx} />, email: <ScheduledTab ctx={ctx} />,
   };
   const rangeDisabled = NO_RANGE.includes(tab);

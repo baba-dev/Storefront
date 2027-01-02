@@ -11,7 +11,7 @@ export type SaleVariant = Readonly<{
 export type RequestedSaleLine = Readonly<{
   variantId: string; quantity: number; discountMinor?: number;
 }>;
-export type TenderMethod = 'cash' | 'external_card' | 'manual_upi';
+export type TenderMethod = 'cash' | 'external_card' | 'manual_upi' | 'store_credit';
 export type Tender = Readonly<{ method: TenderMethod; amountMinor: number; reference?: string }>;
 export type QuoteOptions = Readonly<{ cashRoundingMinor?: number }>;
 
