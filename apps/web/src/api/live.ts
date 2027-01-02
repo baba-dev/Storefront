@@ -1,10 +1,13 @@
 import { apiRequest, StorefrontApiError } from '../lib/api';
 import { derivePasswordKey } from '../lib/passwordKdf';
 import type {
-  Api, AuditLogEntry, CashierReportRow, CatalogBulkEdit, CatalogBulkPreviewRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product, ReorderSuggestion,
+  Api, AuditLogEntry, CashUpReport, CashUpRow, CategoryReportRow, CustomerReport, ReportSchedule, SavedView, StockHealth, TaxReport, BulkBarcodeResult, CashierReportRow, CatalogBulkEdit, CatalogBulkPreviewRow, Category, CheckoutBody, Customer, ExistingSkuMode, ImportStockMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, One, Order, Organization, Page, Product, ReorderSuggestion,
   ProductReportRow, Receipt, Register, RegisterBootstrap, RegisterSession, ReportSummary, ReturnBody, SerialItem, InventoryBatch, BundleDefinition, Store, TeamMember, TeamOperator, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, PlanSummary, CashMovement, Supplier, PurchaseOrderSummary, PurchaseOrderDetail,
 } from './types';
 import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuote, type CheckoutQuoteRequest, type AuthSession as ServerSession, type CatalogImportProductInput, type ProductSummary as ServerProduct, type Variant as ServerVariant, type StockBalance as ServerBalance, type SaleReceipt as ServerReceipt } from '@storefront/contracts';
+import type { ShopOrderStatusValue, ShopSettings, ShopSettingsInput } from '@storefront/contracts';
+import type { CustomerWallet, CreditLiability, WalletAdjustment, WalletRules, WalletBalance } from '@storefront/contracts';
+import type { AdminShopOrderDetail, AdminShopOrderPage, ConfirmPaymentMethod } from '../features/shop/shop-admin-types';
 import { chunkCatalogProducts, mergeImportPreview, parseImportRequest } from './catalog-import';
 import { mediaUrl, activeStore, activeRegister, normalizeAudit, normalizeMe, normalizeProduct, normalizeVariant, normalizeInventory, normalizeMovement, normalizeCustomer, normalizeOrder, normalizeReceipt, normalizeSummary, normalizeProductReport, normalizeSession, normalizeMember, normalizeWoo, normalizeWooEvent, iso } from './compat';
 
@@ -78,6 +81,13 @@ const reportQuery = (p: { storeId?: string; from?: string; to?: string }) => {
   const to = p.to ? parse(p.to) + 86400 : undefined;
   return { storeId: p.storeId, from, to };
 };
+
+const orderParams = (p: { storeId?: string; search?: string; status?: string; cashierId?: string; method?: string; minMinor?: number; maxMinor?: number }, range: { from?: number; to?: number }) => ({
+  storeId: p.storeId, from: range.from, to: range.to, search: p.search,
+  status: p.status && p.status !== 'all' ? p.status : undefined,
+  cashierId: p.cashierId, method: p.method && p.method !== 'all' ? p.method : undefined,
+  minMinor: p.minMinor, maxMinor: p.maxMinor,
+});
 
 export async function fetchCheckoutQuote(body:CheckoutQuoteRequest,signal?:AbortSignal):Promise<CheckoutQuote>{
   checkoutQuoteRequestSchema.parse(body);
@@ -218,6 +228,10 @@ export const liveApi: Api = {
     const created = await one<{ id: string; variantId: string }>('/api/v1/products', {
       method: 'POST', json: {
         name: body.name, categoryId: body.categoryId ?? null, brand: body.brand ?? null, description: body.description ?? null,
+        ...(body.shopVisible === undefined ? {} : { shopVisible: body.shopVisible }),
+        ...(body.shopFeatured === undefined ? {} : { shopFeatured: body.shopFeatured }),
+        ...(body.shopDescription ? { shopDescription: body.shopDescription } : {}),
+        ...(body.shopSort == null ? {} : { shopSort: body.shopSort }),
         sku: first.sku, barcode: first.barcode ?? undefined, variantName: first.name, unit: first.unit ?? 'pcs', taxCode: first.taxCode ?? null,
         priceMinor: first.priceMinor, costMinor: first.costMinor ?? 0, currency: first.currency,
         taxRateBps: first.taxRateBps ?? 0, taxMode: first.taxMode ?? 'exclusive', taxable: true,
@@ -238,6 +252,7 @@ export const liveApi: Api = {
       method: 'PATCH', json: {
         name: body.name, categoryId: body.categoryId, brand: body.brand, description: body.description,
         status: body.active === undefined ? undefined : (body.active ? 'active' : 'archived'),
+        shopVisible: body.shopVisible, shopFeatured: body.shopFeatured, shopDescription: body.shopDescription, shopSort: body.shopSort,
       },
     });
     return normalizeProduct(await one<Product>('/api/v1/products/' + id));
@@ -257,6 +272,15 @@ export const liveApi: Api = {
   },
   addVariantBarcodeAlias: (id,barcode,format) => one<{barcode:string}>('/api/v1/variants/'+encodeURIComponent(id)+'/barcode-aliases',{method:'POST',json:{barcode,format}}),
   removeVariantBarcodeAlias: (id,barcode) => one<{barcode:string}>('/api/v1/variants/'+encodeURIComponent(id)+'/barcode-aliases/remove',{method:'POST',json:{barcode}}),
+  generateVariantBarcodes: async (variantIds) => {
+    try {
+      return (await one<{ results: BulkBarcodeResult[] }>('/api/v1/variants/barcode/generate-bulk', { method: 'POST', json: { variantIds } })).results;
+    } catch (e) {
+      // A server without the bulk endpoint answers 404/405/501: say so plainly instead of showing a generic failure.
+      if (e instanceof StorefrontApiError && [404, 405, 501].includes(e.status)) return unsupported('Bulk barcode generation');
+      throw e;
+    }
+  },
   generateVariantBarcode: (id) => one<{ barcode: string }>('/api/v1/variants/' + encodeURIComponent(id) + '/barcode/generate', { method: 'POST' }),
   updateVariant: async (id, body) => {
     await one('/api/v1/variants/' + id, { method: 'PATCH', json: body });
@@ -268,10 +292,12 @@ export const liveApi: Api = {
   findVariantByCode: async (code,storeId) => {
     const serial=await one<ServerVariant|null>('/api/v1/inventory/serials/lookup'+qs({code,storeId}));
     if(serial)return normalizeVariant(serial);
-    const weighted=await one<ServerVariant|null>('/api/v1/inventory/scale-lookup'+qs({code}));
-    if(weighted)return normalizeVariant(weighted);
+    // Exact catalog code first; scale-label parsing only when no exact code exists (a store code can look like a scale label).
     const found = await many<ServerVariant>('/api/v1/variants' + qs({ barcode: code }));
-    return found.length === 1 ? normalizeVariant(found[0]!) : null;
+    if (found.length > 1) return null;
+    if (found.length === 1) return normalizeVariant(found[0]!);
+    const weighted=await one<ServerVariant|null>('/api/v1/inventory/scale-lookup'+qs({code}));
+    return weighted ? normalizeVariant(weighted) : null;
   },
   previewImport: async (input: string | ImportRequest): Promise<ImportPreview> => {
     const [org, stores] = await Promise.all([
@@ -623,14 +649,12 @@ export const liveApi: Api = {
   },
   listOrders: async (p) => {
     const range = reportQuery(p);
-    const all = (await allPages<Order>('/api/v1/orders', {
-      storeId: p.storeId,
-      from: range.from,
-      to: range.to,
-      search: p.search,
-      status: p.status && p.status !== 'all' ? p.status : undefined,
-    })).map(normalizeOrder);
-    return all;
+    return (await allPages<Order>('/api/v1/orders', orderParams(p, range))).map(normalizeOrder);
+  },
+  listOrdersPage: async (p) => {
+    const range = reportQuery(p);
+    const res = await call<Page<Order>>('/api/v1/orders' + qs({ ...orderParams(p, range), cursor: p.cursor, limit: p.limit ?? 50 }));
+    return { rows: res.data.map(normalizeOrder), cursor: res.page?.cursor ?? null };
   },
   getOrder: async (id) => normalizeOrder(await one<Order>('/api/v1/orders/' + id)),
   getReceipt: async (id) => normalizeReceipt(await one<Receipt>('/api/v1/orders/' + id + '/receipt')),
@@ -657,6 +681,24 @@ export const liveApi: Api = {
     '/api/v1/reports/products' + qs(reportQuery(p)))).map(normalizeProductReport),
   reportCashiers: async (p) => many<CashierReportRow>('/api/v1/reports/cashiers' + qs(reportQuery(p))),
   reportValuation: (p) => one<ValuationSummary>('/api/v1/reports/valuation' + qs(p ?? {})),
+  reportCategories: (p) => one<CategoryReportRow[]>('/api/v1/reports/categories' + qs(reportQuery(p))),
+  reportCustomers: async (p) => {
+    const raw = await one<CustomerReport>('/api/v1/reports/customers' + qs(reportQuery(p)));
+    return { ...raw, rows: raw.rows.map((r) => ({ ...r, firstOrderAt: iso(r.firstOrderAt), lastOrderAt: iso(r.lastOrderAt) })) };
+  },
+  reportTaxes: (p) => one<TaxReport>('/api/v1/reports/taxes' + qs(reportQuery(p))),
+  reportCashUp: async (p) => {
+    const raw = await one<CashUpReport>('/api/v1/reports/registers' + qs(reportQuery(p)));
+    return { ...raw, sessions: raw.sessions.map((r): CashUpRow => ({ ...r, openedAt: iso(r.openedAt), closedAt: r.closedAt ? iso(r.closedAt) : null })) };
+  },
+  reportStockHealth: (p) => one<StockHealth>('/api/v1/reports/stock-health' + qs({ storeId: p.storeId, days: p.days })),
+  listSavedViews: (scope) => one<SavedView[]>('/api/v1/saved-views' + qs({ scope })),
+  saveView: (body) => one<SavedView>('/api/v1/saved-views', { method: 'POST', json: body }),
+  deleteSavedView: async (id) => { await call('/api/v1/saved-views/' + encodeURIComponent(id), { method: 'DELETE' }); },
+  listReportSchedules: () => one<ReportSchedule[]>('/api/v1/report-schedules'),
+  createReportSchedule: (body) => one<ReportSchedule>('/api/v1/report-schedules', { method: 'POST', json: body }),
+  setReportScheduleEnabled: (id, enabled) => one<ReportSchedule>('/api/v1/report-schedules/' + encodeURIComponent(id), { method: 'PATCH', json: { enabled } }),
+  deleteReportSchedule: async (id) => { await call('/api/v1/report-schedules/' + encodeURIComponent(id), { method: 'DELETE' }); },
   listCustomers: async (search) => (await allPages<Customer>(
     '/api/v1/customers', { search })).map(normalizeCustomer),
   getCustomer: async (id) => normalizeCustomer(await one<Customer>('/api/v1/customers/' + id)),
@@ -786,7 +828,6 @@ export const exchangeApi={
  review:(orderId:string,body:{idempotencyKey:string;resolution:'settlement_not_made'|'settlement_reconciled_outside_storefront';note:string})=>one<{id:string;alreadyReviewed:boolean}>('/api/v1/orders/'+encodeURIComponent(orderId)+'/exchange-reviews',{method:'POST',idempotencyKey:body.idempotencyKey,json:body}),
 };
 
-import type { CustomerWallet, CreditLiability, WalletAdjustment, WalletRules, WalletBalance } from '@storefront/contracts';
 export const walletApi = {
   read: (id: string, before?: number) =>
     one<CustomerWallet>('/api/v1/customers/' + encodeURIComponent(id) + '/wallet' + qs({ before })),
@@ -796,4 +837,18 @@ export const walletApi = {
   rules: () => one<WalletRules>('/api/v1/loyalty'),
   update: (json: WalletRules) => one<WalletRules>('/api/v1/loyalty',{method:'PUT',json}),
   report: () => one<CreditLiability>('/api/v1/reports/credit-liability'),
+};
+
+/** Merchant side of the online shop. Same session and CSRF handling as every other live call; never used in demo mode. */
+export const shopAdminApi = {
+  getSettings: () => one<ShopSettings>('/api/v1/shop-settings'),
+  saveSettings: (body: ShopSettingsInput) => one<ShopSettings>('/api/v1/shop-settings', { method: 'PUT', json: body }),
+  listOrders: (p: { status?: ShopOrderStatusValue | null; cursor?: string | null; limit?: number } = {}) =>
+    call<AdminShopOrderPage>('/api/v1/shop-orders' + qs({ status: p.status, cursor: p.cursor, limit: p.limit })),
+  getOrder: (id: string) => one<AdminShopOrderDetail>('/api/v1/shop-orders/' + encodeURIComponent(id)),
+  setStatus: (id: string, status: ShopOrderStatusValue) => one<AdminShopOrderDetail>('/api/v1/shop-orders/' + encodeURIComponent(id) + '/status', { method: 'POST', json: { status } }),
+  cancel: (id: string, reason: string) => one<AdminShopOrderDetail>('/api/v1/shop-orders/' + encodeURIComponent(id) + '/cancel', { method: 'POST', json: { reason } }),
+  /** The Idempotency-Key header must equal the body key; a repeat with the same key and body returns the same sale. */
+  confirmPayment: (id: string, body: { idempotencyKey: string; method: ConfirmPaymentMethod; reference?: string }) =>
+    one<AdminShopOrderDetail>('/api/v1/shop-orders/' + encodeURIComponent(id) + '/confirm-payment', { method: 'POST', json: body, idempotencyKey: body.idempotencyKey }),
 };

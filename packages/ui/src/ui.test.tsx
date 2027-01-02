@@ -1,9 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  Button, Combobox, DataGrid, Dialog, Dropdown, Field, Input, NumericKeypad, StatusBadge, Tabs, ToastProvider, useToast, applyKey,
+  AnnouncerProvider, useAnnounce, Button, Combobox, DataGrid, Delta, Dialog, Dropdown, Field, FilterChips, InfoTip, Input, NumericKeypad, Segmented, Stat, StatusBadge, Tabs, ToastProvider, Tooltip, useToast, applyKey,
 } from './index';
 
 describe('Button', () => {
@@ -172,5 +172,142 @@ describe('Toast + Badge', () => {
   it('renders status badge text', () => {
     render(<StatusBadge tone="warn">Low</StatusBadge>);
     expect(screen.getByText('Low')).toBeInTheDocument();
+  });
+});
+
+describe('Toast action', () => {
+  it('renders an action button that runs once and dismisses the toast', async () => {
+    const onClick = vi.fn();
+    function Trigger() { const t = useToast(); return <button onClick={() => t.show('Not in catalog', 'danger', { action: { label: 'Link…', onClick } })}>go</button>; }
+    render(<ToastProvider><Trigger /></ToastProvider>);
+    await userEvent.setup().click(screen.getByText('go'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Not in catalog');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Link…' }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+  it('a toast with an action lasts 15 s, and pauses while hovered or focused so slow readers can act', () => {
+    vi.useFakeTimers();
+    try {
+      function Trigger() { const t = useToast(); return <button onClick={() => t.show('Not in catalog', 'danger', { action: { label: 'Link…', onClick: () => undefined } })}>go</button>; }
+      render(<ToastProvider><Trigger /></ToastProvider>);
+      act(() => { screen.getByText('go').click(); });
+      const alert = screen.getByRole('alert');
+      act(() => { vi.advanceTimersByTime(14_000); });
+      expect(screen.getByRole('button', { name: 'Link…' })).toBeInTheDocument();
+      fireEvent.mouseEnter(alert);
+      act(() => { vi.advanceTimersByTime(120_000); });
+      expect(screen.getByRole('button', { name: 'Link…' })).toBeInTheDocument();
+      fireEvent.mouseLeave(alert);
+      act(() => { vi.advanceTimersByTime(16_000); });
+      expect(screen.queryByRole('button', { name: 'Link…' })).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('Tooltip and InfoTip', () => {
+  it('opens on focus, links the bubble to the trigger and closes on Escape', async () => {
+    const user = userEvent.setup();
+    render(<Tooltip content="Explains the button"><button>Trigger</button></Tooltip>);
+    const trigger = screen.getByRole('button', { name: 'Trigger' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    await user.tab();
+    expect(trigger).toHaveFocus();
+    const tip = screen.getByRole('tooltip');
+    expect(tip).toHaveTextContent('Explains the button');
+    expect(trigger.getAttribute('aria-describedby')).toBe(tip.id);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('shows on hover and stays hoverable until the pointer leaves', async () => {
+    const user = userEvent.setup();
+    render(<Tooltip content="Hover text"><button>Hover me</button></Tooltip>);
+    await user.hover(screen.getByRole('button', { name: 'Hover me' }));
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    await user.unhover(screen.getByRole('button', { name: 'Hover me' }));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('gives the info button a name that says what it explains', () => {
+    render(<InfoTip label="Net revenue">Sales after refunds, excluding tax.</InfoTip>);
+    expect(screen.getByRole('button', { name: 'About Net revenue' })).toBeInTheDocument();
+  });
+
+  it('a Stat shows its help and delta without breaking the label', () => {
+    render(<Stat label="Orders" value="12" help="Completed sales" delta={<Delta current={12} previous={10} />} />);
+    expect(screen.getByRole('button', { name: 'About Orders' })).toBeInTheDocument();
+    expect(screen.getByText(/Up 20% versus previous period/)).toBeInTheDocument();
+  });
+});
+
+describe('Delta', () => {
+  it('reads a rise as good and a fall as bad by default', () => {
+    const { rerender, container } = render(<Delta current={120} previous={100} />);
+    expect(container.firstChild).toHaveClass('sf-delta-good');
+    rerender(<Delta current={80} previous={100} />);
+    expect(container.firstChild).toHaveClass('sf-delta-bad');
+    expect(screen.getByText(/Down 20% versus previous period/)).toBeInTheDocument();
+  });
+  it('inverts the colour for measures where less is better, such as refunds', () => {
+    const { container } = render(<Delta current={5} previous={10} invert />);
+    expect(container.firstChild).toHaveClass('sf-delta-good');
+  });
+  it('never invents a percentage when the previous period had nothing', () => {
+    const { container } = render(<Delta current={50} previous={0} />);
+    expect(container.firstChild).toHaveClass('sf-delta-flat');
+    expect(screen.getByText('New')).toBeInTheDocument();
+  });
+  it('renders nothing when there is no comparison', () => {
+    const { container } = render(<Delta current={50} previous={undefined} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('Segmented and FilterChips', () => {
+  it('changes the selection and keeps one option checked', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Segmented label="Period" value="7" onChange={onChange} options={[{ id: '7', label: '7 days' }, { id: '30', label: '30 days' }]} />);
+    expect(screen.getByRole('radio', { name: '7 days' })).toBeChecked();
+    await user.click(screen.getByRole('radio', { name: '30 days' }));
+    expect(onChange).toHaveBeenCalledWith('30');
+  });
+  it('lists active filters, removes one and clears all', async () => {
+    const user = userEvent.setup();
+    const a = vi.fn(), b = vi.fn(), clear = vi.fn();
+    render(<FilterChips chips={[{ id: 'a', label: 'Status: Completed', onRemove: a }, { id: 'b', label: 'Card', onRemove: b }]} onClear={clear} />);
+    await user.click(screen.getByRole('button', { name: 'Remove filter: Card' }));
+    expect(b).toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Clear all' }));
+    expect(clear).toHaveBeenCalled();
+  });
+  it('renders nothing when no filter is active', () => {
+    const { container } = render(<FilterChips chips={[]} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('AnnouncerProvider', () => {
+  it('delivers both priorities and cancels queued announcements when unmounted', () => {
+    function Actions() {
+      const announce = useAnnounce();
+      return <button onClick={() => { announce('Added'); announce('Stock low', true); }}>Add</button>;
+    }
+    vi.useFakeTimers();
+    try {
+      const view = render(<AnnouncerProvider><Actions /></AnnouncerProvider>);
+      const button = screen.getByRole('button');
+      fireEvent.click(button);
+      act(() => { vi.advanceTimersByTime(30); });
+      expect(screen.getByRole('status')).toHaveTextContent('Added');
+      expect(screen.getByRole('alert')).toHaveTextContent('Stock low');
+      fireEvent.click(button);
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+      view.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

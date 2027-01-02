@@ -13,9 +13,11 @@ function AuthLayout({ title, subtitle, children }: { title: string; subtitle: st
   return (
     <main className="auth-wrap auth-layout" id="main">
       <aside className="auth-story" aria-label="Retail, beautifully run">
-        <img className="auth-artwork" src="/artwork/obsidian-retail.svg" alt="" width="900" height="1350" fetchPriority="high" />
-        <div className="auth-story-copy"><span className="auth-kicker">A little shop. A big ambition.</span><h2>Retail,<br />beautifully run.</h2><p>From your first customer to your next location. Make room for what you love.</p></div>
-        <span className="auth-story-foot">YOUR COUNTER. YOUR CATALOG. YOUR STOREFRONT.</span>
+        <img className="auth-artwork" src="/artwork/shopfront-v1.webp" alt="" width="1200" height="800" fetchPriority="high" />
+        <div className="auth-story-copy">
+          <h2>Retail,<br /><em>beautifully</em> run.</h2>
+          <p>Run your counter, track stock and follow sales across your stores.</p>
+        </div>
       </aside>
       <div className="sf-panel auth-card">
         <Brand />
@@ -41,13 +43,12 @@ function useForm<T>(submit: (e: FormEvent) => Promise<void>) {
 }
 
 export function DemoEntry() {
-  const { enterDemo } = useSession();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   return (
     <div className="stack" style={{ gap: 12 }}>
       <div className="divider">or</div>
-      <Button variant="secondary" block icon={<FlaskConical size={18} aria-hidden />} loading={busy} onClick={async () => { setBusy(true); await enterDemo(); navigate('/pos'); }}>
+      <Button variant="secondary" block icon={<FlaskConical size={18} aria-hidden />} loading={busy} onClick={() => { setBusy(true); navigate('/demo'); }}>
         Explore the demo
       </Button>
       <p className="sf-hint" style={{ textAlign: 'center' }}>Sample data in an isolated sandbox. No real sales, payments or customer data.</p>
@@ -193,7 +194,7 @@ export function Splash({ label = 'Loading Storefront' }: { label?: string }) {
 
 /** Shown when the live API cannot be reached or is not yet implemented (e.g. bootstrap 501). Never fakes a session. */
 export function ServiceUnavailable() {
-  const { error, reload, enterDemo } = useSession();
+  const { error, reload } = useSession();
   const navigate = useNavigate();
   return (
     <AuthLayout title={error?.title ?? 'Storefront is unavailable'} subtitle="We could not start a live session.">
@@ -202,7 +203,7 @@ export function ServiceUnavailable() {
       </Banner>
       <div className="stack" style={{ gap: 10 }}>
         <Button block onClick={reload}>Try again</Button>
-        <Button block variant="secondary" icon={<ShieldCheck size={18} aria-hidden />} onClick={async () => { await enterDemo(); navigate('/pos'); }}>Explore the demo instead</Button>
+        <Button block variant="secondary" icon={<ShieldCheck size={18} aria-hidden />} onClick={() => navigate('/demo')}>Explore the demo instead</Button>
       </div>
       <Panel flush><div style={{ padding: 14, fontSize: 12 }} className="muted">The demo runs entirely in your browser with sample data and is clearly labelled. It is never used for real sales.</div></Panel>
     </AuthLayout>

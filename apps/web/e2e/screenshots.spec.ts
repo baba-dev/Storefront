@@ -34,6 +34,24 @@ for (const theme of ['light', 'dark'] as const) {
   }
 }
 
+for (const theme of ['light', 'dark'] as const) {
+  for (const [n, w, h] of [['phone', 390, 844], ['desktop', 1440, 900]] as const) {
+    test(`shop ${n} ${theme}`, async ({ browser }) => {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+      const page = await ctx.newPage();
+      await page.goto('/shop/demo/toys', { waitUntil: 'networkidle' });
+      await page.screenshot({ path: `${OUT}/shop-home-${n}-${theme}.png`, fullPage: true });
+      await page.goto('/shop/demo/toys/products?inStock=1&maxPrice=100000', { waitUntil: 'networkidle' });
+      await page.screenshot({ path: `${OUT}/shop-filters-${n}-${theme}.png` });
+      await page.getByRole('article').first().hover();
+      await page.getByRole('button', { name: /^Quick view/ }).first().click();
+      await page.getByRole('dialog').waitFor({ state: 'visible' });
+      await page.screenshot({ path: `${OUT}/shop-quick-view-${n}-${theme}.png` });
+      await ctx.close();
+    });
+  }
+}
+
 test('receipt template previews', async ({ page }) => {
   await enterDemo(page);
   await page.setViewportSize({ width: 1300, height: 1500 });

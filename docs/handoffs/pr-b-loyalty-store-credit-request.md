@@ -1,11 +1,11 @@
 # Contract change request: store credit and loyalty points (PR-B → PR-A)
 
-The live implementation uses the [0051 API contract](../api-contract.md#store-credit-and-loyalty-0051). The original proposal below records product decisions and earlier endpoint ideas. One journal tracks both balances. Manual changes require a manager or owner session and its register PIN. The demo service does not simulate a live wallet.
+The live implementation uses the [0055 API contract](../api-contract.md#store-credit-and-loyalty-0055). The original proposal below records product decisions and earlier endpoint ideas. One journal tracks both balances. Manual changes require a manager or owner session and its register PIN. The demo service does not simulate a live wallet.
 
 ## Why
 Retail POS buyers expect two things the register cannot do today: (1) refund to **store credit** instead of cash or card, and later spend it as a tender; (2) a simple **loyalty points** programme. Both need an append-only server ledger, atomic checkout integration and audit trail. Neither is safe as client state.
 
-## Baseline before 0051
+## Baseline before 0055
 - `tenderMethodSchema = z.enum(['cash','external_card','manual_upi'])` (`packages/contracts/src/index.ts`). Checkout takes `tender` or `tenders[]` (max 5). `refund_payouts.method` has a `CHECK(method IN ('cash','external_card','manual_upi'))` (`migrations/0040_refund_payouts.sql`). `order_payments.method` has no CHECK.
 - `customers(id, organization_id, name, email, phone, notes, created_at)`; checkout and orders already carry an optional `customerId`.
 - Checkout is server-authoritative (quote, `quoteToken`, `expectedPayableMinor`, idempotency, cash-rounding). Refunds use `refund_payouts` with a payment cap trigger; cash refunds are guarded against the drawer.

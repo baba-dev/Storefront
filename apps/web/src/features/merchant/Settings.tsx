@@ -1,5 +1,8 @@
 import { LoyaltySettings } from "./Wallet";
+import { resetDemoShop } from '../../state/demo-reset';
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router';
+import { parseSettingsTab } from '../onboarding/progress';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { KeyRound, Monitor, Moon, Plus, Printer, Sun } from 'lucide-react';
 import { Banner, Button, DataGrid, Dialog, EmptyState, Field, Input, Panel, Select, StatusBadge, Switch, Tabs, Textarea, useToast } from '@storefront/ui';
@@ -17,6 +20,9 @@ import { purgeOfflineAccount } from '../../lib/offline-db';
 import { disconnectHardwarePrinter, kickCashDrawerHardware, pairedPrinterLabel, pairSerialPrinter, pairUsbPrinter, printEscPosReceipt, printerCapabilities } from '../../lib/printer';
 import { ReceiptDesignerView } from './ReceiptDesigner';
 import { resizeLogo } from '../../lib/receipt/logo';
+import { ShopSettingsSection } from '../shop/ShopSettingsSection';
+import { shopAdminAvailable } from '../shop/ShopAdminGate';
+import { useDemoShopOutlet } from '../shop/useDemoOutlet';
 
 const ROLE_LABEL: Record<StorefrontRole, string> = { owner: 'Owner', manager: 'Manager', cashier: 'Cashier', inventory: 'Inventory clerk' };
 
@@ -372,6 +378,7 @@ function Appearance() {
 
 function DemoTools() {
   const { refresh, me } = useSession();
+  const qc = useQueryClient();
   const toast = useToast();
   const [outage, setOutage] = useState(false);
   const [controls, setControls] = useState<Awaited<ReturnType<typeof loadDemoControls>> | null>(null);
@@ -384,20 +391,25 @@ function DemoTools() {
         <Field label="Act as role"><Select value={me?.role ?? 'owner'} onChange={async (e) => { controls.setRole(e.target.value as StorefrontRole); await refresh(); toast.show(`Now acting as ${e.target.value}`); }}>{roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</Select></Field>
         <Switch checked={outage} onChange={(e) => { controls.setOutage(e.target.checked); setOutage(e.target.checked); }} label="Simulate a server outage (503)" />
         <div className="row"><Button variant="secondary" onClick={() => { const v = controls.firstSingleUnitVariant(); if (v) { controls.sellOutside(v, 1); toast.show('Another register just sold the last unit.'); } else toast.show('No single-unit items left.'); }}>Simulate last unit sold elsewhere</Button>
-          <Button variant="danger-quiet" onClick={() => { controls.reset(); toast.show('Demo data reset — reloading'); setTimeout(() => window.location.assign('/pos'), 400); }}>Reset demo data</Button></div>
+          <Button variant="danger-quiet" onClick={async () => { await resetDemoShop({ queryClient: qc, refresh }); toast.show('Demo data reset — reloading'); setTimeout(() => window.location.assign('/pos'), 400); }}>Reset demo data</Button></div>
       </div>
     </Panel>
   );
 }
 
 export function Settings() {
-  const { me, mode } = useSession();
-  const [tab, setTab] = useState('business');
+  const { me, mode, can } = useSession();
+  const demoShop = useDemoShopOutlet();
+  const [params, setParams] = useSearchParams();
+  const [tab, setTabState] = useState<string>(() => parseSettingsTab(params.get('tab')) ?? 'business');
+  /** Deep-linkable tabs mirror into ?tab= so onboarding (and bookmarks) can open them directly. */
+  const setTab = (id: string) => { setTabState(id); setParams(parseSettingsTab(id) ? { tab: id } : {}, { replace: true }); };
+  useEffect(() => { const next = parseSettingsTab(params.get('tab')); if (next) setTabState(next); }, [params]);
   if (!me?.organization) return <div className="page"><EmptyState title="Finish setup first">Create your business and first store to unlock settings.</EmptyState></div>;
   const org = me.organization;
   return (
     <div className="page">
-      <PageHead title="Settings" subtitle={org.name} />
+      <PageHead art="gears" title="Settings" subtitle={org.name} />
       <Tabs label="Settings sections" value={tab} onChange={setTab} items={[
         { id: 'business', label: 'Business', panel: <Business /> },
         { id: 'tax', label: 'Tax & rounding', panel: <Tax /> },
@@ -405,6 +417,8 @@ export function Settings() {
         { id: 'receipt', label: 'Receipts', panel: <ReceiptSettings /> },
         { id: 'stores', label: 'Stores & registers', panel: <Stores /> },
         { id: 'team', label: 'Team', panel: <Team /> },
+        // Live mode and the demo outlets that have a shop (read-only there). Owners and managers only; the server re-checks.
+        ...(shopAdminAvailable(mode, demoShop) && can('shop:manage') ? [{ id: 'shop', label: 'Online shop', panel: <ShopSettingsSection /> }] : []),
         { id: 'plan', label: 'Plan', panel: <PlanTab /> },
         { id: 'audit', label: 'Audit log', panel: <AuditTab /> },
         { id: 'prefs', label: 'Appearance & device', panel: <Appearance /> },

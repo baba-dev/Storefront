@@ -81,10 +81,14 @@ jobs:
           SESSION_PEPPER: ${{ secrets.SESSION_PEPPER }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
         run: |
           set -euo pipefail
           cd apps/api
-          for v in SESSION_PEPPER RESEND_API_KEY EMAIL_FROM; do
+          for v in SESSION_PEPPER RESEND_API_KEY EMAIL_FROM SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASSWORD; do
             if [ -n "${!v}" ]; then printf '%s' "${!v}" | pnpm exec wrangler secret put "$v" --config wrangler.staging.jsonc; fi
           done
       - name: Read-only smoke and bounded latency budget

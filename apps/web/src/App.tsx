@@ -1,9 +1,11 @@
+import { useOnboardingGate } from './features/onboarding/useOnboardingGate';
 import { lazy, Suspense, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { EmptyState, LoadingBlock } from '@storefront/ui';
 import { ShieldAlert } from 'lucide-react';
 import { useSession } from './state/session';
 import { canAccess, type RouteKey } from './state/permissions';
+import { DemoPicker, DemoShopRoute } from './features/auth/DemoPicker';
 import { Recover, ResetPassword, ServiceUnavailable, SignIn, SignUp, Splash, VerifyEmail } from './features/auth/Auth';
 import { AppShell } from './features/shell/AppShell';
 import { Overview } from './features/merchant/Overview';
@@ -13,7 +15,11 @@ import { useConnectivityListeners } from './state/connectivity';
 const Register = lazy(() => import('./features/register/Register').then((m) => ({ default: m.Register })));
 const Orders = lazy(() => import('./features/merchant/Orders').then((m) => ({ default: m.Orders })));
 const OrderDetail = lazy(() => import('./features/merchant/Orders').then((m) => ({ default: m.OrderDetail })));
+const OnlineOrders = lazy(() => import('./features/shop/OnlineOrders').then((m) => ({ default: m.OnlineOrders })));
+const OnlineOrderDetail = lazy(() => import('./features/shop/OnlineOrderDetail').then((m) => ({ default: m.OnlineOrderDetail })));
 const Products = lazy(() => import('./features/merchant/Products').then((m) => ({ default: m.Products })));
+const Barcodes = lazy(() => import('./features/barcodes/Barcodes').then((m) => ({ default: m.Barcodes })));
+const Labels = lazy(() => import('./features/labels/Labels').then((m) => ({ default: m.Labels })));
 const Inventory = lazy(() => import('./features/merchant/Inventory').then((m) => ({ default: m.Inventory })));
 const Purchasing = lazy(() => import('./features/merchant/Purchasing').then((m) => ({ default: m.Purchasing })));
 const Customers = lazy(() => import('./features/merchant/Customers').then((m) => ({ default: m.Customers })));
@@ -41,17 +47,19 @@ function Gate({ route, children }: { route: RouteKey; children: ReactNode }) {
 }
 const page = (route: RouteKey, el: ReactNode) => <Gate route={route}><Suspense fallback={<div className="page"><LoadingBlock rows={6} /></div>}>{el}</Suspense></Gate>;
 
-/** Sends owners of brand-new organizations to onboarding. */
+/** Sends owners of brand-new businesses (no products, orders or finished setup) to guided onboarding. */
 function HomeRedirect() {
-  const { me, mode } = useSession();
-  if (mode === 'live' && me && (!me.organization || me.stores.length === 0) && me.role === 'owner') return <Navigate to="/setup" replace />;
+  const { me } = useSession();
+  const gate = useOnboardingGate();
+  if (gate === 'loading') return <Splash />;
+  if (gate === 'needed') return <Navigate to="/setup" replace />;
   if (me && !canAccess(me.role, 'overview')) return <Navigate to={canAccess(me.role, 'pos') ? '/pos' : canAccess(me.role, 'inventory') ? '/inventory' : '/products'} replace />;
   return page('overview', <Overview />);
 }
 
 export function App() {
   useConnectivityListeners();
-  const { status, mode } = useSession();
+  const { status } = useSession();
   return (
     <Routes>
       <Route path="/signin" element={status === 'loading' ? <Splash /> : status === 'unavailable' ? <ServiceUnavailable /> : <SignIn />} />
@@ -59,7 +67,8 @@ export function App() {
       <Route path="/recover" element={<Recover />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/verify-email" element={<VerifyEmail />} />
-      <Route path="/demo" element={<Navigate to={mode === 'demo' ? '/pos' : '/signin'} replace />} />
+      <Route path="/demo" element={<DemoPicker />} />
+      <Route path="/demo/:slug" element={<DemoShopRoute />} />
       <Route path="/setup" element={<Protected><Setup /></Protected>} />
       <Route path="/gallery" element={<Suspense fallback={<Splash />}><Gallery /></Suspense>} />
       <Route element={<Protected><AppShell /></Protected>}>
@@ -67,7 +76,11 @@ export function App() {
         <Route path="pos" element={page('pos', <Register />)} />
         <Route path="orders" element={page('orders', <Orders />)} />
         <Route path="orders/:id" element={page('orders', <OrderDetail />)} />
+        <Route path="online-orders" element={page('online-orders', <OnlineOrders />)} />
+        <Route path="online-orders/:id" element={page('online-orders', <OnlineOrderDetail />)} />
         <Route path="products" element={page('products', <Products />)} />
+        <Route path="barcodes" element={page('barcodes', <Barcodes />)} />
+        <Route path="labels" element={page('labels', <Labels />)} />
         <Route path="inventory" element={page('inventory', <Inventory />)} />
         <Route path="purchasing" element={page('purchasing', <Purchasing />)} />
         <Route path="customers" element={page('customers', <Customers />)} />

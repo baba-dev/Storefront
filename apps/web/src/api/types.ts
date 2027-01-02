@@ -45,8 +45,11 @@ export type Variant = {
   isBundle?:boolean;
   selectedSerialItem?: {id:Id;identifier:string;kind:'serial'|'imei';warrantyMonths:number};
 };
+export type BulkBarcodeResult = { variantId: Id; status: 'generated' | 'already_has_code' | 'inactive' | 'not_found' | 'failed'; barcode?: string };
 export type Product = {
   id: Id; name: string; categoryId?: Id | null; brand?: string | null; description?: string | null; imageUrl?: string | null; active: boolean;
+  /** Online shop fields (live API only). Absent in demo data; the shop defaults to showing every product. */
+  shopVisible?: boolean; shopFeatured?: boolean; shopDescription?: string | null; shopSort?: number | null;
   variants: Variant[];
 };
 export type InventoryItem = {
@@ -171,11 +174,12 @@ export type ReturnBody = {
 export type ReturnQuote={amountMinor:Money;roundingMinor:Money;payouts:{method:TenderMethod;amountMinor:Money}[]};
 export type ReportSummary = {
   currency: string; grossSalesMinor: Money; netSalesMinor: Money; orderCount: number; averageOrderMinor: Money; refundsMinor: Money; taxMinor: Money;
+  discountMinor?: Money; refundCount?: number;
   netTaxMinor?: Money; netRevenueExclTaxMinor?: Money;
   grossCogsMinor?: Money; restockedCogsMinor?: Money; netCogsMinor?: Money;
   cogsMinor?: Money; grossProfitMinor?: Money; grossMarginMinor?: Money; grossMarginBps?: number; shrinkageMinor?: Money;
   byTender: { method: TenderMethod; amountMinor: Money; count: number }[];
-  byDay: { date: string; amountMinor: Money; cogsMinor?: Money }[];
+  byDay: { date: string; amountMinor: Money; cogsMinor?: Money; orderCount?: number }[];
 };
 export type ProductReportRow = {
   variantId: Id; name: string; sku: string; quantity: number; revenueMinor: Money;
@@ -196,6 +200,47 @@ export type ValuationSummary = {
 export type CashierReportRow = {
   cashierId: Id; cashierEmail: string; orderCount: number; grossSalesMinor: Money;
   discountMinor: Money; refundedMinor: Money; netSalesMinor: Money;
+};
+export type ReportRange = { storeId: Id; from: string; to: string };
+export type CategoryReportRow = {
+  categoryId: Id | null; categoryName: string; orderCount: number; productCount: number; units: number;
+  grossSalesMinor: Money; refundedMinor: Money; discountMinor: Money; netRevenueExclTaxMinor: Money;
+  cogsMinor: Money; grossProfitMinor: Money; marginBps: number; shareBps: number;
+};
+export type CustomerReportRow = {
+  customerId: Id; name: string; email: string | null; phone: string | null; orderCount: number;
+  grossSalesMinor: Money; refundedMinor: Money; netSalesMinor: Money; averageOrderMinor: Money;
+  firstOrderAt: string; lastOrderAt: string; isNew: boolean;
+};
+export type CustomerReport = { identifiedCustomers: number; newCustomers: number; walkIn: { orderCount: number; grossSalesMinor: Money }; rows: CustomerReportRow[] };
+export type TaxReportRow = {
+  rateBps: number; taxMode: string; orderCount: number; taxableMinor: Money; taxMinor: Money; grossMinor: Money;
+  refundedTaxMinor: Money; netTaxMinor: Money; netTaxableMinor: Money;
+};
+export type TaxReport = { totalTaxMinor: Money; totalRefundedTaxMinor: Money; totalNetTaxMinor: Money; rows: TaxReportRow[] };
+export type CashUpRow = {
+  id: Id; registerName: string; storeName: string; openedByEmail: string | null; closedByEmail: string | null;
+  openedAt: string; closedAt: string | null; openingCashMinor: Money; countedCashMinor: Money | null; expectedCashMinor: Money | null;
+  varianceMinor: Money | null; notes: string | null; orderCount: number; salesMinor: Money; status: 'open' | 'closed';
+};
+export type CashUpReport = { sessionCount: number; openCount: number; exactCount: number; netVarianceMinor: Money; shortMinor: Money; overMinor: Money; sessions: CashUpRow[] };
+export type StockHealthStatus = 'out' | 'low' | 'dead' | 'healthy';
+export type StockHealthRow = {
+  status: StockHealthStatus; storeId: Id; storeName: string; variantId: Id; productName: string; variantName: string; sku: string | null;
+  categoryName: string; onHand: number; threshold: number; costMinor: Money; priceMinor: Money; soldUnits: number; daysOfCover: number | null;
+};
+export type StockHealthBucket = { items: number; units: number; costMinor: Money };
+export type StockHealth = { days: number; out: StockHealthBucket; low: StockHealthBucket; dead: StockHealthBucket; healthy: StockHealthBucket; rows: StockHealthRow[] };
+export type ViewScope = 'orders' | 'products' | 'inventory' | 'customers' | 'reports';
+export type ViewFilters = Record<string, string | number | boolean | null>;
+export type SavedView = { id: Id; scope: ViewScope; name: string; filters: ViewFilters; createdAt: number };
+export type ReportSchedule = {
+  id: Id; storeId: Id | null; storeName: string | null; recipientEmail: string; frequency: 'daily' | 'weekly' | 'monthly';
+  weekday: number | null; sendHour: number; enabled: boolean; lastRunAt: number | null; lastStatus: string | null; createdAt: number;
+};
+export type OrderQuery = {
+  storeId: Id; from?: string; to?: string; search?: string; status?: string;
+  cashierId?: Id; method?: string; minMinor?: Money; maxMinor?: Money;
 };
 export type AuditLogEntry = {
   id: Id; actorId: Id | null; actorEmail?: string | null; action: string;
@@ -320,11 +365,14 @@ export interface Api {
   getProduct(id: Id): Promise<Product>;
   createProduct(body: {
     name: string; categoryId?: Id | null; brand?: string | null; description?: string | null;
+    shopVisible?: boolean; shopFeatured?: boolean; shopDescription?: string | null; shopSort?: number | null;
     variants: (Omit<Variant, 'id' | 'productId'> & { initialStock?: number; lowStockThreshold?: number })[];
   }): Promise<Product>;
-  updateProduct(id: Id, body: Partial<Pick<Product, 'name' | 'categoryId' | 'brand' | 'description' | 'active'>>): Promise<Product>;
+  updateProduct(id: Id, body: Partial<Pick<Product, 'name' | 'categoryId' | 'brand' | 'description' | 'active' | 'shopVisible' | 'shopFeatured' | 'shopDescription' | 'shopSort'>>): Promise<Product>;
   createVariant(body: { productId: Id } & Omit<Variant, 'id' | 'productId'>): Promise<Variant>;
   generateVariantBarcode(id: Id): Promise<{ barcode: string }>;
+  /** 1–100 variants per call. Never changes a variant that already has a primary code; each id gets its own status. */
+  generateVariantBarcodes(variantIds: Id[]): Promise<BulkBarcodeResult[]>;
   addVariantBarcodeAlias(id: Id, barcode: string, format: 'auto'|'ean13'|'upca'|'ean8'|'code128'): Promise<{barcode:string}>;
   removeVariantBarcodeAlias(id: Id, barcode: string): Promise<{barcode:string}>;
   updateVariant(id: Id, body: Partial<Pick<Variant, 'name' | 'sku' | 'barcode' | 'priceMinor' | 'costMinor' | 'unit' | 'taxCode' | 'taxRateBps' | 'taxMode' | 'trackStock'>>): Promise<Variant>;
@@ -384,7 +432,9 @@ export interface Api {
   activeSession(registerId: Id): Promise<RegisterSession | null>;
   closeSession(id: Id, body: { countedCashMinor: Money; notes?: string; idempotencyKey?: Id }): Promise<RegisterSession>;
   checkout(body: CheckoutBody): Promise<Receipt>;
-  listOrders(params: { storeId: Id; from?: string; to?: string; search?: string; status?: string }): Promise<Order[]>;
+  listOrders(params: OrderQuery): Promise<Order[]>;
+  /** One server-filtered page of orders; pass the returned cursor for the next page. */
+  listOrdersPage(params: OrderQuery & { cursor?: string | null; limit?: number }): Promise<{ rows: Order[]; cursor: string | null }>;
   getOrder(id: Id): Promise<Order>;
   getReceipt(orderId: Id): Promise<Receipt>;
   returnOrder(orderId: Id, body: ReturnBody): Promise<Order>;
@@ -392,6 +442,18 @@ export interface Api {
   reportProducts(params: { storeId: Id; from: string; to: string }): Promise<ProductReportRow[]>;
   reportCashiers(params: { storeId: Id; from: string; to: string }): Promise<CashierReportRow[]>;
   reportValuation(params?: { storeId?: Id; categoryId?: Id; search?: string }): Promise<ValuationSummary>;
+  reportCategories(params: ReportRange): Promise<CategoryReportRow[]>;
+  reportCustomers(params: ReportRange): Promise<CustomerReport>;
+  reportTaxes(params: ReportRange): Promise<TaxReport>;
+  reportCashUp(params: ReportRange): Promise<CashUpReport>;
+  reportStockHealth(params: { storeId?: Id; days?: number }): Promise<StockHealth>;
+  listSavedViews(scope: ViewScope): Promise<SavedView[]>;
+  saveView(body: { scope: ViewScope; name: string; filters: ViewFilters }): Promise<SavedView>;
+  deleteSavedView(id: Id): Promise<void>;
+  listReportSchedules(): Promise<ReportSchedule[]>;
+  createReportSchedule(body: { recipientEmail: string; frequency: 'daily' | 'weekly' | 'monthly'; weekday?: number | null; sendHour: number; storeId?: Id | null }): Promise<ReportSchedule>;
+  setReportScheduleEnabled(id: Id, enabled: boolean): Promise<ReportSchedule>;
+  deleteReportSchedule(id: Id): Promise<void>;
   listCustomers(search?: string): Promise<Customer[]>;
   getCustomer(id: Id): Promise<Customer>;
   createCustomer(body: { name: string; email?: string; phone?: string; notes?: string; taxId?: string }): Promise<Customer>;

@@ -9,18 +9,21 @@ export const routePolicy=Object.fromEntries(Object.entries({
  public:[
   'POST /auth/register','POST /auth/login','POST /auth/verification/resend',
   'POST /auth/verify-email','POST /auth/forgot-password','POST /auth/reset-password',
-  'POST /auth/invitations/accept','POST /webhooks/woocommerce/:connectionId','POST /receipt-shares/redeem','POST /display-pairs/view'
+  'POST /auth/invitations/accept','POST /webhooks/woocommerce/:connectionId','POST /receipt-shares/redeem','POST /display-pairs/view',
+  'GET /shop/config','GET /shop/categories','GET /shop/products','GET /shop/products/:id','GET /shop/facets','GET /shop/best-sellers','GET /shop/media/:id','POST /shop/orders','GET /shop/orders/:code'
  ],
  session:[
   'GET /auth/me','POST /auth/logout','POST /auth/select-organization',
   'POST /auth/pin-switch','POST /auth/manager-override',
   'GET /team/operators','POST /team/me/pin',
-  'GET /organization','GET /stores','GET /registers'
+  'GET /organization','GET /stores','GET /registers',
+  'GET /saved-views','POST /saved-views','DELETE /saved-views/:id'
  ],
  'members:manage':[
   'PATCH /organization','POST /stores','PATCH /stores/:id','POST /registers','PATCH /registers/:id',
   'GET /team','POST /team/invitations','GET /team/invitations',
-  'PATCH /team/:id','DELETE /team/:id','GET /audit-log'
+  'PATCH /team/:id','DELETE /team/:id','GET /audit-log',
+  'GET /report-schedules','POST /report-schedules','PATCH /report-schedules/:id','DELETE /report-schedules/:id'
  ],
  'credit:read':['GET /customers/:id/wallet'],
  'credit:adjust':['POST /customers/:id/wallet/adjustments'],
@@ -44,8 +47,12 @@ export const routePolicy=Object.fromEntries(Object.entries({
   'GET /register-sessions/:id/summary','GET /register-sessions/:id/cash-movements','POST /register-sessions/:id/cash-movements',
   'POST /register-sessions/:id/close'
  ],
- 'reports:read':['GET /reports/credit-liability','GET /reports/summary','GET /reports/products','GET /reports/cashiers','GET /reports/valuation'],
+ 'reports:read':['GET /reports/credit-liability','GET /reports/summary','GET /reports/products','GET /reports/cashiers','GET /reports/valuation','GET /reports/categories','GET /reports/customers','GET /reports/taxes','GET /reports/registers','GET /reports/stock-health'],
  'billing:manage':['GET /billing/plan'],
+ 'shop:manage':[
+  'GET /shop-orders','GET /shop-orders/:id','POST /shop-orders/:id/status','POST /shop-orders/:id/confirm-payment','POST /shop-orders/:id/cancel',
+  'GET /shop-settings','PUT /shop-settings'
+ ],
  'integrations:manage':[
   'POST /integrations/woocommerce/connect','GET /integrations/woocommerce/status',
   'POST /integrations/woocommerce/sync','GET /integrations/woocommerce/events',

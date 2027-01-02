@@ -1,8 +1,13 @@
+import { DemoGuide } from './DemoGuide';
+import { LinkHost } from '../barcodes/LinkHost';
+import { ScanButton } from '../../components/scan/ScanButton';
+import { ScanProvider } from '../../lib/scan/ScanProvider';
+import { ScanDefaults } from '../barcodes/ScanDefaults';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import {
-  BarChart3, Boxes, Check, ChevronDown, Command, LayoutDashboard, LogOut, Menu, Monitor, Moon, Package, PlugZap, ScanBarcode, Search,
-  Settings2, ShoppingBag, Store, Sun, Truck, Users, Wifi, WifiOff,
+  Barcode, BarChart3, Boxes, Check, ChevronDown, Command, LayoutDashboard, LogOut, Menu, Monitor, Moon, Package, PlugZap, ScanBarcode, Search, Tags,
+  Globe, Settings2, ShoppingBag, Store, Sun, Truck, Users, Wifi, WifiOff, X,
 } from 'lucide-react';
 import { Banner, Button, ConfirmDialog, Dialog, Dropdown, IconButton, SearchInput, useAnnounce, useToast, type MenuEntry } from '@storefront/ui';
 import { useSession } from '../../state/session';
@@ -15,6 +20,10 @@ import { listPendingSales, listPendingReturns, useLiveQuery } from '../../lib/of
 import { applyUpdate, onUpdateAvailable } from '../../pwa/register';
 import { Brand } from '../auth/Auth';
 import { useGlobalSync } from '../register/useSync';
+import { useNewOnlineOrders } from '../shop/useNewOnlineOrders';
+import { shopAdminAvailable } from '../shop/ShopAdminGate';
+import { useDemoShopOutlet } from '../shop/useDemoOutlet';
+import { useDemoShopOrderSync } from '../shop/useDemoShopOrderSync';
 
 type Item = { key: RouteKey; to: string; label: string; icon: typeof Boxes; end?: boolean };
 const GROUPS: { title: string; items: Item[] }[] = [
@@ -22,9 +31,12 @@ const GROUPS: { title: string; items: Item[] }[] = [
     { key: 'overview', to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
     { key: 'pos', to: '/pos', label: 'Point of sale', icon: ScanBarcode },
     { key: 'orders', to: '/orders', label: 'Sales & orders', icon: ShoppingBag },
+    { key: 'online-orders', to: '/online-orders', label: 'Online orders', icon: Globe },
   ] },
   { title: 'Manage', items: [
     { key: 'products', to: '/products', label: 'Products', icon: Package },
+    { key: 'barcodes', to: '/barcodes', label: 'Barcodes', icon: Barcode },
+    { key: 'labels', to: '/labels', label: 'Labels', icon: Tags },
     { key: 'inventory', to: '/inventory', label: 'Inventory', icon: Boxes },
     { key: 'purchasing', to: '/purchasing', label: 'Purchasing', icon: Truck },
     { key: 'customers', to: '/customers', label: 'Customers', icon: Users },
@@ -42,7 +54,8 @@ export function DemoBanner() {
   if (mode !== 'demo') return null;
   return (
     <div className="demo-banner sf-no-print" role="region" aria-label="Demo mode notice">
-      <span>DEMO MODE — sample data only. No real sales, payments or customers.</span>
+      <span>DEMO MODE — sample data only<span className="demo-explainer">. No real sales, payments or customers.</span></span>
+      <DemoGuide />
       <Button size="sm" variant="secondary" onClick={async () => { await signOut({ discardUnsynced: true }); navigate('/signin'); }}>Exit demo</Button>
     </div>
   );
@@ -69,7 +82,7 @@ export function ConnectivityIndicator() {
   const pending = useLiveQuery(() => listPendingSales(accountId).then((r) => r.length), [accountId], 0);
   const online = browserOnline && serviceReachable;
   return (
-    <Link to="/pos" className={`conn ${online ? '' : 'off'}`} title={online ? 'Connected to Storefront' : 'Not connected — unsynced sales are kept on this device'} style={{ textDecoration: 'none', color: 'inherit' }}>
+    <Link to="/pos" aria-label={`${online ? 'Online' : 'Offline'}${pending ? ` · ${pending} unsynced` : ''}`} className={`conn ${online ? '' : 'off'}`} title={online ? 'Connected to Storefront' : 'Not connected — unsynced sales are kept on this device'} style={{ textDecoration: 'none', color: 'inherit' }}>
       <span className="conn-dot" aria-hidden />
       {online ? <Wifi size={15} aria-hidden /> : <WifiOff size={15} aria-hidden />}
       <span className="conn-text">{online ? 'Online' : 'Offline'}{pending ? ` · ${pending} unsynced` : ''}</span>
@@ -137,6 +150,20 @@ export function AppShell() {
   }, []);
   const effectiveDark = theme === 'system' ? systemDark : theme === 'dark';
   const [navOpen, setNavOpen] = useState(false);
+  const menuToggle = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const closeNav = () => {
+    setNavOpen(false);
+    requestAnimationFrame(() => menuToggle.current?.focus());
+  };
+  useEffect(() => {
+    if (!navOpen) return;
+    closeButton.current?.focus();
+    const wide = window.matchMedia('(min-width: 801px)');
+    const dismiss = () => setNavOpen(false);
+    wide.addEventListener('change', dismiss);
+    return () => wide.removeEventListener('change', dismiss);
+  }, [navOpen]);
   // Register rail: expand only on deliberate pointer movement, never for a cursor merely parked over it.
   const [railHot, setRailHot] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -144,7 +171,11 @@ export function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
   useGlobalSync();
 
-  const allowed = useMemo(() => GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => canAccess(me?.role ?? null, i.key)) })).filter((g) => g.items.length), [me?.role]);
+  // Online orders is offered in live mode and in the demo outlets that have a shop; the classic demo has none (a direct visit still explains why).
+  const demoShop = useDemoShopOutlet();
+  useDemoShopOrderSync();
+  const allowed = useMemo(() => GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => canAccess(me?.role ?? null, i.key) && !(i.key === 'online-orders' && !shopAdminAvailable(mode, demoShop))) })).filter((g) => g.items.length), [me?.role, mode, demoShop]);
+  const newOnline = useNewOnlineOrders();
   const flat = useMemo(() => allowed.flatMap((g) => g.items), [allowed]);
 
   useEffect(() => { document.documentElement.dataset.mode = mode; document.title = `${mode === 'demo' ? '[DEMO] ' : ''}Storefront`; }, [mode]);
@@ -176,33 +207,38 @@ export function AppShell() {
   ];
 
   return (
-    <>
+    <ScanProvider>
       <a href="#main" className="sf-skip-link">Skip to content</a>
       <DemoBanner />
       <div className="app">
-        {navOpen ? <button className="scrim" aria-label="Close menu" onClick={() => setNavOpen(false)} /> : null}
-        <aside className="sidebar sf-no-print" data-open={navOpen} data-hot={railHot} aria-label="Primary" onPointerMove={(e) => { if (!railHot && (e.movementX || e.movementY)) setRailHot(true); }} onPointerLeave={() => setRailHot(false)}>
-          <Link to="/" className="brand" aria-label="Storefront home"><span className="brand-mark"><Store size={20} aria-hidden /></span><strong>Storefront</strong></Link>
+        {navOpen ? <button className="scrim" aria-label="Close menu" tabIndex={-1} onClick={closeNav} /> : null}
+        <aside id="primary-sidebar" onKeyDown={e => { if (navOpen && e.key === 'Escape') closeNav(); }} className="sidebar sf-no-print" data-open={navOpen} data-hot={railHot} aria-label="Primary" onPointerMove={(e) => { if (!railHot && (e.movementX || e.movementY)) setRailHot(true); }} onPointerLeave={() => setRailHot(false)}>
+          <IconButton ref={closeButton} className="nav-close" label="Close navigation" onClick={closeNav}><X size={20} /></IconButton>
+          <Link to="/" onClick={() => setNavOpen(false)} className="brand" aria-label="Storefront home"><span className="brand-mark"><Store size={20} aria-hidden /></span><strong>Storefront</strong></Link>
           <nav className="nav" aria-label="Main navigation">
             {allowed.map((g) => (
               <div key={g.title} role="group" aria-label={g.title}>
                 <div className="nav-title" aria-hidden>{g.title}</div>
                 {g.items.map((i) => (
-                  <NavLink key={i.to} to={i.to} end={i.end} className="nav-link" title={i.label}><i.icon size={20} aria-hidden /><span className="nav-label">{i.label}</span></NavLink>
+                  i.key === 'online-orders' && newOnline.count > 0
+                    // The count is drawn by CSS from data-count so the link's visible text stays "Online orders", which its accessible name contains.
+                    ? <NavLink key={i.to} to={i.to} end={i.end} className="nav-link" onClick={() => setNavOpen(false)} title={i.label} aria-label={`${i.label}, ${newOnline.more ? `${newOnline.count}+` : newOnline.count} new`}><i.icon size={20} aria-hidden /><span className="nav-label">{i.label}</span><span className="nav-badge" aria-hidden data-count={newOnline.more ? `${newOnline.count}+` : String(newOnline.count)} /></NavLink>
+                    : <NavLink key={i.to} to={i.to} end={i.end} className="nav-link" onClick={() => setNavOpen(false)} title={i.label}><i.icon size={20} aria-hidden /><span className="nav-label">{i.label}</span></NavLink>
                 ))}
               </div>
             ))}
           </nav>
-          <div className="sidebar-foot"><button type="button" className="nav-link" aria-label="Quick search Ctrl K" title="Quick search (Ctrl K)" style={{ width: '100%', border: 0, background: 'transparent' }} onClick={() => setPaletteOpen(true)} ><Command size={20} aria-hidden /><span className="nav-label">Quick search <kbd className="k">Ctrl K</kbd></span></button></div>
+          <div className="sidebar-foot"><button type="button" className="nav-link" aria-label="Quick search Ctrl K" title="Quick search (Ctrl K)" style={{ width: '100%', border: 0, background: 'transparent' }} onClick={() => { setNavOpen(false); setPaletteOpen(true); }} ><Command size={20} aria-hidden /><span className="nav-label">Quick search <kbd className="k">Ctrl K</kbd></span></button></div>
         </aside>
-        <div className="app-main">
+        <div className="app-main" inert={navOpen}>
           <header className="topbar sf-no-print">
             <div className="topbar-left">
-              <IconButton label="Open navigation" className="menu-toggle" onClick={() => setNavOpen(true)}><Menu size={22} /></IconButton>
-              <Dropdown align="left" triggerClassName="sf-btn sf-btn-ghost store-btn" triggerLabel={`Store: ${store?.name ?? 'none'}. Change store`} trigger={<><span>{store?.name ?? 'No store'}</span><ChevronDown size={16} aria-hidden /></>} entries={storeEntries} />
+              <IconButton ref={menuToggle} aria-controls="primary-sidebar" aria-expanded={navOpen} label="Open navigation" className="menu-toggle" onClick={() => setNavOpen(true)}><Menu size={22} /></IconButton>
+              <Dropdown align="left" triggerClassName="sf-btn sf-btn-ghost store-btn" triggerLabel={`Store: ${store?.name ?? 'none'}. Change store`} trigger={<><Store size={18} aria-hidden /><span>{store?.name ?? 'No store'}</span><ChevronDown size={16} aria-hidden /></>} entries={storeEntries} />
             </div>
             <div className="topbar-right">
               <span id="topbar-actions" className="topbar-actions" />
+              <ScanButton />
               <ConnectivityIndicator />
               <IconButton label={effectiveDark ? 'Switch to light mode' : 'Switch to dark mode'} className="theme-quick-toggle" onClick={() => setTheme(effectiveDark ? 'light' : 'dark')}>{effectiveDark ? <Sun size={20} /> : <Moon size={20} />}</IconButton>
               <IconButton label="Search screens (Ctrl+K)" onClick={() => setPaletteOpen(true)} className="hide-sm"><Search size={20} /></IconButton>
@@ -222,6 +258,8 @@ export function AppShell() {
       <ConfirmDialog open={signOutBlocked > 0} tone="danger" title="Recover payments before signing out"
         message={`${signOutBlocked} payment or refund request(s) require recovery before logout. Open the register recovery queue for sales or Sales & orders for refunds.`}
         confirmLabel="Return to point of sale" onCancel={() => setSignOutBlocked(0)} onConfirm={() => { setSignOutBlocked(0); navigate('/pos'); }} />
-    </>
+      <LinkHost />
+      <ScanDefaults />
+    </ScanProvider>
   );
 }

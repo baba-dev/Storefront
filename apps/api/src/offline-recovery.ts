@@ -1,5 +1,5 @@
 import {Hono} from 'hono';
-import {z} from 'zod';
+import * as z from 'zod';
 import type {AppEnv} from './types';
 import {asData,apiId,fail,jsonBody,now,parseBody,requirePermission,sqlError} from './types';
 

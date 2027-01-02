@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 const plain = (limit: number) => z.string().max(limit).regex(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$/);
 export const receiptTemplateSchema = z.object({

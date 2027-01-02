@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, preload } from 'react-dom';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Clock, LayoutGrid, List, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
+import { Check, Clock, SlidersHorizontal, LayoutGrid, List, LockKeyhole, Pause, PackageSearch, ScanBarcode, Search, RotateCcw, Store as StoreIcon } from 'lucide-react';
 import { Banner, Button, Dialog, Dropdown, EmptyState, LoadingBlock, SearchInput, StatusBadge, useAnnounce, useToast } from '@storefront/ui';
 import { StorefrontApiError } from '../../lib/api';
 import { useSession } from '../../state/session';
@@ -20,10 +20,11 @@ import { CartPanel } from './Cart';
 import { CashMovementDialog, CloseShift, NoSaleDrawerDialog, OpenShift, ShiftHistoryDialog, ShiftReportDialog } from './Shift';
 import { PayDialog } from './PayDialog';
 import { UnsyncedSales } from './Unsynced';
-import { ProductArtwork } from '../../components/ProductArtwork';
+import { hasDemoCategoryArt, ProductArtwork } from '../../components/ProductArtwork';
 import { ReceiptActions } from './Receipt';
 import { LockScreenDialog } from './LockScreenDialog';
-import { useScanner } from './useScanner';
+import { useScanHandler } from '../../lib/scan/ScanProvider';
+import { useUnknownCode } from '../barcodes/useUnknownCode';
 import { CatalogLoadStatus, catalogLoadState, scanMissMessage } from './CatalogLoadStatus';
 import { playScanSound } from '../../lib/scan-sound';
 import { canAcceptRegisterInput, isRegisterEditable, registerOverlayOpen, orderedFavorites } from './interaction';
@@ -34,7 +35,11 @@ import { useRegisterOwnership } from './ownership';
 import { quantityAllowed, knownQuantityLimit } from './quantity';
 
 export function Register() {
-  const {accountId,organizationId,workspace}=useSession();
+  const { accountId, organizationId, workspace, mode } = useSession();
+  // Fetch the sprite while the shift opens so the first scan needn't compete with tile loading.
+  if (mode === 'demo' && hasDemoCategoryArt(workspace.storeId)) {
+    preload('/artwork/categories-v1.webp', { as: 'image' });
+  }
   return <RegisterWorkspace key={JSON.stringify([accountId,organizationId,workspace.storeId,workspace.registerId])}/>;
 }
 
@@ -48,6 +53,7 @@ function RegisterWorkspace() {
   const shortcutPreset = usePrefs((s) => s.registerShortcuts);
   const keys = shortcutKeys(shortcutPreset);
   const registerDensity = usePrefs((s) => s.registerDensity);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const setRegisterDensity = usePrefs((s) => s.setRegisterDensity);
   const setScannerMode = usePrefs((s) => s.setScannerMode);
   const online = useConnectivity((s) => s.browserOnline && s.serviceReachable);
@@ -142,6 +148,7 @@ function RegisterWorkspace() {
       catch (e) { if (e instanceof StorefrontApiError && (e.status === 0 || e.status >= 500)) { const cached = await getJsonCache<Category[]>(scopeKey, 'categories'); if (cached) return cached; } throw e; }
     },
   });
+  const categoryNames = useMemo(() => new Map(categoriesQ.data?.map(c => [c.id, c.name])), [categoriesQ.data]);
   const remote=useRemoteCatalog(storeScope,search,category,online&&!onlyFavorites&&!scanOnly);
   const catalog=useMemo(()=>{if(!search.trim()||onlyFavorites||scanOnly||!remote.data)return baseCatalog;const map=new Map(baseCatalog.map(p=>[p.variantId,p]));for(const p of remote.data)map.set(p.variantId,p);return [...map.values()];},[baseCatalog,remote.data,search,onlyFavorites,scanOnly]);
   const scanIndex = useMemo(() => buildScanIndex(catalog), [catalog]);
@@ -166,6 +173,14 @@ function RegisterWorkspace() {
     if (scanned && qty > inCart && usePrefs.getState().scanSound) playScanSound();
   }, [cart, stockQ.data, toast, announce,key]);
 
+  function selectProduct(item: Sellable) {
+    addItem(item);
+    // Preserve scanner focus without raising the virtual keyboard for touch sales.
+    if (window.matchMedia('(pointer: fine)').matches) searchRef.current?.focus({ preventScroll: true });
+  }
+
+  const handleCodeRef = useRef<(c: string) => void>(() => undefined);
+  const reportUnknown = useUnknownCode(useCallback((c: string) => handleCodeRef.current(c), []));
   const handleCode = useCallback(async (raw: string, manualNameCandidate?: Sellable) => {
     const code = raw.trim();
     if (!code || !canAcceptRegisterInput(key,activeScope.current)) return;
@@ -179,14 +194,17 @@ function RegisterWorkspace() {
       try {
         const v = await api.findVariantByCode(code,scope?.storeId);
         if(generation!==inputGeneration.current||!canAcceptRegisterInput(key,activeScope.current))return;
-        if (v) { addItem({ variantId: v.id, productId: v.productId, productName: v.name, variantName: v.name, name: v.name, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder,
+        if (v) { const known = catalog.find((c) => c.variantId === v.id); addItem({ variantId: v.id, productId: v.productId, productName: known?.productName ?? v.name, variantName: known?.variantName ?? v.name, name: known?.name ?? v.name, imageUrl: known?.imageUrl, sku: v.sku, barcode: v.barcode ?? null, barcodeAliases:v.barcodeAliases??[], priceMinor: v.priceMinor, taxRateBps: v.taxRateBps ?? me?.organization?.defaultTaxRateBps ?? 0, taxMode:v.taxMode??'exclusive', categoryId: null, trackStock: v.trackStock, allowBackorder: !!v.allowBackorder,
           trackingMode:v.trackingMode??'none',batchTracking:v.batchTracking,measurementMode:v.measurementMode,quantityScale:v.quantityScale,priceBasisQuantity:v.priceBasisQuantity,quantityStep:v.quantityStep,unit:v.unit,selectedQuantity:v.selectedQuantity,serialItemId:v.selectedSerialItem?.id,serialNumber:v.selectedSerialItem?.identifier }, true); setSearch(''); return; }
       } catch { if(canAcceptRegisterInput(key,activeScope.current)){toast.show('Unable to verify the code. Try again or select the product directly.', 'danger'); announce('Code lookup unavailable', true);} return; }
       finally{pendingLookup.current=false;}
     }
     if (manualNameCandidate) { addItem(manualNameCandidate); setSearch(''); return; }
-    const miss=scanMissMessage(code,catalogLoadState(catalogQ.data),online);toast.show(miss, 'danger'); announce(miss, true);
-  }, [scanIndex, addItem, online, api, me, toast, announce,key,catalogQ.data?.complete,catalogQ.data?.loadError]);
+    const loadState=catalogLoadState(catalogQ.data);const miss=scanMissMessage(code,loadState,online);
+    // Only a confirmed miss (server checked, or catalog fully loaded) may offer to link; a partial catalog must not.
+    if(online||loadState==='complete')reportUnknown(code,miss);else{toast.show(miss,'danger');announce(miss,true);}
+  }, [scanIndex, catalog, addItem, online, api, me, toast, announce,key,catalogQ.data?.complete,catalogQ.data?.loadError,reportUnknown]);
+  handleCodeRef.current=(c)=>void handleCode(c);
 
   /* ---- hold / resume ---- */
   const held = useLiveQuery(() => (scope ? listHeldCarts(scope) : Promise.resolve([] as CartDraftRecord[])), [key], [] as CartDraftRecord[]);
@@ -231,7 +249,7 @@ function RegisterWorkspace() {
   const nextSession=session?.id??null;
   if(activeScope.current!==nextScope||inputSession.current!==nextSession)inputGeneration.current++;
   activeScope.current=nextScope;inputSession.current=nextSession;
-  useScanner({ enabled: scannerMode && !!session && ready && !modalBusy, onScan: (c) => void handleCode(c) });
+  useScanHandler({ enabled: !!session && ready && !modalBusy, onScan: (e) => { if (e.source === 'wedge' && !scannerMode) return; void handleCode(e.code); } });
   const totals = ready?estimateTotals(cart):estimateTotals({lines:[],orderDiscount:null,customer:null});
   const count = cartItemCount(cart.lines);
   const stockBlocked = cart.lines.some(l => l.trackStock && !backorderIds.has(l.variantId) && !quantityAllowed(0,l.quantity,knownQuantityLimit(true,false,stockQ.data?.get(l.variantId))));
@@ -277,15 +295,20 @@ function RegisterWorkspace() {
       <h1 className="sf-sr-only">Point of sale</h1>
       <section className="pos-main" aria-label="Products">
         <div className="pos-bar">
-          <SearchInput ref={searchRef} className="pos-search" icon={<Search size={18} aria-hidden />} shortcut="/" aria-label="Search products by name, SKU or barcode" placeholder={scanOnly?'Scan barcode or SKU, then Enter':'Search or scan (name, SKU, barcode)'}
+          <SearchInput ref={searchRef} className="pos-search" icon={<Search size={18} aria-hidden />} shortcut="/" aria-label="Search products by name, SKU or barcode" placeholder={scanOnly?'Scan barcode or SKU':'Search products or scan'}
             value={search} onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter'&&!e.nativeEvent.isComposing&&!e.repeat) { e.preventDefault(); if (search.trim()) void handleCode(search, scanOnly?undefined:uniqueNameMatch(onlyFavorites ? catalog.filter(item=>favorites.ids.includes(item.variantId)) : category ? catalog.filter(item => item.categoryId === category) : catalog, search)); } if (e.key === 'Escape') {setSearch('');setScanOnly(false);} }} />
-          <Button variant={scanOnly?'secondary':'ghost'} aria-pressed={scanOnly} onClick={()=>{setScanOnly(!scanOnly);setSearch('');searchRef.current?.focus();}} title="Exact barcode or SKU only">Focus scanner</Button>
-          <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
-          <CustomerDisplayControl key={session.id} shiftId={session.id} active={ready&&!!session&&!modalBusy} lines={cart.lines} total={fmt(totals.totalMinor)} demo={api.mode==='demo'} confirmed={payOpen?displaySale:null}/>
-          <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => {setHeldSearch('');setHeldOpen(true);}}>Held{held.length ? ` (${held.length})` : ''}</Button>
-          {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
-          <Button variant="ghost" icon={<LockKeyhole size={18} aria-hidden />} onClick={() => setLocked(true)} title="Lock register or switch cashier">Lock</Button>
+          <div className="register-tools">
+            <Button variant="secondary" icon={<Pause size={18} aria-hidden />} onClick={() => {setHeldSearch('');setHeldOpen(true);}}>Held{held.length ? ` (${held.length})` : ''}</Button>
+            {can('sales:refund') ? <Link to="/orders?lookup=1" className="sf-btn sf-btn-secondary"><RotateCcw size={18} aria-hidden />Returns</Link> : null}
+            <Button variant="ghost" icon={<LockKeyhole size={18} aria-hidden />} onClick={() => setLocked(true)} title="Lock register or switch cashier">Lock</Button>
+            <Button className="register-more" variant="secondary" icon={<SlidersHorizontal size={17} aria-hidden />} aria-expanded={toolsOpen} aria-controls="register-devices" onClick={() => setToolsOpen(!toolsOpen)}>Tools</Button>
+            <div id="register-devices" data-open={toolsOpen}>
+              <Button variant={scanOnly?'secondary':'ghost'} aria-pressed={scanOnly} onClick={()=>{setScanOnly(!scanOnly);setSearch('');searchRef.current?.focus();}} title="Exact barcode or SKU only">Focus scanner</Button>
+              <Button variant={scannerMode ? 'secondary' : 'ghost'} aria-pressed={scannerMode} icon={<ScanBarcode size={18} aria-hidden />} onClick={() => setScannerMode(!scannerMode)} title="Barcode scanner capture">Scanner {scannerMode ? 'on' : 'off'}</Button>
+              <CustomerDisplayControl key={session.id} shiftId={session.id} active={ready&&!!session&&!modalBusy} lines={cart.lines} total={fmt(totals.totalMinor)} demo={api.mode==='demo'} confirmed={payOpen?displaySale:null}/>
+            </div>
+          </div>
         </div>
         {topbarSlot ? createPortal(
   <Dropdown triggerClassName="sf-btn sf-btn-secondary" trigger={<><Clock size={18} aria-hidden /><span className="topbar-reports-label">Reports</span><span className="sf-sr-only"> and shift options for {registerName}</span></>} entries={[
@@ -329,9 +352,9 @@ function RegisterWorkspace() {
                     return (
                       <tr key={p.variantId} data-in-cart={inCart > 0} data-out={out}>
                         <td>
-                          <button type="button" className="product-row-btn" disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
-                            <span className="product-row-art"><ProductArtwork name={p.productName} variantId={p.variantId} imageUrl={p.imageUrl} compact /></span>
-                            <strong>{p.productName}{variant ? <span className="sf-sr-only"> — {variant}</span> : null}</strong>
+                          <button type="button" className="product-row-btn" disabled={out} onClick={() => selectProduct(p)}>
+                            <span className="product-row-art"><ProductArtwork name={p.productName} category={categoryNames.get(p.categoryId ?? '')} variantId={p.variantId} imageUrl={p.imageUrl} compact /></span>
+                            <strong>{p.productName}{variant ? <span className="sf-sr-only compact-variant"> — {variant}</span> : null}</strong>
                           </button>
                         </td>
                         <td className="muted">{variant || '—'}</td>
@@ -353,8 +376,8 @@ function RegisterWorkspace() {
                 const inCart = quantityByVariant.get(p.variantId) ?? 0;
                 return (
                   <li key={p.variantId}>
-                    <button type="button" className="product-card" data-in-cart={inCart > 0} style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => { addItem(p); searchRef.current?.focus(); }}>
-                      <ProductArtwork name={p.productName} variantId={p.variantId} imageUrl={p.imageUrl} />
+                    <button type="button" className="product-card" data-in-cart={inCart > 0} style={{ width: '100%', height: '100%' }} disabled={out} onClick={() => selectProduct(p)}>
+                      <ProductArtwork name={p.productName} category={categoryNames.get(p.categoryId ?? '')} variantId={p.variantId} imageUrl={p.imageUrl} />
                       {inCart > 0 ? <span className="product-cart-count" aria-hidden="true"><Check size={14} />{inCart} in cart</span> : null}
                       <span className="product-body">
                         <strong>{p.productName}</strong>

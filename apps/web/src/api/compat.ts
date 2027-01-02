@@ -43,12 +43,23 @@ export function normalizeVariant(raw: ServerVariant | Variant): Variant {
 }
 /** Product photos are private, same-origin and authenticated: the browser sends the session cookie with the <img> request. */
 export const mediaUrl = (assetId?: string | null): string | null => assetId ? '/api/v1/media/' + encodeURIComponent(assetId) : null;
+/** The live API sends shopVisible/shopFeatured/shopDescription/shopSort; demo data has none, so they stay absent there. */
+const shopFieldsOf = (raw: object): Pick<Product, 'shopVisible' | 'shopFeatured' | 'shopDescription' | 'shopSort'> => {
+  const r = raw as { shopVisible?: unknown; shopFeatured?: unknown; shopDescription?: unknown; shopSort?: unknown };
+  return {
+    ...(typeof r.shopVisible === 'boolean' ? { shopVisible: r.shopVisible } : {}),
+    ...(typeof r.shopFeatured === 'boolean' ? { shopFeatured: r.shopFeatured } : {}),
+    ...(r.shopDescription !== undefined ? { shopDescription: typeof r.shopDescription === 'string' ? r.shopDescription : null } : {}),
+    ...(r.shopSort !== undefined ? { shopSort: typeof r.shopSort === 'number' ? r.shopSort : null } : {}),
+  };
+};
 export function normalizeProduct(raw: ServerProduct | (Product & { status?: string }), variants: Variant[] = []): Product {
   if ('variants' in raw && Array.isArray(raw.variants)) {
     return {
       ...raw,
       brand: raw.brand ?? null,
       description: raw.description ?? null,
+      ...shopFieldsOf(raw),
       active: 'status' in raw && raw.status !== undefined ? raw.status === 'active' : raw.active,
       imageUrl: mediaUrl((raw as { imageAssetId?: string | null }).imageAssetId) ?? raw.imageUrl ?? null,
       variants: raw.variants.map(normalizeVariant),
@@ -63,6 +74,7 @@ export function normalizeProduct(raw: ServerProduct | (Product & { status?: stri
   }) : null;
   return {
     id: p.id, name: p.name, categoryId: p.categoryId, brand: p.brand ?? null, description: p.description ?? null, active: p.status === 'active',
+    ...shopFieldsOf(p),
     imageUrl: mediaUrl((p as { imageAssetId?: string | null }).imageAssetId),
     variants: variants.length ? variants : first ? [first] : [],
   };
@@ -168,6 +180,8 @@ export function normalizeSummary(raw: ReportSummary | SalesSummary, currency: st
     grossMarginBps: raw.grossMarginBps ?? 0,
     shrinkageMinor: raw.shrinkageMinor ?? 0,
     averageOrderMinor: raw.orderCount ? Math.round(raw.grossSalesMinor / raw.orderCount) : 0,
+    discountMinor: (raw as { discountMinor?: number }).discountMinor,
+    refundCount: (raw as { refundCount?: number }).refundCount,
     byTender: raw.byTender ?? [],
     byDay: raw.byDay ?? [],
   };

@@ -3,7 +3,7 @@ import { calculateCustomerRewards, calculateRewardReturn } from '@storefront/dom
 import type { WalletBalance } from '@storefront/contracts';
 import { receiptSettings, receiptProducts } from './receipt-presentation';
 import { Hono } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import {
   allocateCogsOutflow,
   allocateRefundLine,
@@ -21,6 +21,7 @@ import { checkoutRequestSchema, checkoutQuoteRequestSchema, type CheckoutQuoteRe
 import type { AppEnv, ApiContext } from './types';
 import { asData, apiId, now, fail, jsonBody, pageLimit, parseBody, principal, requirePermission, sqlError } from './types';
 import { pepper, sha256 } from './security';
+import { orderItemStatement, orderNumberStatement, orderPaymentStatement, orderStatement, saleCompletedStatement } from './sale-statements';
 
 const sales = new Hono<AppEnv>();
 
@@ -69,17 +70,6 @@ async function verifyOverrideToken(
   if (row.usedAt !== null) fail('OVERRIDE_ALREADY_USED', 'Manager override has already been used.', 409);
   if (row.expiresAt < now()) fail('OVERRIDE_EXPIRED', 'Manager override token has expired.', 403);
   return { id: row.id, managerId: row.managerId };
-}
-
-function tzOffsetSeconds(timeZone: string): number {
-  try {
-    const d = new Date();
-    const utc = new Date(d.toLocaleString('en-US', { timeZone: 'UTC' }));
-    const local = new Date(d.toLocaleString('en-US', { timeZone }));
-    return Math.round((local.getTime() - utc.getTime()) / 1000);
-  } catch {
-    return 0;
-  }
 }
 
 sales.get('/register-sessions', async c => {
@@ -631,23 +621,21 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
           AND COALESCE(sb.total_cost_minor,0)=json_extract(j.value,'$.pool') AND COALESCE(sb.avg_cost_minor,0)=json_extract(j.value,'$.avg')))))
        THEN 'checkout' ELSE 'stale_quote' END,?)`)
       .bind(p.organizationId,body.idempotencyKey,p.organizationId,Number(orgRow?.cashRoundingMinor??0),JSON.stringify(snapshot),session.storeId,p.organizationId,body.quoteToken?1:0,timestamp),
-    c.env.DB.prepare(`INSERT INTO store_counters(organization_id,store_id,fiscal_year_code,next_seq) VALUES(?,?,?,1)
-     ON CONFLICT(organization_id,store_id,fiscal_year_code) DO UPDATE SET next_seq=store_counters.next_seq+1`)
-      .bind(p.organizationId, session.storeId, fyCode),
-    c.env.DB.prepare(`INSERT INTO orders(id,organization_id,store_id,register_session_id,cashier_id,customer_id,order_number,fiscal_year_code,status,currency,subtotal_minor,discount_minor,tax_minor,rounding_minor,total_minor,cost_total_minor,override_actor_id,created_at)
-     VALUES(?,?,?,?,?,?,? || printf('%06d',(SELECT next_seq FROM store_counters WHERE organization_id=? AND store_id=? AND fiscal_year_code=?)),?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(orderId, p.organizationId, session.storeId, session.id, p.userId, body.customerId ?? null,
-        numberPrefix, p.organizationId, session.storeId, fyCode, fyCode, 'completed', quote!.currency,
-        quote!.totals.subtotalMinor, quote!.totals.discountMinor, quote!.totals.taxMinor,
-        quote!.roundingMinor, amount, orderCostTotalMinor, override?.managerId ?? null, timestamp),
+    orderNumberStatement(c.env.DB, { organizationId: p.organizationId, storeId: session.storeId, fiscalYearCode: fyCode }),
+    orderStatement(c.env.DB, {
+      id: orderId, organizationId: p.organizationId, storeId: session.storeId, registerSessionId: session.id, cashierId: p.userId,
+      customerId: body.customerId ?? null, numberPrefix, fiscalYearCode: fyCode, currency: quote!.currency,
+      ...quote!.totals, roundingMinor: quote!.roundingMinor, costTotalMinor: orderCostTotalMinor,
+      overrideActorId: override?.managerId ?? null, createdAt: timestamp,
+    }),
   ];
   for (let idx = 0; idx < quote!.lines.length; idx += 1) {
     const line = quote!.lines[idx]!;
     const cogs = lineCogs[idx]!;
     const orderItemId=apiId();
-    statements.push(c.env.DB.prepare(`INSERT INTO order_items(id,order_id,variant_id,name_snapshot,sku_snapshot,quantity,unit_price_minor,discount_minor,tax_minor,total_minor,tax_mode,taxable_minor,cost_minor_snapshot,cogs_total_minor,quantity_scale_snapshot,price_basis_quantity_snapshot,unit_snapshot,earned_points,redeemed_points,loyalty_discount_minor) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(orderItemId, orderId, line.variantId, line.nameSnapshot, line.skuSnapshot, line.quantity, line.unitPriceMinor, line.discountMinor, line.taxMinor, line.totalMinor, line.taxMode, line.taxableMinor, cogs.unitCostMinor, cogs.cogsTotalMinor,line.quantityScale,line.priceBasisQuantity,line.unitSnapshot,
-      rewards?.result.lines[idx]?.earnedPoints??0,rewards?.result.lines[idx]?.redeemedPoints??0,rewards?.result.lines[idx]?.loyaltyDiscountMinor??0));
+    const reward = rewards?.result.lines[idx];
+    statements.push(orderItemStatement(c.env.DB, orderId, { ...line, id: orderItemId, unitCostMinor: cogs.unitCostMinor, cogsTotalMinor: cogs.cogsTotalMinor,
+      earnedPoints: reward?.earnedPoints ?? 0, redeemedPoints: reward?.redeemedPoints ?? 0, loyaltyDiscountMinor: reward?.loyaltyDiscountMinor ?? 0 }));
     for(const serialId of body.lines[idx]?.serialItemIds??[]){
       const serial=serialById.get(serialId)!;
       const warrantyExpiresAt=serial.warrantyMonths>0?timestamp+serial.warrantyMonths*30*86400:null;
@@ -667,15 +655,13 @@ async function prepareCheckout(c:ApiContext,body:CheckoutRequest){
     }
   }
   for (const pay of quote!.appliedPayments) {
-    statements.push(c.env.DB.prepare('INSERT INTO order_payments(id,order_id,method,amount_minor,change_minor,status,reference,verification,attested_by_user_id) VALUES(?,?,?,?,?,?,?,?,?)')
-      .bind(apiId(), orderId, pay.method, pay.amountMinor, pay.changeMinor, pay.method==='store_credit'?'posted':'confirmed_manual', pay.reference, 'cashier_attested', p.userId));
+    statements.push(orderPaymentStatement(c.env.DB, orderId, p.userId, pay));
   }
   if(movement)statements.push(movement.statement);
   statements.push(c.env.DB.prepare(`INSERT INTO idempotency_keys(organization_id,key,request_hash,response,created_at)
    VALUES(?,?,?,json_set(?,'$.data.orderNumber',(SELECT order_number FROM orders WHERE id=?)),?)`)
     .bind(p.organizationId, body.idempotencyKey, hash, JSON.stringify(responseEnvelope), orderId, timestamp));
-  statements.push(c.env.DB.prepare('INSERT INTO sync_outbox(id,organization_id,event_type,payload_json,created_at) VALUES(?,?,?,?,?)')
-    .bind(apiId(), p.organizationId, 'sale.completed', JSON.stringify({ orderId, storeId: session.storeId }), timestamp));
+  statements.push(saleCompletedStatement(c.env.DB, { id: orderId, organizationId: p.organizationId, storeId: session.storeId, createdAt: timestamp }));
   if (override) {
     statements.push(c.env.DB.prepare('UPDATE override_tokens SET used_at=? WHERE id=?').bind(timestamp, override.id));
     statements.push(c.env.DB.prepare('INSERT INTO audit_log(id,organization_id,actor_id,action,target_id,detail_json,created_at) VALUES(?,?,?,?,?,?,?)')
@@ -727,6 +713,11 @@ sales.get('/orders', async c => {
   const storeId = c.req.query('storeId') ?? '';
   const status = c.req.query('status') ?? '';
   const customerId = c.req.query('customerId') ?? '';
+  const cashierFilter = c.req.query('cashierId') ?? '';
+  const method = c.req.query('method') ?? '';
+  const minMinor = c.req.query('minMinor') ? Number(c.req.query('minMinor')) : 0;
+  const maxMinor = c.req.query('maxMinor') ? Number(c.req.query('maxMinor')) : Number.MAX_SAFE_INTEGER;
+  if (!Number.isSafeInteger(minMinor) || !Number.isFinite(maxMinor) || maxMinor < minMinor) fail('VALIDATION_ERROR', 'Invalid amount range.', 422);
   const search = (c.req.query('search') ?? '').trim().slice(0, 120);
   const from = c.req.query('from') ? Number(c.req.query('from')) : 0;
   const to = c.req.query('to') ? Number(c.req.query('to')) : now() + 86400;
@@ -757,6 +748,7 @@ sales.get('/orders', async c => {
     p.organizationId, from, to, storeId, storeId,
     p.role === 'cashier' ? 1 : 0, p.userId,
     status, status, customerId, customerId,
+    cashierFilter, cashierFilter, method, method, minMinor, maxMinor,
     search, pattern, pattern, pattern, pattern,
   ];
   if (cursor && !legacyUuidCursor) params.push(beforeAt, beforeAt, beforeId);
@@ -772,6 +764,8 @@ sales.get('/orders', async c => {
    WHERE o.organization_id=? AND o.created_at>=? AND o.created_at<?
    AND (?='' OR o.store_id=?) AND (?=0 OR o.cashier_id=?)
    AND (?='' OR o.status=?) AND (?='' OR o.customer_id=?)
+   AND (?='' OR o.cashier_id=?) AND (?='' OR EXISTS(SELECT 1 FROM order_payments pm WHERE pm.order_id=o.id AND pm.method=?))
+   AND o.total_minor>=? AND o.total_minor<=?
    AND (?='' OR COALESCE(o.order_number,'') LIKE ? ESCAPE '\\' OR o.id LIKE ? ESCAPE '\\' OR COALESCE(cu.name,'') LIKE ? ESCAPE '\\' OR COALESCE(cu.phone,'') LIKE ? ESCAPE '\\')
    ${cursorClause}
    ORDER BY o.created_at DESC,o.id DESC LIMIT ?`).bind(...params).all<Record<string, unknown>>();
@@ -1213,85 +1207,6 @@ sales.post('/orders/:id/exchange-reviews',async c=>{
   const again=await findReview();if(again&&again.detail===detail)return c.json(asData({id:again.id,alreadyReviewed:true}));sqlError(err);
  }
  return c.json(asData({id:reviewId,alreadyReviewed:false}),201);
-});
-
-sales.get('/reports/summary', async c => {
-  const p = requirePermission(c,'reports:read'), storeId = c.req.query('storeId') ?? '';
-  const from = Number(c.req.query('from') ?? 0), to = Number(c.req.query('to') ?? now() + 1);
-  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to < from) fail('VALIDATION_ERROR', 'Invalid date range.', 422);
-  let offsetSec = 0;
-  if (storeId) {
-    const st = await c.env.DB.prepare('SELECT timezone FROM stores WHERE id=? AND organization_id=?').bind(storeId, p.organizationId).first<{ timezone: string }>();
-    if (!st) fail('NOT_FOUND', 'Store not found.', 404);
-    offsetSec = tzOffsetSeconds(st.timezone);
-  }
-  const [row, refunds, refundedTaxes, shrinkageRow, tenderRows, dayRows] = await Promise.all([
-    c.env.DB.prepare(`SELECT COUNT(*) AS orderCount,COALESCE(SUM(total_minor),0) AS grossSalesMinor,
-     COALESCE(SUM(tax_minor),0) AS taxMinor,COALESCE(SUM(cost_total_minor),0) AS grossCogsMinor
-     FROM orders WHERE organization_id=? AND status IN ('completed','partially_returned','returned') AND created_at>=? AND created_at<?
-     AND (?='' OR store_id=?)`).bind(p.organizationId, from, to, storeId, storeId).first<{
-      orderCount: number; grossSalesMinor: number; taxMinor: number; grossCogsMinor: number;
-    }>(),
-    c.env.DB.prepare(`SELECT COALESCE(SUM(rf.amount_minor),0) AS refundedMinor,
-     COALESCE(SUM(rf.cogs_reversed_minor),0) AS restockedCogsMinor
-     FROM refunds rf JOIN orders o ON o.id=rf.order_id
-     WHERE rf.organization_id=? AND rf.created_at>=? AND rf.created_at<?
-     AND (?='' OR o.store_id=?)`).bind(p.organizationId, from, to, storeId, storeId).first<{ refundedMinor: number; restockedCogsMinor: number }>(),
-    c.env.DB.prepare(`SELECT COALESCE(SUM(ri.tax_minor),0) AS value
-     FROM refund_items ri JOIN refunds rf ON rf.id=ri.refund_id JOIN orders o ON o.id=rf.order_id
-     WHERE rf.organization_id=? AND rf.created_at>=? AND rf.created_at<?
-     AND (?='' OR o.store_id=?)`).bind(p.organizationId, from, to, storeId, storeId).first<{ value: number }>(),
-    c.env.DB.prepare(`SELECT COALESCE(SUM(-cost_delta_minor),0) AS shrinkageMinor
-     FROM stock_movements
-     WHERE organization_id=? AND reason IN ('damaged','lost','stocktake','correction','revaluation')
-     AND created_at>=? AND created_at<? AND (?='' OR store_id=?)`).bind(p.organizationId, from, to, storeId, storeId).first<{ shrinkageMinor: number }>(),
-    c.env.DB.prepare(`SELECT pay.method,COUNT(*) AS count,COALESCE(SUM(pay.amount_minor),0) AS amountMinor
-     FROM order_payments pay JOIN orders o ON o.id=pay.order_id
-     WHERE o.organization_id=? AND o.status IN ('completed','partially_returned','returned') AND o.created_at>=? AND o.created_at<?
-     AND (?='' OR o.store_id=?) GROUP BY pay.method`).bind(p.organizationId, from, to, storeId, storeId).all<{
-      method: string; count: number; amountMinor: number;
-    }>(),
-    c.env.DB.prepare(`SELECT date(o.created_at + ?, 'unixepoch') AS date,
-     COALESCE(SUM(o.total_minor),0) AS amountMinor,
-     COALESCE(SUM(o.cost_total_minor),0) AS cogsMinor
-     FROM orders o WHERE o.organization_id=? AND o.status IN ('completed','partially_returned','returned') AND o.created_at>=? AND o.created_at<?
-     AND (?='' OR o.store_id=?) GROUP BY date ORDER BY date ASC LIMIT 90`).bind(offsetSec, p.organizationId, from, to, storeId, storeId).all<{
-      date: string; amountMinor: number; cogsMinor: number;
-    }>(),
-  ]);
-  const refundedTaxMinor = Number(refundedTaxes?.value ?? 0);
-  const grossSalesMinor = Number(row?.grossSalesMinor ?? 0);
-  const taxMinor = Number(row?.taxMinor ?? 0);
-  const refundedMinor = Number(refunds?.refundedMinor ?? 0);
-  const netSalesMinor = grossSalesMinor - refundedMinor;
-  const netTaxMinor = taxMinor - refundedTaxMinor;
-  const netRevenueExclTaxMinor = netSalesMinor - netTaxMinor;
-  const grossCogsMinor = Number(row?.grossCogsMinor ?? 0);
-  const restockedCogsMinor = Number(refunds?.restockedCogsMinor ?? 0);
-  const netCogsMinor = Math.max(0, grossCogsMinor - restockedCogsMinor);
-  const grossProfitMinor = netRevenueExclTaxMinor - netCogsMinor;
-  const grossMarginBps = calculateMarginBps(netRevenueExclTaxMinor, netCogsMinor);
-  const shrinkageMinor = Number(shrinkageRow?.shrinkageMinor ?? 0);
-  return c.json(asData({
-    orderCount: Number(row?.orderCount ?? 0),
-    grossSalesMinor,
-    taxMinor,
-    refundedMinor,
-    refundedTaxMinor,
-    netTaxMinor,
-    netSalesMinor,
-    netRevenueExclTaxMinor,
-    grossCogsMinor,
-    restockedCogsMinor,
-    netCogsMinor,
-    cogsMinor: netCogsMinor,
-    grossProfitMinor,
-    grossMarginMinor: grossProfitMinor,
-    grossMarginBps,
-    shrinkageMinor,
-    byTender: tenderRows.results.map(t => ({ method: t.method, count: Number(t.count), amountMinor: Number(t.amountMinor) })),
-    byDay: dayRows.results.map(d => ({ date: d.date, amountMinor: Number(d.amountMinor), cogsMinor: Number(d.cogsMinor) })),
-  }));
 });
 
 sales.get('/reports/products', async c => {

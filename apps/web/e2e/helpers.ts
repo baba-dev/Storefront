@@ -2,8 +2,7 @@ import { expect, type Page } from '@playwright/test';
 
 /** Enter the isolated sandbox via the sign-in screen. */
 export async function enterDemo(page: Page) {
-  await page.goto('/signin');
-  await page.getByRole('button', { name: 'Explore the demo' }).click();
+  await page.goto('/demo/classic');
   await expect(page.getByRole('region', { name: 'Demo mode notice' })).toBeVisible();
 }
 

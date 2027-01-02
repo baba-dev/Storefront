@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import type { Variant } from './api';
 
 export const barcodeSourceSchema = z.enum(['manual','scan_camera','scan_wedge']);

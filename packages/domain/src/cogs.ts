@@ -52,6 +52,13 @@ export function allocateCogsOutflow(
   return { unitCostMinor: unit, totalCostMinor: clamped };
 }
 
+/** Cost of selling an item whose stock is not tracked: there is no cost pool, only its catalogue cost per priced unit. */
+export function untrackedCogs(unitCostMinor: number, quantity: number, priceBasisQuantity = 1): number {
+  assertNonNegInt(unitCostMinor, 'unitCostMinor');
+  assertNonNegInt(quantity, 'quantity');
+  return roundDivBigInt(BigInt(unitCostMinor) * BigInt(quantity), BigInt(priceBasisQuantity));
+}
+
 /**
  * Distribute PO-level landed cost (shipping + duties) across PO lines with exact remainder conservation.
  */

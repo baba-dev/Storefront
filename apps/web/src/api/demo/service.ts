@@ -5,17 +5,23 @@
  * Dexie live caches (demo uses its own namespace) and every screen shows an unmistakable DEMO banner.
  */
 import {
-  allocateCogsOutflow, allocateLandedCost, allocateReturnCogs, calculateCart, calculateMarginBps, can, generateInternalEan13, encodeBarcode, scanCodeKey,
+  allocateCogsOutflow, allocateLandedCost, allocateReturnCogs, calculateCart, calculateMarginBps, can, encodeBarcode, scanCodeKey,
   fiscalYearCode, formatOrderNumber, prorateLineLandedCost, quoteSale, type SaleVariant, type StorefrontRole,
 } from '@storefront/domain';
+import { generateStoreCode } from '../../lib/scan/store-code';
 import { StorefrontApiError } from '../../lib/api';
 import type { CatalogImportProductInput } from '@storefront/contracts';
 import type {
-  Api, AuditLogEntry, BundleDefinition, CashierReportRow, CatalogBulkPreviewRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
+  Api, AuditLogEntry, BulkBarcodeResult, BundleDefinition, CashierReportRow, CatalogBulkPreviewRow, CheckoutBody, Customer, ExistingSkuMode, ImportCommitResult, ImportPreview, ImportRequest, InventoryCount, InventoryItem, InventoryMovement, Me, Order, Organization, Product, Receipt, Register,
   RegisterSession, ReorderSuggestion, ReportSummary, ReturnBody, SerialItem, InventoryBatch, Store, TeamMember, TeamOperator, TenderMethod, Transfer, ValuationSummary, Variant, WooEvent, WooStatus, CashMovement, Supplier, PurchaseOrderDetail, PurchaseOrderSummary,
 } from '../types';
 import { mergeImportPreview, parseImportRequest } from '../catalog-import';
-import { DEMO_IDS, demoCategories, demoCustomers, demoOrg, demoReceiptExtras, demoProducts, demoRegisters, demoStores, demoTeam, seedInventory } from './seed';
+import * as R from './reports';
+import { DEMO_IDS, demoCategories, demoReceiptExtras } from './seed';
+import { classicProfile } from './profiles/classic';
+import { loadDemoProfile } from './profiles';
+import type { DemoSeed, DemoSlug } from './profiles/types';
+import { createDemoShopAdmin, type DemoShopAdminHost, type ReservationRecord } from './shop-admin';
 
 type DB = {
   org: Organization; stores: Store[]; registers: Register[]; team: TeamMember[]; categories: typeof demoCategories; products: Product[];
@@ -32,6 +38,11 @@ type DB = {
   serialItems?:SerialItem[];
   inventoryBatches?:InventoryBatch[];
   bundles?:BundleDefinition[];
+  extras?: R.DemoExtras;
+  profileSlug?: DemoSlug;
+  /** Demo shop orders: what each reservation took from stock (so it is taken once and given back exactly) and confirmed-payment keys. */
+  shopReserved?: Record<string, ReservationRecord>;
+  shopIdem?: Record<string, { hash: string; orderId: string }>;
 };
 const KEY = 'storefront-demo-db-v1';
 export { DEMO_FLAG_KEY } from './flag';
@@ -39,13 +50,17 @@ export { DEMO_FLAG_KEY } from './flag';
 const uid = () => crypto.randomUUID();
 const fail = (status: number, code: string, message: string, details: unknown = []): never => { throw new StorefrontApiError(code, message, status, details); };
 
-function fresh(): DB {
+function fromSeed(seed: DemoSeed, slug: DemoSlug): DB {
+  const s = structuredClone(seed);
   return {
-    org: structuredClone(demoOrg), stores: structuredClone(demoStores), registers: structuredClone(demoRegisters), team: structuredClone(demoTeam),
-    categories: structuredClone(demoCategories), products: structuredClone(demoProducts), inventory: seedInventory(), movements: [], sessions: [], orders: [],
-    customers: structuredClone(demoCustomers), idem: {}, seq: 1000, role: 'owner', woo: { connected: false }, imports: {},
+    org: s.org, stores: s.stores, registers: s.registers, team: s.team, categories: s.categories, products: s.products, inventory: s.inventory,
+    movements: [], sessions: [], orders: s.orders, customers: s.customers, idem: {},
+    // New sales continue the numbering after the seeded history, so numbers never collide.
+    seq: 1000 + s.orders.length, role: 'owner', woo: { connected: false }, imports: {},
+    serialItems: s.serialItems, inventoryBatches: s.inventoryBatches, bundles: s.bundles, profileSlug: slug,
   };
 }
+const fresh = (): DB => fromSeed(classicProfile.build(new Date()), 'classic');
 let db: DB = load();
 function load(): DB {
   try { const raw = sessionStorage.getItem(KEY); if (raw) return JSON.parse(raw) as DB; } catch { /* ignore */ }
@@ -63,11 +78,26 @@ export const demoControls = {
   loseNextCheckoutResponse() { fault = 'lose-response'; },
   /** Simulates another register selling units, to demonstrate STOCK_CONFLICT handling. */
   sellOutside(variantId: string, quantity: number) {
-    const row = db.inventory.find((i) => i.variantId === variantId && i.storeId === DEMO_IDS.storeMain);
+    const row = db.inventory.find((i) => i.variantId === variantId && i.storeId === db.stores[0]?.id);
     if (row) { row.onHand = Math.max(0, row.onHand - quantity); save(); }
   },
-  firstSingleUnitVariant: () => db.inventory.find((i) => i.storeId === DEMO_IDS.storeMain && i.onHand === 1)?.variantId ?? null,
-  reset() { db = fresh(); save(); },
+  firstSingleUnitVariant: () => db.inventory.find((i) => i.storeId === db.stores[0]?.id && i.onHand === 1)?.variantId ?? null,
+  profileSlug: (): DemoSlug => db.profileSlug ?? 'classic',
+  /** Starts a fresh sandbox for one demo shop. Nothing of the previous shop survives. */
+  async loadProfile(slug: DemoSlug) {
+    const profile = slug === 'classic' ? classicProfile : await loadDemoProfile(slug);
+    db = fromSeed(profile.build(new Date()), slug);
+    fault = null;
+    save();
+  },
+  /** Restores the active shop to its seeded state. Synchronous for the classic shop. */
+  async reset() {
+    const slug = db.profileSlug ?? 'classic';
+    const profile = slug === 'classic' ? classicProfile : await loadDemoProfile(slug);
+    db = fromSeed(profile.build(new Date()), slug);
+    fault = null;
+    save();
+  },
 };
 
 /** Simulate network dependence so offline/outage UX is testable in demo. */
@@ -79,6 +109,8 @@ async function gate(): Promise<void> {
 async function run<T>(fn: () => T, perm?: Parameters<typeof can>[1]): Promise<T> {
   await gate();
   if (perm && !can(db.role, perm)) fail(403, 'FORBIDDEN', 'Your role does not allow this action.');
+  // Orders placed in the demo shop hold stock like live ones; bring the shelf up to date before any register call reads it.
+  demoShopAdmin.syncReservations();
   const result = fn();
   save();
   if (fault === 'lose-response' && perm === 'sales:create') { fault = null; throw new StorefrontApiError('NETWORK_UNAVAILABLE', 'Response lost (demo simulation)', 0); }
@@ -87,6 +119,9 @@ async function run<T>(fn: () => T, perm?: Parameters<typeof can>[1]): Promise<T>
 
 const allVariants = () => db.products.flatMap((p) => p.variants.map((v) => ({ p, v })));
 const findVariant = (idv: string) => allVariants().find((x) => x.v.id === idv);
+/** Cost (or retail) of `quantity` stock units; weighted items price per `priceBasisQuantity` (e.g. per 1000 g). */
+const basisOf = (v?: { priceBasisQuantity?: number }) => v?.priceBasisQuantity ?? 1;
+const costOf = (variantId: string, quantity: number): number => { const v = findVariant(variantId)?.v; return Math.round((v?.costMinor ?? 0) * quantity / basisOf(v)); };
 const dayStart = (d: string) => new Date(`${d}T00:00:00.000Z`).getTime();
 
 function stock(storeId: string, variantId: string): InventoryItem {
@@ -99,7 +134,7 @@ function stock(storeId: string, variantId: string): InventoryItem {
   } else if (row.avgCostMinor === undefined || row.totalCostMinor === undefined) {
     const cost = v?.costMinor ?? 0;
     row.avgCostMinor = cost;
-    row.totalCostMinor = row.onHand > 0 ? row.onHand * cost : 0;
+    row.totalCostMinor = row.onHand > 0 ? costOf(variantId, row.onHand) : 0;
   }
   return row;
 }
@@ -163,6 +198,24 @@ const addAudit = (action: string, targetId: string | null = null, detail?: unkno
 const meOf = (): Me => ({
   user: { id: DEMO_IDS.user, email: 'demo@demo.invalid', name: db.role === 'owner' ? 'Demo Owner' : db.role === 'manager' ? 'Demo Manager' : db.role === 'cashier' ? 'Demo Cashier' : 'Demo Inventory clerk', emailVerified: true },
   organization: db.org, role: db.role, stores: db.stores, csrfToken: 'demo-csrf',
+});
+
+const filterOrders = (p: import('../types').OrderQuery) => db.orders.filter((o) =>
+  o.storeId === p.storeId &&
+  (!p.from || new Date(o.createdAt).getTime() >= dayStart(p.from)) &&
+  (!p.to || new Date(o.createdAt).getTime() < dayStart(p.to) + 86_400_000) &&
+  (!p.status || p.status === 'all' || o.status === p.status) &&
+  (!p.method || p.method === 'all' || o.payments.some((x) => x.method === p.method && x.amountMinor > 0)) &&
+  (!p.cashierId || p.cashierId === DEMO_IDS.user) &&
+  (p.minMinor === undefined || o.totalMinor >= p.minMinor) &&
+  (p.maxMinor === undefined || o.totalMinor <= p.maxMinor) &&
+  (!p.search || `${o.number} ${o.customerName ?? ''}`.toLowerCase().includes(p.search.toLowerCase()))
+).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+const extras = (): R.DemoExtras => (db.extras ??= { views: [], schedules: [] });
+const reportCtx = (): R.DemoReportCtx => ({
+  orders: db.orders, customers: db.customers, categories: db.categories, stores: db.stores, sessions: db.sessions, inventory: db.inventory,
+  findVariant, dayStart,
+  costOf: (o, lineId, variantId, quantity) => db.orderCogs?.[o.id]?.items[lineId] ?? costOf(variantId, quantity),
 });
 
 export const demoApi: Api = {
@@ -262,13 +315,27 @@ export const demoApi: Api = {
     const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found');
     if (hit.v.barcode) return { barcode: hit.v.barcode };
     for (let attempt = 0; attempt < 5; attempt++) {
-      const code = generateInternalEan13();
+      const code = generateStoreCode();
       if (!allVariants().some(({ v }) => [v.barcode,v.sku,...(v.barcodeAliases??[])].some(c=>c&&scanCodeKey(c)===scanCodeKey(code)))) { hit.v.barcode = code; return { barcode: code }; }
     }
     return fail(409, 'CONFLICT', 'Unable to allocate a barcode. Retry.');
   }, 'catalog:write'),
+  generateVariantBarcodes: (ids) => run((): BulkBarcodeResult[] => {
+    if (ids.length < 1 || ids.length > 100) fail(400, 'VALIDATION_ERROR', 'Send between 1 and 100 variants at a time.');
+    return [...new Set(ids)].map((variantId): BulkBarcodeResult => {
+      const hit = findVariant(variantId);
+      if (!hit) return { variantId, status: 'not_found' };
+      if (!hit.p.active) return { variantId, status: 'inactive' };
+      if (hit.v.barcode) return { variantId, status: 'already_has_code', barcode: hit.v.barcode };
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = generateStoreCode();
+        if (!allVariants().some(({ v }) => [v.barcode, v.sku, ...(v.barcodeAliases ?? [])].some((c) => c && scanCodeKey(c) === scanCodeKey(code)))) { hit.v.barcode = code; return { variantId, status: 'generated', barcode: code }; }
+      }
+      return { variantId, status: 'failed' };
+    });
+  }, 'catalog:write'),
   updateVariant: (idv, body) => run(() => { const hit = findVariant(idv) ?? fail(404, 'NOT_FOUND', 'Variant not found'); Object.assign(hit.v, body); return hit.v as Variant; }, 'catalog:write'),
-  findVariantByCode: (code,storeId) => run(() => {const serial=db.serialItems?.find(s=>s.identifier.toUpperCase()===code.trim().toUpperCase()&&s.status==='in_stock'&&(!storeId||s.storeId===storeId));if(serial){const found=findVariant(serial.variantId);return found?{...found.v,trackingMode:'serial' as const,selectedSerialItem:{id:serial.id,identifier:serial.identifier,kind:serial.kind,warrantyMonths:serial.warrantyMonths}}:null;}if(/^2\d{12}$/.test(code)){const sum=[...code.slice(0,12)].reduce((n,ch,i)=>n+Number(ch)*(i%2===0?1:3),0);if((10-sum%10)%10===Number(code[12])){const plu=code.slice(2,7),quantity=Number(code.slice(7,12)),found=allVariants().find(({v})=>v.scalePlu===plu&&v.measurementMode==='weighted');if(found&&quantity>0&&quantity%(found.v.quantityStep??1)===0)return {...found.v,selectedQuantity:quantity};}}const matches=allVariants().filter(({v})=>[v.barcode,v.sku,...(v.barcodeAliases??[])].some(c=>c&&scanCodeKey(c)===scanCodeKey(code)));return matches.length===1?matches[0]!.v:null;}, 'catalog:read'),
+  findVariantByCode: (code,storeId) => run(() => {const serial=db.serialItems?.find(s=>s.identifier.toUpperCase()===code.trim().toUpperCase()&&s.status==='in_stock'&&(!storeId||s.storeId===storeId));if(serial){const found=findVariant(serial.variantId);return found?{...found.v,trackingMode:'serial' as const,selectedSerialItem:{id:serial.id,identifier:serial.identifier,kind:serial.kind,warrantyMonths:serial.warrantyMonths}}:null;}const matches=allVariants().filter(({v})=>[v.barcode,v.sku,...(v.barcodeAliases??[])].some(c=>c&&scanCodeKey(c)===scanCodeKey(code)));if(matches.length>1)return null;if(matches.length===1)return matches[0]!.v;if(/^2\d{12}$/.test(code)){const sum=[...code.slice(0,12)].reduce((n,ch,i)=>n+Number(ch)*(i%2===0?1:3),0);if((10-sum%10)%10===Number(code[12])){const plu=code.slice(2,7),quantity=Number(code.slice(7,12)),found=allVariants().find(({v})=>v.scalePlu===plu&&v.measurementMode==='weighted');if(found&&quantity>0&&quantity%(found.v.quantityStep??1)===0)return {...found.v,selectedQuantity:quantity};}}return null;}, 'catalog:read'),
   listImportJobs:()=>run(()=>[], 'catalog:write'),
   previewImport: (input: string | ImportRequest): Promise<ImportPreview> => run(() => {
     const parsed = parseImportRequest(input, {
@@ -640,6 +707,7 @@ export const demoApi: Api = {
         priceMinor: v.priceMinor, costMinor: v.costMinor ?? 0, taxRateBps: v.taxRateBps ?? 0,
         taxMode: v.taxMode ?? 'exclusive', available: v.trackStock && !v.allowBackorder ? stock(session.storeId, v.id).onHand : 1_000_000,
         trackStock: v.trackStock && !v.allowBackorder, currency: v.currency,
+        priceBasisQuantity: v.priceBasisQuantity, quantityScale: v.quantityScale, quantityStep: v.quantityStep, unit: v.unit,
       });
     }
     let quoted: ReturnType<typeof quoteSale>;
@@ -694,7 +762,7 @@ export const demoApi: Api = {
         orderCostTotal += -m.costDeltaMinor;
         itemCosts[l.id] = -m.costDeltaMinor;
       } else {
-        const c = (hit.v.costMinor ?? 0) * l.quantity;
+        const c = costOf(hit.v.id, l.quantity);
         orderCostTotal += c;
         itemCosts[l.id] = c;
       }
@@ -706,13 +774,12 @@ export const demoApi: Api = {
     db.idem[body.idempotencyKey] = { hash, orderId: order.id };
     return toReceipt(order);
   }, 'sales:create'),
-  listOrders: (p) => run(() => db.orders.filter((o) =>
-    o.storeId === p.storeId &&
-    (!p.from || new Date(o.createdAt).getTime() >= dayStart(p.from)) &&
-    (!p.to || new Date(o.createdAt).getTime() < dayStart(p.to) + 86_400_000) &&
-    (!p.status || p.status === 'all' || o.status === p.status) &&
-    (!p.search || `${o.number} ${o.customerName ?? ''}`.toLowerCase().includes(p.search.toLowerCase()))
-  ), 'sales:read'),
+  listOrders: (p) => run(() => filterOrders(p), 'sales:read'),
+  listOrdersPage: (p) => run(() => {
+    const all = filterOrders(p), start = Number(p.cursor ?? 0) || 0, limit = p.limit ?? 50;
+    const rows = all.slice(start, start + limit);
+    return { rows, cursor: start + limit < all.length ? String(start + limit) : null };
+  }, 'sales:read'),
   getOrder: (idv) => run(() => db.orders.find((o) => o.id === idv) ?? fail(404, 'NOT_FOUND', 'Order not found'), 'sales:read'),
   getReceipt: (idv) => run(() => toReceipt(db.orders.find((o) => o.id === idv) ?? fail(404, 'NOT_FOUND', 'Order not found')), 'sales:read'),
   returnOrder: (idv, body: ReturnBody) => run(() => {
@@ -734,7 +801,7 @@ export const demoApi: Api = {
       line.returnedQuantity = before + rl.quantity;
       for(const id of rl.serialItemIds??[]){const s=db.serialItems!.find(s=>s.id===id)!;s.status=(rl.restock??body.restock)?'in_stock':'returned';const old=line.serials!.find(s=>s.id===id)!;old.status='returned';}
       refund += Math.round(line.totalMinor * rl.quantity / line.quantity);
-      const lineTotalCogs = orderCostRec?.items[line.id] ?? ((findVariant(line.variantId)?.v.costMinor ?? 0) * line.quantity);
+      const lineTotalCogs = orderCostRec?.items[line.id] ?? costOf(line.variantId, line.quantity);
       const rev = allocateReturnCogs(lineTotalCogs, line.quantity, before, rl.quantity);
       if (rl.restock ?? body.restock) {
         cogsReversedTotal += rev;
@@ -762,24 +829,27 @@ export const demoApi: Api = {
     const grossCogsMinor = inRange.reduce((a, o) => {
       const rec = db.orderCogs?.[o.id];
       if (rec) return a + rec.total;
-      return a + o.lines.reduce((s, l) => s + (findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity, 0);
+      return a + o.lines.reduce((s, l) => s + costOf(l.variantId, l.quantity), 0);
     }, 0);
     const restockedCogsMinor = (db.returnCogs?.[p.storeId] ?? [])
       .filter((r) => new Date(r.createdAt).getTime() >= startMs && new Date(r.createdAt).getTime() < endMs)
       .reduce((a, r) => a + r.amountReversed, 0);
     const netCogsMinor = Math.max(0, grossCogsMinor - restockedCogsMinor);
-    const netRevenueExclTaxMinor = netSalesMinor - taxMinor;
+    const refundedTaxMinor = inRange.reduce((a, o) => a + o.lines.reduce((x, l) => x + (l.quantity ? Math.round(l.taxMinor * (l.returnedQuantity ?? 0) / l.quantity) : 0), 0), 0);
+    const netTaxMinor = taxMinor - refundedTaxMinor;
+    const netRevenueExclTaxMinor = netSalesMinor - netTaxMinor;
     const grossProfitMinor = netRevenueExclTaxMinor - netCogsMinor;
     const shrinkageReasons = new Set(['damaged', 'lost', 'stocktake', 'correction', 'revaluation']);
     const shrinkageMinor = db.movements
       .filter((m) => m.storeId === p.storeId && shrinkageReasons.has(m.reason) && new Date(m.createdAt).getTime() >= startMs && new Date(m.createdAt).getTime() < endMs)
       .reduce((a, m) => a - (m.costDeltaMinor ?? 0), 0);
-    const byDayMap = new Map<string, { amountMinor: number; cogsMinor: number }>();
+    const byDayMap = new Map<string, { amountMinor: number; cogsMinor: number; orderCount: number }>();
     for (const o of inRange) {
       const d = o.createdAt.slice(0, 10);
-      const cur = byDayMap.get(d) ?? { amountMinor: 0, cogsMinor: 0 };
-      const c = db.orderCogs?.[o.id]?.total ?? o.lines.reduce((s, l) => s + (findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity, 0);
+      const cur = byDayMap.get(d) ?? { amountMinor: 0, cogsMinor: 0, orderCount: 0 };
+      const c = db.orderCogs?.[o.id]?.total ?? o.lines.reduce((s, l) => s + costOf(l.variantId, l.quantity), 0);
       cur.amountMinor += o.totalMinor;
+      cur.orderCount += 1;
       cur.cogsMinor += c;
       byDayMap.set(d, cur);
     }
@@ -787,11 +857,12 @@ export const demoApi: Api = {
     return {
       currency: db.org.currency, grossSalesMinor: gross, netSalesMinor, orderCount: inRange.length,
       averageOrderMinor: inRange.length ? Math.round(gross / inRange.length) : 0, refundsMinor: refunds,
-      taxMinor, netTaxMinor: taxMinor, netRevenueExclTaxMinor,
+      taxMinor, netTaxMinor, netRevenueExclTaxMinor,
       grossCogsMinor, restockedCogsMinor, netCogsMinor, cogsMinor: netCogsMinor,
       grossProfitMinor, grossMarginMinor: grossProfitMinor,
       grossMarginBps: calculateMarginBps(netRevenueExclTaxMinor, netCogsMinor),
-      shrinkageMinor,
+      shrinkageMinor, discountMinor: inRange.reduce((a, o) => a + o.discountMinor, 0),
+      refundCount: inRange.flatMap((o) => o.payments).filter((x) => x.amountMinor < 0).length,
       byTender: tenders.map((method) => { const ps = inRange.flatMap((o) => o.payments).filter((x) => x.method === method && x.amountMinor > 0); return { method, amountMinor: ps.reduce((a, x) => a + x.amountMinor, 0), count: ps.length }; }),
       byDay: [...byDayMap.entries()].sort().map(([date, val]) => ({ date, ...val })),
     } satisfies ReportSummary;
@@ -805,7 +876,7 @@ export const demoApi: Api = {
         cur.quantity += l.quantity;
         cur.revenueMinor += l.totalMinor;
         cur.taxMinor += l.taxMinor;
-        cur.cogsMinor += db.orderCogs?.[o.id]?.items[l.id] ?? ((findVariant(l.variantId)?.v.costMinor ?? 0) * l.quantity);
+        cur.cogsMinor += db.orderCogs?.[o.id]?.items[l.id] ?? (costOf(l.variantId, l.quantity));
         map.set(l.variantId, cur);
       }
     }
@@ -828,7 +899,7 @@ export const demoApi: Api = {
         const cat = db.categories.find((c) => c.id === found?.p.categoryId);
         const totalCostMinor = s.totalCostMinor ?? 0;
         const priceMinor = found?.v.priceMinor ?? 0;
-        const retailValueMinor = s.onHand * priceMinor;
+        const retailValueMinor = Math.round(s.onHand * priceMinor / basisOf(found?.v));
         return {
           storeId: i.storeId,
           storeName: store?.name ?? 'Store',
@@ -872,6 +943,30 @@ export const demoApi: Api = {
     const refunds = inRange.flatMap((o) => o.payments).filter((x) => x.amountMinor < 0).reduce((a, x) => a - x.amountMinor, 0);
     return inRange.length ? [{ cashierId: DEMO_IDS.user, cashierEmail: 'demo@demo.invalid', orderCount: inRange.length, grossSalesMinor: gross, discountMinor: disc, refundedMinor: refunds, netSalesMinor: gross - refunds }] : [];
   }, 'reports:read'),
+  reportCategories: (p) => run(() => R.categories(reportCtx(), p), 'reports:read'),
+  reportCustomers: (p) => run(() => R.customers(reportCtx(), p), 'reports:read'),
+  reportTaxes: (p) => run(() => R.taxes(reportCtx(), p), 'reports:read'),
+  reportCashUp: (p) => run(() => R.cashUp(reportCtx(), p), 'reports:read'),
+  reportStockHealth: (p) => run(() => R.stockHealth(reportCtx(), p), 'reports:read'),
+  listSavedViews: (scope) => run(() => extras().views.filter((v) => v.scope === scope).sort((a, b) => a.name.localeCompare(b.name))),
+  saveView: (body) => run(() => {
+    if (!body.name.trim() || body.name.length > 60) fail(422, 'VALIDATION_ERROR', 'Give the view a name of up to 60 characters.');
+    return R.demoSaveView(extras(), { ...body, name: body.name.trim() });
+  }),
+  deleteSavedView: (idv) => run(() => { const e = extras(); e.views = e.views.filter((v) => v.id !== idv); }),
+  listReportSchedules: () => run(() => extras().schedules, 'members:manage'),
+  createReportSchedule: (body) => run(() => {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.recipientEmail)) fail(422, 'VALIDATION_ERROR', 'Enter a valid email address.');
+    if (body.frequency === 'weekly' && body.weekday == null) fail(422, 'VALIDATION_ERROR', 'Choose a weekday for a weekly report.');
+    const row: import('../types').ReportSchedule = {
+      id: uid(), storeId: body.storeId ?? null, storeName: db.stores.find((st) => st.id === body.storeId)?.name ?? null, recipientEmail: body.recipientEmail.toLowerCase(),
+      frequency: body.frequency, weekday: body.frequency === 'weekly' ? body.weekday ?? 1 : null, sendHour: body.sendHour, enabled: true, lastRunAt: null, lastStatus: null, createdAt: Math.floor(Date.now() / 1000),
+    };
+    extras().schedules.unshift(row);
+    return row;
+  }, 'members:manage'),
+  setReportScheduleEnabled: (idv, enabled) => run(() => { const r = extras().schedules.find((x) => x.id === idv) ?? fail(404, 'NOT_FOUND', 'Schedule not found.'); r.enabled = enabled; return r; }, 'members:manage'),
+  deleteReportSchedule: (idv) => run(() => { const e = extras(); e.schedules = e.schedules.filter((x) => x.id !== idv); }, 'members:manage'),
   listCustomers: (search) => run(() => db.customers.filter((c) => !search || `${c.name} ${c.email ?? ''} ${c.phone ?? ''}`.toLowerCase().includes(search.toLowerCase())).map((c) => {
     const os = db.orders.filter((o) => o.customerId === c.id); return { ...c, orderCount: os.length, lifetimeMinor: os.reduce((a, o) => a + o.totalMinor, 0) };
   })),
@@ -1030,6 +1125,38 @@ const demoCashKeys=new Map<string,{hash:string;receipt:CashMovement}>();
 const demoCloseKeys=new Map<string,{key:string;hash:string}>();
 const demoOverrides=new Set<string>();
 export const demoRegistersList = () => db.registers;
+
+/** The merchant side of the demo shop, over the register demo's own state (see shop-admin.ts). */
+const shopAdminHost: DemoShopAdminHost = {
+  outlet: () => db.profileSlug ?? 'classic',
+  variantBySku: (sku) => { const hit = sku ? allVariants().find(({ v }) => v.sku === sku) : undefined; return hit ? { variantId: hit.v.id, trackStock: hit.v.trackStock } : null; },
+  onHand: (variantId) => stock(db.stores[0]!.id, variantId).onHand,
+  moveStock: (variantId, delta, reason, ref, cost) => move(db.stores[0]!.id, variantId, delta, reason, ref, undefined, cost?.unitCostMinor, cost?.costDeltaMinor),
+  costOf,
+  addSale: (order, cogs) => { db.orders.unshift(order); db.orderCogs ??= {}; db.orderCogs[order.id] = cogs; },
+  nextOrderNumber: () => {
+    db.seq += 1;
+    const store = db.stores[0];
+    const fy = fiscalYearCode(Math.floor(Date.now() / 1000), db.org.fiscalYearStartMonth ?? 4, store?.timezone ?? 'Asia/Kolkata');
+    return formatOrderNumber(fy, store?.code || store?.name || 'DEMO', db.seq - 1000);
+  },
+  newId: uid,
+  currency: () => db.org.currency,
+  storeId: () => db.stores[0]!.id,
+  get reserved() { return (db.shopReserved ??= {}); },
+  get idem() { return (db.shopIdem ??= {}); },
+  audit: addAudit,
+};
+const shopAdmin = createDemoShopAdmin(shopAdminHost);
+/** Same methods as the live shop-order endpoints, each run as one load-mutate-save step like every other demo call. */
+type ShopCore = typeof shopAdmin.core;
+const shopCall = <K extends keyof ShopCore>(name: K) => (...args: Parameters<ShopCore[K]>): Promise<ReturnType<ShopCore[K]>> =>
+  run(() => (shopAdmin.core[name] as (...a: unknown[]) => ReturnType<ShopCore[K]>)(...args), 'shop:manage');
+export const demoShopAdmin = {
+  syncReservations: shopAdmin.syncReservations,
+  getSettings: shopCall('getSettings'), saveSettings: shopCall('saveSettings'), listOrders: shopCall('listOrders'),
+  getOrder: shopCall('getOrder'), setStatus: shopCall('setStatus'), cancel: shopCall('cancel'), confirmPayment: shopCall('confirmPayment'),
+};
 
 // Demo-only simulation hooks (never present in live mode: this module is only loaded after explicit demo opt-in).
 if (typeof window !== 'undefined') (window as unknown as { __storefrontDemo?: typeof demoControls }).__storefrontDemo = demoControls;
